@@ -34,13 +34,13 @@ test("manifest loads in an isolated Pi instance", async t => {
 	assert.deepEqual([...extensions[0].tools.keys()], ["review"]);
 });
 
-test("codemode only mode keeps review declared to the model but unavailable to scripts", async t => {
+for (const mode of ["on", "only"] as const) test(`codemode ${mode}: review stays declared to the model but unavailable to scripts`, async t => {
 	const cwd = mkdtempSync(join(tmpdir(), "pi-review-codemode-"));
 	t.after(() => rmSync(cwd, { recursive: true, force: true }));
 	const settingsManager = SettingsManager.inMemory({ packages: [] });
 	const resourceLoader = new DefaultResourceLoader({
 		cwd, agentDir: cwd, settingsManager, noExtensions: true,
-		extensionFactories: [extension, createCodemodeExtension({ mode: "only" })],
+		extensionFactories: [extension, createCodemodeExtension({ mode })],
 		noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
 	});
 	await resourceLoader.reload();
@@ -59,7 +59,7 @@ test("codemode only mode keeps review declared to the model but unavailable to s
 	const declared = new Set(message.toolsAdded?.map(tool => tool.name));
 	assert.ok(declared.has("codemode"));
 	assert.ok(declared.has("review"));
-	assert.ok(!declared.has("read"));
+	assert.equal(declared.has("read"), mode === "on");
 });
 
 test("compact review parameters retain argument shapes and enforce limits before accessing Git", async () => {
