@@ -43,7 +43,7 @@ Pi calls `review` directly so its card stays visible even in codemode’s `only`
 
 The result includes the pinned `base` and `head` SHAs, `round`, `scope`, `model`, `status`, `outcome`, `rereview`, `summary`, `limits`, `findings` and a local `report` path. Each finding has a stable attempt-based ID, severity, title, evidence and optional file/line. Inspect the evidence before acting. A review is not permission to merge or publish.
 
-Pi’s terminal uses borderless cards for live reviews, results, saved summaries and `/review history`. The background follows your theme: neutral for running reviews or findings, success for clean reviews, error for failed or cancelled reviews, and the custom message color for summaries and history.
+Pi’s terminal uses borderless cards for live reviews, results, saved summaries and `/review history`. Automatic and saved review summaries use cobalt blue adapted to your theme’s light or dark appearance. Other cards use your theme’s backgrounds: neutral for running reviews or findings, success for clean reviews, error for failed or cancelled reviews, and the custom message color for history.
 
 The `review` card shows the reviewer model and effective thinking level. While running, it shows elapsed time, reviewer tool calls and findings. The call count starts at zero for each review and includes reads, searches, issue logging, retries and the final submission. When finished, it shows the final duration and up to four findings with severity labels and file locations. Expand tool output (default **Ctrl+O**) to see all findings, evidence, the summary and report path. Coverage limits stay visible when collapsed. The `/review` command still shows the full result as a notification.
 

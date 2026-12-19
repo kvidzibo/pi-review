@@ -1,5 +1,5 @@
 import type { Theme, ThemeBg, ThemeColor } from "@earendil-works/pi-coding-agent";
-import { Text, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { parseColor, Text, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { plain } from "./history.ts";
 import type { CardResult, Issue, Progress, Result } from "./schema.ts";
 
@@ -43,8 +43,14 @@ export function nextStep(r: Result, theme: Theme) {
 	return theme.fg("muted", " · ") + theme.fg("warning", next);
 }
 
+const cobalt = {
+	dark: { bg: parseColor("#162e56"), fg: parseColor("#b0ccfa") },
+	light: { bg: parseColor("#e7effb"), fg: parseColor("#2457ad") },
+};
+
 export function label(theme: Theme, name = "review") {
-	return theme.style(`[${name}]`, { fg: "customMessageLabel", bold: true });
+	const fg = name === "review summary" ? cobalt[theme.appearance].fg : "customMessageLabel";
+	return theme.style(`[${name}]`, { fg, bold: true });
 }
 
 // Keep a location with its finding when it fits, otherwise move it below the title.
@@ -76,7 +82,7 @@ export function findingRows(findings: Result["findings"], theme: Theme, width: n
 	return rows;
 }
 
-export function panel(theme: Theme, bg: ThemeBg, pad: number, content: (inner: number) => string[]): Component {
+export function panel(theme: Theme, background: ThemeBg | "summary", pad: number, content: (inner: number) => string[]): Component {
 	let cached: { width: number; lines: string[] } | undefined;
 	return {
 		invalidate() { cached = undefined; },
@@ -85,7 +91,8 @@ export function panel(theme: Theme, bg: ThemeBg, pad: number, content: (inner: n
 			if (cached?.width !== width) {
 				const margin = Math.min(pad, Math.floor((width - 1) / 2));
 				const lines = content(width - margin * 2);
-				const text = new Text(lines.join("\n"), margin, 1, line => theme.bg(bg, line));
+				const bg = background === "summary" ? cobalt[theme.appearance].bg : background;
+				const text = new Text(lines.join("\n"), margin, 1, line => theme.style(line, { bg }));
 				// A single double-width glyph may be wider than the entire viewport.
 				cached = { width, lines: text.render(width).map(line => truncateToWidth(line, width)) };
 			}
@@ -97,7 +104,7 @@ export function panel(theme: Theme, bg: ThemeBg, pad: number, content: (inner: n
 interface CardOptions { expanded: boolean; outputPad: number; key: string; cwd?: string; durationMs?: number; saved?: boolean }
 
 export function reviewCard(r: CardResult | Progress, theme: Theme, options: CardOptions): Component {
-	const bg = options.saved ? "customMessageBg" : r.status === "running" ? "toolPendingBg"
+	const bg = options.saved ? "summary" : r.status === "running" ? "toolPendingBg"
 		: r.status !== "completed" || r.outcome === "failed" ? "toolErrorBg"
 		: r.outcome === "clean" ? "toolSuccessBg" : "toolPendingBg";
 	return panel(theme, bg, options.outputPad, width => {

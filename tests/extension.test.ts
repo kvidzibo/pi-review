@@ -6,7 +6,8 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, SessionManager, SettingsManager, Theme } from "@earendil-works/pi-coding-agent";
-import { stripTerminalSequences, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { backgroundAnsi, parseColor, stripTerminalSequences, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { reviewCard } from "../src/card.ts";
 import type { Result } from "../src/schema.ts";
 import { taskSummary } from "../src/summary.ts";
 import { validateToolArguments, type Context, type ToolCall } from "@earendil-works/pi-ai";
@@ -113,10 +114,11 @@ test("settings are strict, optional, and cannot inject custom tools", () => {
 	}
 });
 
-const theme = new Theme({
+const testTheme = (appearance: "dark" | "light") => new Theme({
 	text: 7, toolTitle: 7, toolOutput: 7, error: 1, success: 2, warning: 3, mdLink: 4, accent: 5,
 	muted: 8, dim: 8, customMessageLabel: 8, thinkingXhigh: 5,
-} as any, { selectedBg: 4, toolPendingBg: 0, toolSuccessBg: 2, toolErrorBg: 1, customMessageBg: 5 } as any, "truecolor");
+} as any, { selectedBg: 4, toolPendingBg: 0, toolSuccessBg: 2, toolErrorBg: 1, customMessageBg: 5 } as any, "truecolor", { appearance });
+const theme = testTheme("dark");
 const renderContext = {
 	args: {}, state: {}, outputPad: 1, isPartial: false, durationMs: undefined as number | undefined,
 	keyText: (id: string) => id === "app.tools.expand" ? "alt+o" : "",
@@ -141,8 +143,19 @@ test("review renderer adapts to terminal width, expansion and review policy", ()
 		tool.renderResult({ details, content: [] }, { expanded, isPartial: false }, theme, context);
 	const view = (component: Component, width = 86) => component.render(width).map(stripTerminalSequences).join("\n");
 	const collapsed = card(result);
-	const recap = taskSummary([{ cwd: "/tmp/sample", target: "main", rounds: [{ r: result, durationMs: 100 }] }], "compact", theme);
-	assert.ok(recap.includes(theme.getBgAnsi("customMessageBg")));
+	const groups = [{ cwd: "/tmp/sample", target: "main", rounds: [{ r: result, durationMs: 100 }] }];
+	for (const [appearance, background, label] of [["dark", "#162e56", "#b0ccfa"], ["light", "#e7effb", "#2457ad"]] as const) {
+		const palette = testTheme(appearance);
+		const saved = reviewCard(result, palette, { expanded: true, saved: true, outputPad: 1, key: "" });
+		const summary = taskSummary(groups, "compact", palette);
+		for (const lines of [saved.render(80), summary.split("\n")]) {
+			const bg = backgroundAnsi(parseColor(background), palette.getColorMode());
+			assert.ok(lines.every(line => line.startsWith(bg)));
+			assert.ok(lines[1].includes(palette.style("[review summary]", { fg: parseColor(label), bold: true })));
+			assert.ok(lines[1].includes(palette.style("Changes required", { fg: "warning", bold: true })));
+		}
+	}
+	const recap = taskSummary(groups, "compact", theme);
 	const compact = stripTerminalSequences(recap);
 	assert.match(compact, /\[review summary\] Changes required.*R3-F1 +medium +Session 界 expired\s+src\/auth.ts:42.*R3-F3.*… 2 more/s);
 	assert.doesNotMatch(compact, /R3-F4|Evidence|comment.md|[╭╰│]/);
