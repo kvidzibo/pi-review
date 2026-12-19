@@ -1,0 +1,157 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { DefaultResourceLoader, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { visibleWidth } from "@earendil-works/pi-tui";
+import type { Context } from "@earendil-works/pi-ai";
+import { Value } from "typebox/value";
+import extension, { parseSettings } from "../src/index.ts";
+
+// Node runs this file in its own process. Exercise the parent entrypoint even in a child CI shell.
+delete process.env.PI_DELEGATE_CHILD;
+delete process.env.PI_REVIEW_WRAPPER_ACTIVE;
+
+test("manifest loads in an isolated Pi instance", async t => {
+	const agentDir = mkdtempSync(join(tmpdir(), "pi-review-load-"));
+	t.after(() => rmSync(agentDir, { recursive: true, force: true }));
+	const root = fileURLToPath(new URL("../", import.meta.url));
+	const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+	const loader = new DefaultResourceLoader({
+		cwd: agentDir, agentDir, settingsManager: SettingsManager.inMemory({ packages: [] }), noExtensions: true,
+		additionalExtensionPaths: manifest.pi.extensions.map((p: string) => join(root, p)),
+		noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+	});
+	await loader.reload();
+	const { errors, extensions } = loader.getExtensions();
+	assert.deepEqual(errors, []);
+	assert.equal(extensions.length, 1);
+	assert.deepEqual([...extensions[0].commands.keys()].sort(), ["pi-review", "review"]);
+	assert.deepEqual([...extensions[0].tools.keys()], ["review", "review_resolve"]);
+});
+
+test("/pi-review and /review settings share the settings editor without running a review", async t => {
+	const agentDir = mkdtempSync(join(tmpdir(), "pi-review-settings-"));
+	const old = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	t.after(() => {
+		if (old === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = old;
+		rmSync(agentDir, { recursive: true, force: true });
+	});
+	const commands: Record<string, any> = {};
+	extension({ registerCommand(name: string, command: any) { commands[name] = command; }, on() {}, registerTool() {} } as any);
+	const edits: string[] = [];
+	const notices: string[] = [];
+	const ctx = { ui: {
+		editor: async (_title: string, value: string) => {
+			edits.push(value);
+			return edits.length === 1 ? '{"thinking":"low"}' : undefined;
+		},
+		notify: (message: string) => notices.push(message),
+	} };
+	await commands["pi-review"].handler("", ctx);
+	await commands.review.handler("settings", ctx);
+	assert.deepEqual(JSON.parse(edits[0]), { fullRounds: 9, mediumLimit: 2 });
+	assert.equal(JSON.parse(edits[1]).thinking, "low");
+	assert.equal(readFileSync(join(agentDir, "review.json"), "utf8"), edits[1]);
+	assert.deepEqual(notices, [`Saved ${join(agentDir, "review.json")}`]);
+});
+
+test("settings are strict, optional, and cannot inject custom tools", () => {
+	assert.equal(parseSettings('{"model":"test/reviewer","thinking":"high"}').fullRounds, 9);
+	for (const bad of [{ model: "oops" }, { tools: ["bash"] }, { mediumLimit: -1 }, { thinking: "oops" }]) {
+		assert.throws(() => parseSettings(JSON.stringify(bad)));
+	}
+});
+
+function call(name: string, args: object) {
+	return { type: "toolCall", name, id: `call-${name}`, arguments: args };
+}
+
+test("registered tools execute a fresh read-only model loop and reject false completion", async t => {
+	const cwd = mkdtempSync(join(tmpdir(), "pi-review-loop-"));
+	const old = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = cwd;
+	t.after(() => {
+		if (old) process.env.PI_CODING_AGENT_DIR = old; else delete process.env.PI_CODING_AGENT_DIR;
+		rmSync(cwd, { recursive: true, force: true });
+	});
+	const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgSign=false", ...args], { cwd });
+	git("init", "-q", "-b", "main");
+	git("commit", "--allow-empty", "-qm", "initial");
+	git("checkout", "-qb", "feature");
+	writeFileSync(join(cwd, "code"), "feature text\n");
+	git("add", "code"); git("commit", "-qm", "add code");
+	let accounted = 0;
+	const tools: Record<string, any> = {};
+	extension({ registerTool(tool: any) { tools[tool.name] = tool; }, on() {}, registerCommand() {}, appendUsage() { accounted++; } } as any);
+	const answers = [
+		[call("read_file", { path: "code" }), call("search", { query: "feature" })],
+		[call("log_an_issue", { severity: "high", title: "Fault 界", evidence: "observed" })],
+		[call("finish_review", { count: 1, summary: "Read code", limits: [] })],
+	];
+	const transcripts: Context[] = [];
+	const levels: (string | undefined)[] = [];
+	const ctx = { cwd, thinkingLevel: "high", model: { provider: "fake", id: "test", reasoning: true }, modelRegistry: {
+		streamSimple(_model: unknown, context: Context, options: { reasoning?: string }) {
+			levels.push(options.reasoning);
+			transcripts.push(structuredClone(context));
+			return { result: async () => ({ role: "assistant", content: answers.shift(), stopReason: "toolUse" }) };
+		},
+	} };
+	const execute = () => tools.review.execute("id", { validation: [{ check: "parent only", result: "passed" }] }, undefined, undefined, ctx);
+	const res = await execute();
+	assert.equal(res.isError, false, res.details.summary);
+	assert.equal(accounted, 3);
+	assert.deepEqual(levels, ["high", "high", "high"]);
+	assert.match(readFileSync(res.details.report, "utf8"), /fake\/test · high/);
+	assert.ok(Value.Check(tools.review.outputSchema, res.structuredContent));
+	assert.equal(res.details.findings[0].id, "R1-F1");
+	assert.deepEqual(transcripts[0].tools?.map(t => t.name), ["read_file", "search", "log_an_issue", "finish_review"]);
+	assert.doesNotMatch(JSON.stringify(transcripts), /parent only/);
+	assert.match(JSON.stringify(transcripts[1].messages.at(-1)), /code:1:feature text/);
+	const component = tools.review.renderResult(res, { expanded: false }, { fg: (_: string, s: string) => s });
+	for (const width of [22, 80]) assert.ok(component.render(width).every((s: string) => visibleWidth(s) <= width));
+	await tools.review_resolve.execute("id", { resolutions: [{ id: "R1-F1", dismiss: "not applicable" }] }, undefined, undefined, ctx);
+	writeFileSync(join(cwd, "review.json"), '{"thinking":"off"}');
+	const finish = call("finish_review", { count: 1, summary: "Corrected", limits: [] });
+	const valid = { title: "Issue", evidence: "Observed", severity: "high" };
+	answers.push([call("bash", {})], [call("read_file", { path: "code", start: 0 })],
+		[call("log_an_issue", { ...valid, title: "x".repeat(181) })],
+		[call("log_an_issue", { ...valid, line: 1, retryId: "1" })], [call("log_an_issue", { ...valid, retryId: "1" })], [finish]);
+	const recovered = await execute();
+	assert.equal(recovered.isError, false, recovered.details.summary);
+	assert.equal(recovered.details.findings.length, 1);
+	assert.match(JSON.stringify(transcripts[7].messages.at(-1)), /Resubmit this finding with retryId: 1\./);
+	assert.equal(levels.at(-1), undefined);
+	for (const response of transcripts.slice(4, 8)) assert.equal((response.messages.at(-1) as any).isError, true);
+	// Neither another valid finding nor a correction of only one rejection clears the others.
+	const critical = { ...valid, severity: "critical", title: "Critical A", line: 1 };
+	answers.push([call("log_an_issue", critical)],
+		[call("log_an_issue", { ...valid, severity: "low", title: "Unrelated B" })], [finish],
+		[call("log_an_issue", { ...valid, title: "Rejected C", line: 3 })],
+		[call("log_an_issue", { ...critical, file: "code", retryId: 1 })],
+		[call("finish_review", { count: 2, summary: "still missing C", limits: [] })],
+		[call("log_an_issue", { ...valid, title: "Rejected C", file: "code", line: 3, retryId: 2 })],
+		[call("finish_review", { count: 3, summary: "all recorded", limits: [] })]);
+	const retried = await execute();
+	assert.equal(retried.details.summary, "all recorded");
+	assert.deepEqual(retried.details.findings.map((f: any) => f.severity), ["low", "critical", "high"]);
+	assert.match(JSON.stringify(transcripts.at(-5)?.messages.at(-1)), /pending retryId before finishing: 1/);
+	assert.match(JSON.stringify(transcripts.at(-2)?.messages.at(-1)), /pending retryId before finishing: 2/);
+	assert.ok(Value.Check(tools.review.outputSchema, retried.structuredContent));
+	for (const bad of [[], [call("bash", {})], [finish]]) {
+		const before = transcripts.length;
+		answers.push(...Array.from({ length: bad.length ? 6 : 1 }, () => bad));
+		const failure = await execute();
+		assert.equal(failure.isError, true);
+		assert.equal(failure.details.rereview, true);
+		assert.equal(failure.details.outcome, "failed");
+		assert.equal(transcripts[before].messages.length, 1);
+		if (bad.length) assert.match(failure.details.summary, /correction limit/);
+		assert.match(JSON.stringify(transcripts.at(-1)), /Dismissed: not applicable/);
+	}
+});
