@@ -72,6 +72,18 @@ test("search, pin and clear independent model and thinking overrides", async t =
 	assert.deepEqual(errors, []);
 });
 
+test("only model IDs, not provider names, can contain slashes in a saved pin", async t => {
+	const { run, screens, read, errors } = setup(t, [
+		{ provider: "local/team", id: "review" },
+		{ provider: "local", id: "team/review" },
+	]);
+	await run([enter], [down, enter], [esc]);
+	assert.doesNotMatch(screens[1], /local\/team/);
+	assert.match(screens[1], /team\/review\s+local/);
+	assert.equal(read().model, "local/team/review");
+	assert.deepEqual(errors, []);
+});
+
 test("a stale pin does not hide login guidance when there are no available models", async t => {
 	const { path, run, screens, read } = setup(t, []);
 	writeFileSync(path, '{"model":"missing/model"}');

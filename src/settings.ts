@@ -77,11 +77,15 @@ const thinkingDescriptions = {
 
 function pick(ctx: ExtensionContext, key: "model" | "thinking", current?: string) {
 	const model = key === "model";
-	const available = model ? ctx.modelRegistry.getAvailable() : [];
+	// review.json splits at the first slash. Only offer identities it can round-trip.
+	const available = model ? ctx.modelRegistry.getAvailable().filter(({ provider, id }) => {
+		const value = `${provider}/${id}`;
+		return !provider.includes("/") && plain(value) === value && Value.Check(settingsSchema.properties.model, value);
+	}) : [];
 	const options: SelectItem[] = [{ value: "", label: "session", description: model ? sessionModel(ctx) : `Follow the active level · ${ctx.thinkingLevel ?? "off"}` }];
 	if (model) {
 		for (const { provider, id } of available) {
-			options.push({ value: `${provider}/${id}`, label: plain(id), description: plain(provider) });
+			options.push({ value: `${provider}/${id}`, label: id, description: provider });
 		}
 		if (current && !options.some(item => item.value === current)) {
 			options.push({ value: current, label: plain(current), description: "unavailable" });
