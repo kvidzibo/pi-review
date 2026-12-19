@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -363,8 +363,13 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 		const link = ctx.sessionManager.getLeafEntry();
 		assert.equal(link?.type, "custom");
 		const { sessionId: id } = link.data as { sessionId: string };
-		assert.equal(SessionManager.continueRecent(subdir, dir).getSessionId(), ctx.sessionManager.getSessionId());
-		assert.ok(SessionManager.findById(subdir, id, dir));
+		const file = SessionManager.findById(subdir, id, dir);
+		assert.ok(file);
+		const working = ctx.sessionManager.getSessionFile()!;
+		const delta = statSync(working).mtimeMs - statSync(file).mtimeMs;
+		assert.ok(delta >= 0);
+		// Pi sorts by mtime alone; tie-breaking is not part of its contract.
+		if (delta > 0) assert.equal(SessionManager.continueRecent(subdir, dir).getSessionFile(), working);
 		assert.ok((await SessionManager.list(subdir, dir)).some(s => s.id === id && s.cwd === subdir));
 	}
 });

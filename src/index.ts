@@ -62,8 +62,8 @@ export default function piReview(pi: ExtensionAPI) {
 				current = run;
 				refresh();
 			});
-			// Link back without adding model context. This also leaves the working session
-			// as Pi's most recent file for --continue, even for slash-command reviews.
+			// Link back without adding model context. Write the working session last for
+			// --continue; Pi decides ties when the filesystem gives both files the same mtime.
 			if (r.sessionId && !lifetime.signal.aborted) pi.appendEntry("pi-review", { sessionId: r.sessionId });
 			return { r, thinking, durationMs: performance.now() - started };
 		} finally {
