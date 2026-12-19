@@ -13,6 +13,7 @@ End by calling finish_review alone with the scope summary, exact number of issue
 Summarize only what you reviewed in one sentence of at most 12 words, e.g. "Reviewed extension defaults and startup checks." Omit the verdict, findings, file lists and process details.
 If any diffs cannot be completed, explain why in skippedDiffReason. Use limits only for other material you needed but could not inspect, such as an unreadable caller. State what you missed and why. The host handles binary notices, including deliberately suppressed generated text. Do not count these notices as gaps or repeat encoding or submodule limits already flagged by the host.
 Report missing third-party source as a limit only when repository evidence points to a specific correctness or compatibility risk you cannot resolve without it. Otherwise, leave runtime behavior such as how a UI library renders multiline prompts to the parent agent.
+For any limits or skipped diffs, set blocked to true if any gap needs intervention (e.g. missing source, inaccessible dependency). Set it to false only if a fresh attempt with the same tools and committed files could cover all gaps (e.g. a transient read error).
 Inspect generated artifacts for consistency with the code that produces them. The parent agent handles builds, tests, runtime checks, artifact regeneration and checksum verification. Do not report lack of shell access or inability to perform these checks as gaps. For example, if you inspected the patch and relevant context but could not recompute checksums, return limits: [].`;
 
 const side = Type.Optional(StringEnum(["head", "base"] as const));
@@ -36,7 +37,7 @@ const tools: Tool[] = [
 		parameters: Type.Object({ ...issue.properties, retryId: Type.Optional(Type.Integer({ minimum: 1 })) }, strict) },
 	{ name: "finish_review", description: "Complete the review. Call alone. Include skippedDiffReason only if diffs remain. Use limits for other gaps, otherwise [].",
 		parameters: Type.Object({ summary: text(), count: Type.Integer({ minimum: 0 }), limits: Type.Array(text(512), { maxItems: 20 }),
-			skippedDiffReason: Type.Optional(text(512)) }, strict) },
+			skippedDiffReason: Type.Optional(text(512)), blocked: Type.Optional(Type.Boolean()) }, strict) },
 ];
 
 function diffProgress(remaining: Set<string>) {
@@ -126,6 +127,9 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 							throw new Error(`Missing complete git diff. Read the remaining diffs or explain why in skippedDiffReason. ${diffProgress(remaining)}`);
 						}
 						if (!remaining.size && args.skippedDiffReason) throw new Error("All diffs delivered. Omit skippedDiffReason.");
+						if (remaining.size || args.limits.length) {
+							if (args.blocked === undefined) throw new Error("Set blocked: true for missing sources or other gaps needing intervention, false for transient gaps only.");
+						} else if (args.blocked) throw new Error("Explain the blocker in limits or omit blocked.");
 					}
 					if (call.name === "log_an_issue" && args.retryId !== undefined && !pending.has(args.retryId)) {
 						throw new Error("Unknown retryId.");
@@ -151,7 +155,7 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 					result("Review submitted.");
 					const limits = args.skippedDiffReason
 						? [`${diffProgress(remaining)}. Reason: ${args.skippedDiffReason}`, ...args.limits] : args.limits;
-					return { summary: args.summary, limits };
+					return { summary: args.summary, limits, blocked: args.blocked };
 				}
 				let output: string;
 				let isError = false;

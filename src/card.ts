@@ -1,6 +1,6 @@
 import type { Theme, ThemeBg, ThemeColor } from "@earendil-works/pi-coding-agent";
 import { parseColor, Text, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
-import { plain } from "./history.ts";
+import { plain, reviewAction } from "./history.ts";
 import type { CardResult, Issue, Progress, Result } from "./schema.ts";
 
 const severityColors: Record<Issue["severity"], ThemeColor> = {
@@ -38,9 +38,8 @@ export function duration(ms: number, live = false) {
 }
 
 export function nextStep(r: Result, theme: Theme) {
-	if (!r.rereview) return "";
-	const next = r.outcome === "changes_required" && !r.limits.length ? "Re-review after fixes" : "Re-review required";
-	return theme.fg("muted", " · ") + theme.fg("warning", next);
+	const next = reviewAction(r);
+	return next ? theme.fg("muted", " · ") + theme.fg("warning", next) : "";
 }
 
 const cobalt = {

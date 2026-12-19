@@ -51,13 +51,15 @@ Call `review` again after committing fixes. Requirements and focus are retained 
 
 ### After Pi finishes
 
-When Pi uses the review tool, a terminal notification summarizes the rounds from that task once Pi finishes retries and queued follow-ups. It groups results by worktree and review cycle. The notification adds nothing to model context and doesn't run another review. The tool still returns its normal result to Pi. Manual `/review` commands don't trigger a second notification.
+When Pi uses the review tool, a terminal notification shows one card per worktree once Pi finishes retries and queued follow-ups. The headline is the **latest review's verdict**, not approval of every range in the task. For multiple attempts, the card shows their count, total review time and the latest finding count. Earlier reviewer gaps remain unconfirmed unless a later review covers the same pinned base and head without reviewer gaps in the same cycle. Static exclusions such as binary files don't prevent a complete text review. Limits repeated on the latest range and inherited static exclusions appear as current limits, not new warnings.
+
+The notification adds nothing to model context and doesn't run another review. Manual `/review` commands don't trigger a second notification.
 
 Choose **After task** in `/pi-review` or set `taskSummary` in `review.json`:
 
-- `compact` (default): final verdict, up to three lines of summary, up to three finding titles and round history. The history labels retries and shows the first coverage limit from earlier incomplete attempts. After a clean full review, it highlights earlier findings not reported again. This isn't proof of a fix.
-- `detailed`: each round's summary, findings, evidence and limits. The recap omits report links because a later review cycle can overwrite the file.
-- `issues`: compact summary only for cycles ending with findings, coverage limits, failure or cancellation.
+- `compact` (default): latest summary, up to three finding titles, review history and up to three distinct earlier unconfirmed limits. Across cycles, the history shows pinned ranges and groups identical retries. After a clean full review, it highlights findings not reported again within that cycle. This isn't proof of a fix.
+- `detailed`: every attempt's summary, findings, evidence and limits, newest first. The recap omits report links because a later review cycle can overwrite the file.
+- `issues`: compact summary for worktrees with unconfirmed gaps or any cycle ending with findings, coverage limits, failure or cancellation.
 - `off`: no automatic summary. Inline cards and the saved **Review summary** remain available.
 
 ## Inspect a review session
@@ -73,7 +75,8 @@ Opening a transcript doesn't restart the review loop. Any follow-up uses normal 
 ## Policy
 
 - Any finding means `changes_required` on a completed review. One critical or high, or more than two mediums, requires re-review. Lows never trigger it. Address all findings even if `rereview` is false.
-- Failed, cancelled and partial reviews require another pass after the blocker is addressed. A second partial review on the same HEAD stops automatic retries for coverage gaps; resolve it manually. A completed review with coverage limits but no findings is `incomplete`.
+- Failed, cancelled and transiently interrupted reviews request another pass. A completed review with coverage limits but no findings is `incomplete`.
+- For gaps or skipped diffs, the reviewer must say whether the same tools and files could cover them on retry. Missing source or inaccessible dependencies need intervention: the tool returns `blocked: true` and doesn't request a retry for that gap. A second consecutive partial review on the same HEAD also sets `blocked`. Serious findings can still require re-review after fixes and unblocking. These flags guide the agent; they don't disable manual reviews.
 - The first nine complete rounds cover the full diff. Later rounds review fixes since the last fully assessed head, falling back to the full range on an unchanged head. Partial or failed attempts don't move the baseline. A branch switch, moved target, changed merge base or rewritten head lineage starts a fresh cycle.
 
 Defaults use Pi's current model and thinking level (clamped to supported levels) in a new conversation, **not** the parent transcript. Use `/pi-review` to pin a reviewer without changing your session. Type to filter settings, then press Enter to edit. Search models by provider or ID. The picker excludes provider names containing `/` because the first slash separates the provider from the model ID. Choose `session` to remove a model or thinking override. Each confirmed change saves immediately across projects; Escape goes back without undoing earlier changes. **Restore defaults** asks for confirmation. Saves briefly take a `review.json.lock` directory beside the file. If a crash leaves it behind, verify no other session is saving before removing the empty directory.

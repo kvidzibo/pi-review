@@ -142,6 +142,52 @@ test("compact previews wrap to three rows without clearing the background at the
 	}
 });
 
+test("one recap per worktree keeps the latest verdict separate from earlier gaps", () => {
+	const attempt = (base: string, head: string, seconds: number, limits: string[] = []) => ({
+		durationMs: seconds * 1000,
+		r: { base, head, limits, status: "completed", outcome: limits.length ? "incomplete" : "clean", rereview: !!limits.length,
+			round: 1, scope: "full", model: "test/model", summary: `Reviewed ${head}`, report: "comment.md", findings: [] } satisfies Result,
+	});
+	const cwd = "/tmp/example";
+	const first = attempt("base1", "head1", 143, ["Missing Codemode"]);
+	const retry = attempt("base1", "head1", 99, ["Missing Codemode", "Missing pi-tui"]);
+	const groups = [
+		{ cwd, target: "base1", rounds: [first, retry] },
+		{ cwd: "/tmp/other", target: "main", rounds: [attempt("main", "other", 50)] },
+		{ cwd, target: "base2", rounds: [attempt("base2", "head2", 145)] },
+		{ cwd, target: "base3", rounds: [attempt("base3", "head3", 100)] },
+	];
+	for (const mode of ["compact", "issues", "detailed"] as const) {
+		const text = stripTerminalSequences(taskSummary(groups, mode, theme));
+		assert.equal(text.match(/\[review summary\]/g)?.length, mode === "issues" ? 1 : 2);
+		assert.match(text, /\[review summary\] ✓ Clean · head3.*4 reviews · 8m 7s · 0 findings on latest.*Reviewed head3/s);
+		assert.match(text, /Earlier coverage gaps · resolution unconfirmed.*Missing Codemode.*Missing pi-tui/s);
+		assert.doesNotMatch(text, /Re-review required|comment\.md/);
+		if (mode === "detailed") assert.match(text, /Round 1 \(retry\).*Reviewed head1/s);
+		else {
+			assert.match(text, /base1…head1 +Incomplete \(2 attempts\).*base2…head2 +✓ Clean.*base3…head3 +✓ Clean/s);
+			assert.equal(text.match(/Missing Codemode/g)?.length, 1);
+		}
+	}
+	const oneCycle = (base: string, head: string) => stripTerminalSequences(taskSummary([
+		{ cwd, target: "main", rounds: [first, attempt(base, head, 2)] },
+	], "issues", theme));
+	assert.equal(oneCycle("base1", "head1"), "");
+	assert.match(oneCycle("base2", "head1"), /resolution unconfirmed/);
+	assert.match(oneCycle("base1", "head2"), /resolution unconfirmed/);
+
+	const blocked = { ...first, r: { ...first.r, blocked: true, rereview: false } };
+	for (const mode of ["compact", "issues", "detailed"] as const) {
+		const repeated = stripTerminalSequences(taskSummary([{ cwd, target: "main", rounds: [first, blocked] }], mode, theme));
+		assert.match(repeated, /Limit: Missing Codemode.*Blocked/s);
+		assert.doesNotMatch(repeated, /Earlier limit|resolution unconfirmed/);
+		assert.equal(repeated.match(/Missing Codemode/g)?.length, mode === "detailed" ? 2 : 1);
+	}
+	const mixed = stripTerminalSequences(taskSummary([{ cwd, target: "main", rounds: [retry, blocked] }], "compact", theme));
+	assert.equal(mixed.match(/Missing Codemode/g)?.length, 1);
+	assert.match(mixed, /resolution unconfirmed\s+• Missing pi-tui/);
+});
+
 test("review renderer adapts to terminal width, expansion and review policy", () => {
 	const tools: Record<string, any> = {};
 	extension({ registerTool(tool: any) { tools[tool.name] = tool; }, on() {}, registerCommand() {} } as any);
@@ -299,7 +345,7 @@ test("only current task review results reach the terminal once at settlement", a
 		}) }) },
 	};
 	const issue = call("log_an_issue", { title: "Expiry\ncheck", severity: "high", evidence: "No timeout" });
-	const finish = (summary: string, count = 0, limits: string[] = []) => call("finish_review", { count, summary, limits });
+	const finish = (summary: string, count = 0, limits: string[] = []) => call("finish_review", { count, summary, limits, blocked: !!limits.length });
 	const run = async (...calls: typeof answers) => {
 		if (calls.length) answers.push(call("git", { operation: "diff" }), ...calls);
 		return tools.review.execute("id", {}, undefined, undefined, ctx);
@@ -310,7 +356,7 @@ test("only current task review results reach the terminal once at settlement", a
 	await events.agent_end?.({}, ctx);
 	const clean = await run(finish("Checked again"));
 	assert.doesNotMatch(JSON.stringify(clean), /Review summary|Original|Expiry/i);
-	assert.deepEqual(notices, []);
+	assert.equal(notices.length, 0);
 	await settle();
 	await settle();
 	assert.equal(notices.length, 1);
@@ -323,7 +369,8 @@ test("only current task review results reach the terminal once at settlement", a
 	git("checkout", "-qb", "another-cycle");
 	await run(finish("Different branch"));
 	await settle();
-	assert.match(notices[1], /Incomplete.*Round 3.*No timeout.*Round 4.*Limit: Coverage gap.*\[review summary\] ✓ Clean.*Different branch/s);
+	assert.equal(notices[1].match(/\[review summary\]/g)?.length, 1);
+	assert.match(notices[1], /\[review summary\] ✓ Clean.*Different branch.*resolution unconfirmed.*Incomplete.*Round 4.*Limit: Coverage gap.*Round 3.*No timeout/s);
 	assert.doesNotMatch(notices[1], /Original|Not reported again|comment\.md/);
 
 	mode("issues");
@@ -331,8 +378,8 @@ test("only current task review results reach the terminal once at settlement", a
 	git("checkout", "-qb", "other");
 	await run(finish("New cycle"));
 	await settle();
-	assert.match(notices[2], /Changes required.*Old cycle/s);
-	assert.doesNotMatch(notices[2], /New cycle/);
+	assert.match(notices[2], /✓ Clean.*New cycle.*1 finding.*Old cycle.*Expiry check/s);
+	assert.doesNotMatch(notices[2], /Not reported again/);
 	await run(finish("Clean"));
 	await settle();
 	mode("off");
@@ -358,7 +405,7 @@ test("only current task review results reach the terminal once at settlement", a
 	mode("issues");
 	await run(finish("Partial", 0, ["Missing file"]));
 	await settle();
-	assert.match(notices[4], /Incomplete.*Limit: Missing file/s);
+	assert.match(notices[4], /Incomplete.*Limit: Missing file.*Blocked · resolve before retrying/s);
 	await run();
 	await settle();
 	assert.match(notices[5], /Failed.*Review failed/s);
@@ -372,6 +419,20 @@ test("only current task review results reach the terminal once at settlement", a
 	await run(finish("Checked the API contract"));
 	await settle();
 	assert.match(notices[7], /Round (\d+): Incomplete → Round \1 \(retry\): ✓ Clean\s+Earlier limit \(Round \1\): Missing dependency sources/);
+
+	writeFileSync(join(cwd, "review.json"), JSON.stringify({ fullRounds: 1, taskSummary: "issues" }));
+	writeFileSync(join(cwd, "icon"), Buffer.from([0, 1, 2, 255]));
+	git("add", "icon"); git("commit", "-qm", "binary");
+	await run(call("finish_review", { summary: "Partial", count: 0, limits: ["Read error"], blocked: false }));
+	await run(finish("Checked text"));
+	writeFileSync(join(cwd, "code"), "fix\n");
+	git("commit", "-qam", "fix");
+	const fix = await run(finish("Checked fix"));
+	assert.equal(fix.details.scope, "fix");
+	await settle();
+	assert.match(notices[8], /Incomplete.*Checked fix.*Limit: Binary.*Earlier limit \(Round \d+\): Read error/s);
+	assert.equal(notices[8].match(/Binary changes/g)?.length, 1);
+	assert.doesNotMatch(notices[8], /resolution unconfirmed/);
 });
 
 test("diff pages report outstanding paths and other limits cannot hide missing diffs", async t => {
@@ -392,14 +453,17 @@ test("diff pages report outstanding paths and other limits cannot hide missing d
 	const page = (page: number) => call("git", { operation: "diff", path: "large", page });
 	const other = "Dependency sources unavailable";
 	const partial = { summary: "Checked large file", count: 0, limits: [other] };
-	const skipped = call("finish_review", { ...partial, skippedDiffReason: "Could not fetch code" });
-	answers.push(page(1), page(2), call("finish_review", partial), skipped);
+	const reason = { ...partial, skippedDiffReason: "Could not fetch code" };
+	const skipped = call("finish_review", { ...reason, blocked: true });
+	answers.push(page(1), page(2), call("finish_review", partial), call("finish_review", reason), skipped);
 	const result = await execute();
 	assert.match(replies[0], /Continue with page 2.*Paths needing a complete git diff: 2 \["code","large"\]/s);
 	assert.match(replies[1], /end\n.*Paths needing a complete git diff: 1 \["code"\]/s);
 	assert.match(replies[2], /Missing complete git diff.*skippedDiffReason/);
+	assert.match(replies[3], /Set blocked/);
 	assert.equal(result.details.outcome, "incomplete");
-	assert.equal(result.details.rereview, true);
+	assert.equal(result.details.blocked, true);
+	assert.equal(result.details.rereview, false);
 	assert.deepEqual(result.details.limits, ['Paths needing a complete git diff: 1 ["code"]. Reason: Could not fetch code', other]);
 
 	answers.push(page(1), page(2), call("git", { operation: "diff", path: "code" }), skipped,
@@ -407,6 +471,12 @@ test("diff pages report outstanding paths and other limits cannot hide missing d
 	assert.equal((await execute()).details.outcome, "clean");
 	assert.match(replies.at(-2)!, /Paths needing a complete git diff: 0/);
 	assert.match(replies.at(-1)!, /Omit skippedDiffReason/);
+
+	answers.push(call("git", { operation: "diff" }), call("git", { operation: "diff", page: 2 }),
+		call("finish_review", { ...partial, limits: ["Transient read error"], blocked: false }));
+	const transient = await execute();
+	assert.equal(transient.details.outcome, "incomplete");
+	assert.equal(transient.details.rereview, true);
 });
 
 test("registered review tool executes a fresh read-only model loop and rejects false completion", async t => {

@@ -85,7 +85,7 @@ export default function piReview(pi: ExtensionAPI) {
 		exposure: "model-only", executionMode: "sequential",
 		description: "Independent static review of commits against base (previous target or default branch).",
 		promptSnippet: "Review a committed Git diff in a fresh context.",
-		promptGuidelines: ["Call review with requirements, not approval requests. Address findings. If rereview, retry after fixes or unblocking. Report unchanged limits/failures; never loop. Non-clean results aren't approval."],
+		promptGuidelines: ["Call review with requirements, not approval requests. Address findings. If blocked, report the gap; don't retry until unblocked. If rereview, retry after fixes or unblocking. Report unchanged limits/failures; never loop. Non-clean results aren't approval."],
 		async execute(_id, args, signal, update, ctx) {
 			reviewArgs.validate(args);
 			const { r, thinking, durationMs, cwd, run } = await start(ctx, args, signal,
@@ -93,7 +93,7 @@ export default function piReview(pi: ExtensionAPI) {
 			if (ctx.mode === "tui" && run && !lifetime.signal.aborted) {
 				const key = `${cwd}:${run.cycle}`;
 				const group = pending.get(key) ?? { cwd, target: run.target, rounds: [] };
-				group.rounds.push({ r, durationMs });
+				group.rounds.push({ r, durationMs, manualLimits: run.manualLimits });
 				pending.set(key, group);
 			}
 			return { content: [{ type: "text", text: JSON.stringify(r) }], details: { ...r, thinking }, structuredContent: r, isError: r.status !== "completed" };

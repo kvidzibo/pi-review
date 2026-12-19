@@ -11,15 +11,14 @@ export interface Assignment {
 	recordSession: (id: string, onFailure: (message: string) => void) => void;
 	log: (finding: Issue) => void;
 }
-export type Reviewer = (task: Assignment) => Promise<{ summary: string; limits: string[] }>;
+export type Reviewer = (task: Assignment) => Promise<{ summary: string; limits: string[]; blocked?: boolean }>;
 export interface Worktree { cwd: string; dir: string }
 
-function decide(run: Run, settings: Settings, repeatedGap: boolean) {
+function decide(run: Run, settings: Settings) {
 	const failed = run.status !== "completed";
 	run.partial = run.limits.length > 0;
-	run.rereview = failed || (run.partial && !repeatedGap) || run.findings.some(i => ["critical", "high"].includes(i.severity)) ||
+	run.rereview = failed || (run.partial && !run.blocked) || run.findings.some(i => ["critical", "high"].includes(i.severity)) ||
 		run.findings.filter(i => i.severity === "medium").length > settings.mediumLimit;
-	if (repeatedGap) run.limits.push("Coverage is still incomplete on this HEAD. Resolve the blocker manually before another attempt.");
 	// Static coverage exclusions cannot be fixed by retrying the same text review.
 	run.limits.push(...(run.manualLimits ?? []));
 	run.outcome = failed ? "failed" : run.findings.length ? "changes_required" : run.limits.length ? "incomplete" : "clean";
@@ -55,7 +54,6 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 		save(dir, runs);
 		writeReport(dir, runs);
 		progress?.(run);
-		let rangeChanged = false;
 		let recordFailure: ((message: string) => void) | undefined;
 		try {
 			const report = await reviewer({ cwd, run, inspection, signal, previous: prior.flatMap(r => r.findings),
@@ -73,11 +71,14 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 			signal.throwIfAborted();
 			run.summary = report.summary;
 			run.limits.push(...report.limits);
-			rangeChanged = await commit(cwd, "HEAD") !== head || await branch(cwd) !== name || await commit(cwd, target) !== tip;
+			const rangeChanged = await commit(cwd, "HEAD") !== head || await branch(cwd) !== name || await commit(cwd, target) !== tip;
+			signal.throwIfAborted();
 			if (rangeChanged) {
 				run.limits.push("Target or HEAD changed during review. Review the new range.");
+			} else if (run.limits.length && (report.blocked || (continuing && last.head === head && last.partial && last.status === "completed"))) {
+				// A known blocker, or a second gap on this HEAD, needs intervention rather than a blind retry.
+				run.blocked = true;
 			}
-			signal.throwIfAborted();
 			run.status = "completed";
 		} catch (error) {
 			run.status = signal.aborted ? "cancelled" : "failed";
@@ -86,12 +87,10 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 			catch { run.limits.push("Could not save the final error in the review session."); }
 		}
 		run.durationMs = Date.now() - start;
-		const repeatedGap = Boolean(!rangeChanged && continuing && last.head === head && last.partial && last.status === "completed" &&
-			run.status === "completed" && run.limits.length);
-		decide(run, settings, repeatedGap);
+		decide(run, settings);
 		save(dir, runs);
 		const report = writeReport(dir, runs);
 		return { round, base, head, scope: run.scope, model, status: run.status, outcome: run.outcome, rereview: run.rereview,
-			summary: run.summary, limits: run.limits, findings: run.findings, report, ...(run.sessionId && { sessionId: run.sessionId }) };
+			summary: run.summary, limits: run.limits, findings: run.findings, report, ...(run.blocked && { blocked: true }), ...(run.sessionId && { sessionId: run.sessionId }) };
 	});
 }
