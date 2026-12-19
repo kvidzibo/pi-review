@@ -398,7 +398,7 @@ async function bashSession(t: TestContext) {
 		return review.execute("call-review", input);
 	};
 	const reaches = session.getAllTools().find(tool => tool.name === "review")!.reachesTools!;
-	return { cwd, tree, git, session, commands, answers, transcripts, run, reaches };
+	return { cwd, tree, git, session, commands, answers, transcripts, run, reaches, usage: message.usage, model };
 }
 
 test("Bash only lets the reviewer fetch pinned changes without injected diffs and retains Pi hooks", async t => {
@@ -455,6 +455,31 @@ test("Bash only cannot report clean without a successful command and can disclos
 	assert.equal(result.details.blocked, true);
 	assert.deepEqual(result.details.limits, ["Blocked by hook"]);
 	assert.match(JSON.stringify(transcripts[2].messages.at(-1)), /bash/i);
+});
+
+test("Bash only preserves partial findings and correction turns at the context and turn limits", async t => {
+	const { cwd, answers, run, transcripts, commands, usage, model } = await bashSession(t);
+	writeFileSync(join(cwd, "review.json"), '{"bashOnly":true}');
+	const finding = { severity: "low", title: "Broken", evidence: "Missing type" };
+	const report = [{ type: "text" as const, text: JSON.stringify({ summary: "Checked types", findings: [finding], limits: [] }) }];
+	const inspect = [call("bash", { command: "git diff --stat main HEAD" })];
+	answers.push(inspect, ...Array(53).fill([call("bash", { command: "echo forbidden" })]),
+		...Array(5).fill([{ type: "text", text: "invalid" }]), report);
+	const partial = await run();
+	assert.equal(partial.details.blocked, true);
+	assert.match(partial.details.limits[0], /turn limit/);
+	assert.equal(partial.details.findings.length, 1);
+	assert.equal(commands.length, 53);
+	assert.match(JSON.stringify(transcripts[54].messages.at(-1)), /Submit the JSON report/);
+	assert.match(JSON.stringify(transcripts[59].messages.at(-1)), /valid review JSON/);
+
+	usage.totalTokens = model.contextWindow - 1000;
+	answers.push(inspect, report);
+	const limited = await run();
+	assert.equal(limited.details.blocked, true);
+	assert.match(limited.details.limits[0], /context limit/);
+	assert.equal(commands.length, 53);
+	assert.doesNotMatch(JSON.stringify(transcripts.at(-1)!.messages), /diff --git/);
 });
 
 test("clickable status follows live tool and command reviews, including retries and cycle resets", async t => {

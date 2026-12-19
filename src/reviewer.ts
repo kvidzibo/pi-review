@@ -1,5 +1,5 @@
 import { clampThinkingLevel, StringEnum, validateToolCall, type AssistantMessage, type Context, type Message, type Tool } from "@earendil-works/pi-ai";
-import { SessionManager, type ExtensionContext, type ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import { calculateContextTokens, SessionManager, type ExtensionContext, type ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { grep, inspectionLimit, listTree, readBlob } from "./git.ts";
@@ -130,6 +130,7 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 		let nextRetry = 1;
 		const maxTurns = 60, maxCorrections = 5;
 		let bashSucceeded = false;
+		let bashLimit: string | undefined;
 		for (let turn = 0; turn < maxTurns; turn++) {
 			signal.throwIfAborted();
 			const answer = await ctx.modelRegistry.streamSimple(model, context, { signal, reasoning }).result();
@@ -145,15 +146,21 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 				let report: unknown;
 				try { report = JSON.parse(content); } catch { /* Request a corrected report below. */ }
 				if (!Value.Check(bashReport, report) || report.findings.some(invalidLocation) ||
-					(report.limits.length ? report.blocked === undefined : report.blocked || !bashSucceeded)) {
+					(report.limits.length ? report.blocked === undefined : report.blocked) ||
+					(!bashSucceeded && !bashLimit && !report.limits.length)) {
 					if (++corrections > maxCorrections) throw new Error("Invalid Bash-only review report.");
-					append({ role: "user", timestamp: Date.now(), content: "Return only valid review JSON with summary, findings, limits and blocked. Use repository-relative files with line numbers. Set blocked only for gaps. If no Bash command succeeded, inspect the pinned changes with Bash or explain the gap in limits." });
+					append({ role: "user", timestamp: Date.now(), content: "Return only valid review JSON with summary, findings, limits and blocked. Use repository-relative files with line numbers. Set blocked only for gaps. If no Bash command succeeded, explain the gap in limits." });
 					continue;
 				}
 				for (const finding of report.findings) log(finding);
+				if (bashLimit) {
+					report.limits.unshift(bashLimit);
+					report.blocked = true;
+				}
 				return report;
 			}
 			if (!calls.length) throw new Error("Reviewer did not call finish_review. Coverage unknown.");
+			let available = bashOnly ? model.contextWindow - calculateContextTokens(answer.usage) : 0;
 			for (const call of calls) {
 				signal.throwIfAborted();
 				onToolCall();
@@ -209,7 +216,16 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 					return { summary: args.summary, limits, blocked: args.blocked };
 				}
 				if (bash) {
+					// Reserve room for the final JSON report and its correction turns.
+					if (turn + 1 >= maxTurns - maxCorrections - 1) bashLimit ??= "Bash inspection stopped near the turn limit.";
+					if (available < Math.min(16384, model.contextWindow / 2)) bashLimit ??= "Bash inspection stopped near the context limit.";
+					if (bashLimit) {
+						result(`${bashLimit} Submit the JSON report now with findings so far. The host records this gap.`, true);
+						continue;
+					}
 					const { output, isError } = await bash(cwd, signal, args.command);
+					// Budget conservatively for multiple tool results before the next usage update.
+					available -= output.length;
 					if (!isError) bashSucceeded = true;
 					result(output, isError);
 					continue;
