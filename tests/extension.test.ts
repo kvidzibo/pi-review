@@ -252,8 +252,13 @@ test("only current task review results reach the terminal once at settlement", a
 	} as any);
 	const notices: string[] = [];
 	const answers: ReturnType<typeof call>[] = [];
+	const levels: string[] = [];
 	const ctx = {
-		cwd, sessionManager: SessionManager.inMemory(cwd), mode: "tui", ui: { theme, notify: (message: string) => notices.push(stripTerminalSequences(message)), setStatus() {} },
+		cwd, sessionManager: SessionManager.inMemory(cwd), mode: "tui",
+		ui: { theme, notify(message: string, level = "info") {
+			notices.push(stripTerminalSequences(message));
+			levels.push(level);
+		}, setStatus() {} },
 		model: { provider: "fake", id: "test", reasoning: false },
 		modelRegistry: { streamSimple: () => ({ result: async () => ({
 			role: "assistant", content: answers.splice(0, 1), stopReason: "toolUse",
@@ -311,6 +316,7 @@ test("only current task review results reach the terminal once at settlement", a
 	await commands.review.handler("", ctx);
 	await settle();
 	assert.equal(notices.length, 4);
+	assert.equal(levels[3], "info");
 	assert.match(notices[3], /Manual.*comment\.md/s);
 	assert.match(notices[3], /\[review\] ✓ Clean/);
 	assert.doesNotMatch(notices[3], /review summary/);
@@ -322,6 +328,10 @@ test("only current task review results reach the terminal once at settlement", a
 	await run();
 	await settle();
 	assert.match(notices[5], /Failed.*Review failed/s);
+
+	await commands.review.handler("", ctx);
+	assert.equal(levels[6], "error");
+	assert.match(notices[6], /\[review\] × Failed.*Review failed.*comment\.md/s);
 });
 
 test("registered review tool executes a fresh read-only model loop and rejects false completion", async t => {

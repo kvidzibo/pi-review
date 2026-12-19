@@ -150,9 +150,12 @@ export default function piReview(pi: ExtensionAPI) {
 				} else {
 					try {
 						const { r, durationMs, thinking } = await start(ctx, { base: action || undefined }, undefined, line => ctx.ui.setStatus("pi-review", line));
-						if (ctx.mode === "tui") {
-							ctx.ui.notify(notice(reviewCard({ ...r, thinking }, ctx.ui.theme, { durationMs, expanded: true, outputPad: 1, key: "" })));
-						} else ctx.ui.notify(reviewNotice(r, durationMs), r.status !== "completed" ? "error" : "info");
+						const message = ctx.mode === "tui"
+							? notice(reviewCard({ ...r, thinking }, ctx.ui.theme, { durationMs, expanded: true, outputPad: 1, key: "" }))
+							: reviewNotice(r, durationMs);
+						// Pi prefixes errors with "Error: "; start the full-width card on its own line.
+						const failed = r.status !== "completed";
+						ctx.ui.notify(failed && ctx.mode === "tui" ? "\n" + message : message, failed ? "error" : "info");
 					} finally { ctx.ui.setStatus("pi-review", undefined); }
 				}
 			} catch (error) { ctx.ui.notify(plain(String(error)), "error"); }
