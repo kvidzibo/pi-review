@@ -8,6 +8,7 @@ export interface Assignment {
 	diff: string;
 	previous: Run["findings"];
 	signal: AbortSignal;
+	recordSession: (id: string) => void;
 	log: (finding: Issue) => void;
 }
 export type Reviewer = (task: Assignment) => Promise<{ summary: string; limits: string[] }>;
@@ -58,6 +59,10 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 		let rangeChanged = false;
 		try {
 			const report = await reviewer({ cwd, run, diff, signal, previous: prior.flatMap(r => r.findings),
+				recordSession(id) {
+					run.sessionId = id;
+					save(dir, runs);
+				},
 				log(item) {
 					run.findings.push({ ...item, id: `R${runs.length}-F${run.findings.length + 1}` });
 					save(dir, runs);
@@ -84,6 +89,6 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 		save(dir, runs);
 		const report = writeReport(dir, runs);
 		return { round, base, head, scope: run.scope, model, status: run.status, outcome: run.outcome, rereview: run.rereview,
-			summary: run.summary, limits: run.limits, findings: run.findings, report };
+			summary: run.summary, limits: run.limits, findings: run.findings, report, ...(run.sessionId && { sessionId: run.sessionId }) };
 	});
 }

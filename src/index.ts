@@ -22,6 +22,7 @@ function reviewNotice(r: Result, durationMs: number) {
 	lines.push(plain(r.summary));
 	for (const limit of r.limits) lines.push(`Limit: ${plain(limit)}`);
 	lines.push(plain(r.report));
+	if (r.sessionId) lines.push(`pi --session ${r.sessionId}`);
 	return lines.join("\n");
 }
 
@@ -120,8 +121,9 @@ export default function piReview(pi: ExtensionAPI) {
 					await openSettings(ctx, config);
 				} else if (action === "history") {
 					const runs = history((await worktree(ctx.cwd)).dir);
-					const rows = runs.slice().reverse().flatMap(r => [plain(describe(r)), ...r.findings.map(f =>
-						`  ${plain(f.id)} ${plain(f.title)}${f.resolution ? ` — ${plain(f.resolution)}` : ""}`)]);
+					const rows = runs.slice().reverse().flatMap(r => [plain(describe(r)),
+						...(r.sessionId ? [`  pi --session ${r.sessionId}`] : []),
+						...r.findings.map(f => `  ${plain(f.id)} ${plain(f.title)}${f.resolution ? ` — ${plain(f.resolution)}` : ""}`)]);
 					ctx.ui.notify(rows.join("\n") || "No reviews in this worktree.");
 				} else {
 					try {

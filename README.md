@@ -19,7 +19,7 @@ Commit the change on a feature branch. Run `/review main` in that worktree, or a
 > Review this branch against main. The change should retain logged issues when a job is cancelled. Address confirmed findings and re-review when required.
 
 - `/review [base]` starts a foreground review. The optional base is a local Git revision, not a PR URL. No fetch occurs.
-- `/review history` lists attempts and findings for this worktree, newest first.
+- `/review history` lists attempts, saved Pi sessions and findings for this worktree, newest first.
 - `/pi-review` (also `/review settings`) opens the menu. Choose **Review summary** to read the latest saved attempt in this worktree without starting a review. Scroll with the arrow keys or Page Up/Down and press Escape to return. Settings apply across projects via `review.json` in Pi's agent directory.
 - `/review stop` cancels the current review in this Pi session. A tool call also respects Pi cancellation.
 
@@ -44,6 +44,14 @@ The result includes the pinned `base` and `head` SHAs, `round`, `scope`, `model`
 In Pi’s terminal, the `review` card shows the reviewer model and effective thinking level. While running, it shows elapsed time and the current finding count. When finished, it shows the final duration and up to four findings with severity labels and file locations. Expand tool output (default **Ctrl+O**) to see all findings, evidence, the summary and report path. Coverage limits stay visible when collapsed. The `/review` command still shows the full result as a notification.
 
 Call `review` again after committing fixes. Requirements and focus are retained on the same branch. The reviewer independently reassesses previous findings, not earlier verdicts.
+
+## Inspect a review session
+
+Each attempt that reaches the reviewer gets a separate native Pi session named `Review · <commit> · Round <n> · <scope>`. In the reviewed worktree, use `/resume` or copy the `pi --session <id>` command from `/review history`, the command result or the expanded review card. If you use a custom session directory, use the same directory when reopening. The tool result and worktree history include the saved `sessionId`; the generated report does not.
+
+Pi saves the review prompt, patch, model replies and usage, tool calls, results and validation errors as the review runs. Failed and cancelled attempts keep their partial transcript. These files can contain sensitive source code; they use Pi's normal session storage and permissions. With `--no-session`, no reviewer transcript is saved; worktree history and reports are still written.
+
+Opening a transcript doesn't restart the review loop. Any follow-up uses normal Pi tools, not the restricted reviewer tools. Run a new review to recheck changes.
 
 ## Policy
 

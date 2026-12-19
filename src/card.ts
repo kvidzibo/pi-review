@@ -125,6 +125,9 @@ function layout(r: CardResult | Progress, theme: Theme, { expanded, outputPad, k
 	}
 	if (!expanded && r.status !== "completed") row(muted(plain(r.summary)));
 	for (const limit of r.limits) row(theme.fg("warning", `Limit: ${plain(limit)}`));
-	if (expanded) row(dim(plain(r.report)));
+	if (expanded) {
+		row(dim(plain(r.report)));
+		if (r.sessionId) row(dim(`pi --session ${r.sessionId}`));
+	}
 	return finish();
 }

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { DefaultResourceLoader, SettingsManager, Theme } from "@earendil-works/pi-coding-agent";
+import { DefaultResourceLoader, SessionManager, SettingsManager, Theme } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import type { Result } from "../src/schema.ts";
 import { validateToolArguments, type Context, type ToolCall } from "@earendil-works/pi-ai";
@@ -198,7 +198,9 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	git("add", "code"); git("commit", "-qm", "add code");
 	let accounted = 0;
 	const tools: Record<string, any> = {};
-	extension({ registerTool(tool: any) { tools[tool.name] = tool; }, on() {}, registerCommand() {}, appendUsage() { accounted++; } } as any);
+	const commands: Record<string, any> = {};
+	extension({ registerTool(tool: any) { tools[tool.name] = tool; }, on() {},
+		registerCommand(name: string, command: any) { commands[name] = command; }, appendUsage() { accounted++; } } as any);
 	const answers = [
 		[call("read_file", { path: "code" }), call("search", { query: "feature" })],
 		[call("log_an_issue", { severity: "high", title: "Fault 界", evidence: "observed" })],
@@ -208,15 +210,21 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	const levels: (string | undefined)[] = [];
 	const updates: { content: { text: string }[]; details: unknown }[] = [];
 	t.mock.timers.enable({ apis: ["setInterval"] });
-	const ctx = { cwd, mode: "tui", thinkingLevel: "high", model: { provider: "fake", id: "test", reasoning: true }, modelRegistry: {
+	const parent = SessionManager.create(tmpdir(), join(cwd, "custom-sessions"));
+	parent.appendMessage({ role: "user", content: "Private parent context", timestamp: Date.now() });
+	const ctx = { cwd: parent.getCwd(), sessionManager: parent, mode: "tui", thinkingLevel: "high",
+		model: { provider: "fake", id: "test", reasoning: true }, modelRegistry: {
 		streamSimple(_model: unknown, context: Context, options: { reasoning?: string }) {
 			if (!levels.length) t.mock.timers.tick(1000);
 			levels.push(options.reasoning);
 			transcripts.push(structuredClone(context));
-			return { result: async () => ({ role: "assistant", content: answers.shift(), stopReason: "toolUse" }) };
+			return { result: async () => ({ role: "assistant", content: answers.shift(), stopReason: "toolUse",
+				api: "fake", provider: "fake", model: "test", timestamp: Date.now(),
+				usage: { input: 10, output: 5, totalTokens: 15, cacheRead: 0, cacheWrite: 0,
+					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } }) };
 		},
 	} };
-	const execute = () => tools.review.execute("id", {}, undefined,
+	const execute = (signal?: AbortSignal) => tools.review.execute("id", { cwd }, signal,
 		(update: typeof updates[number]) => updates.push(update), ctx);
 	const res = await execute();
 	assert.equal(updates.length, 3); // Initial progress, timer tick, logged finding.
@@ -235,6 +243,32 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	assert.match(readFileSync(res.details.report, "utf8"), /fake\/test · high/);
 	assert.ok(Value.Check(tools.review.outputSchema, res.structuredContent));
 	assert.equal(res.details.findings[0].id, "R1-F1");
+	function open(id: string) {
+		const path = SessionManager.findById(cwd, id, parent.getSessionDir());
+		assert.ok(path);
+		return SessionManager.open(path);
+	}
+	const id = res.structuredContent.sessionId;
+	const child = open(id);
+	assert.equal(child.getHeader()?.parentSession, parent.getSessionFile());
+	assert.equal(child.getCwd(), cwd);
+	assert.match(child.getSessionName()!, /Review .*Round 1/);
+	const { messages, model, thinkingLevel } = child.buildSessionContext();
+	assert.deepEqual(model, { provider: "fake", modelId: "test" });
+	assert.equal(thinkingLevel, "high");
+	assert.equal(messages[0].role, "system");
+	assert.equal(messages[0].content, transcripts[0].systemPrompt);
+	assert.deepEqual(messages[0].toolsAdded, transcripts[0].tools);
+	assert.deepEqual(messages.slice(1, -2), transcripts[2].messages);
+	assert.deepEqual(messages.slice(-2).map(m => m.role), ["assistant", "toolResult"]);
+	assert.doesNotMatch(JSON.stringify(messages), /Private parent context/);
+	assert.equal(parent.buildSessionContext().messages.length, 1);
+	assert.ok(!readFileSync(res.details.report, "utf8").includes(id));
+	const notices: string[] = [];
+	await commands.review.handler("history", { cwd, ui: { notify: (s: string) => notices.push(s) } });
+	assert.ok(notices[0].includes(`pi --session ${id}`));
+	const expanded = tools.review.renderResult(res, { expanded: true }, theme, renderContext);
+	assert.ok(expanded.render(100).join("").includes(`pi --session ${id}`));
 	assert.deepEqual(transcripts[0].tools?.map(t => t.name), ["read_file", "search", "log_an_issue", "finish_review"]);
 	assert.deepEqual(res.details.limits, []);
 	assert.match(JSON.stringify(transcripts[1].messages.at(-1)), /code:1:feature text/);
@@ -251,6 +285,8 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	assert.match(view(updates.at(-1), true), /fake\/test · thinking: off/);
 	assert.match(view(recovered), /fake\/test · thinking: off/);
 	assert.equal(recovered.details.findings.length, 1);
+	assert.notEqual(recovered.details.sessionId, id);
+	assert.match(JSON.stringify(open(recovered.details.sessionId).getEntries()), /Resubmit this finding with retryId: 1/);
 	assert.match(JSON.stringify(transcripts[7].messages.at(-1)), /Resubmit this finding with retryId: 1\./);
 	assert.equal(levels.at(-1), undefined);
 	for (const response of transcripts.slice(4, 8)) assert.equal((response.messages.at(-1) as any).isError, true);
@@ -276,8 +312,38 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 		assert.equal(failure.isError, true);
 		assert.equal(failure.details.rereview, true);
 		assert.equal(failure.details.outcome, "failed");
+		const last = open(failure.details.sessionId).getLeafEntry();
+		assert.equal(last?.type, "custom_message");
+		assert.equal(last.content, failure.details.summary);
 		assert.equal(transcripts[before].messages.length, 1);
 		if (bad.length) assert.match(failure.details.summary, /correction limit/);
 		assert.match(JSON.stringify(transcripts.at(-1)), /R1-F1/);
 	}
+
+	const abort = new AbortController();
+	ctx.modelRegistry.streamSimple = () => {
+		const runs = JSON.parse(readFileSync(join(cwd, ".git/pi-review/history.json"), "utf8")).runs;
+		const pending = open(runs.at(-1).sessionId);
+		assert.equal(pending.buildSessionContext().messages.at(-1)?.role, "user");
+		abort.abort();
+		throw new Error("interrupted");
+	};
+	const cancelled = await execute(abort.signal);
+	assert.equal(cancelled.details.status, "cancelled");
+	assert.match(JSON.stringify(open(cancelled.details.sessionId).getLeafEntry()), /Review cancelled/);
+
+	ctx.modelRegistry.streamSimple = () => { throw new Error("offline"); };
+	ctx.sessionManager = SessionManager.create(ctx.cwd);
+	const failed = await execute();
+	assert.match(failed.details.summary, /offline/);
+	assert.ok(SessionManager.findById(cwd, failed.details.sessionId));
+	const sessions = await SessionManager.list(cwd);
+	assert.equal(sessions.length, 1);
+	assert.equal(sessions[0].id, failed.details.sessionId);
+
+	ctx.sessionManager = SessionManager.inMemory(ctx.cwd);
+	const ephemeral = await execute();
+	assert.match(ephemeral.details.summary, /offline/);
+	assert.equal(ephemeral.details.sessionId, undefined);
+	assert.equal((await SessionManager.list(cwd)).length, 1);
 });
