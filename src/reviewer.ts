@@ -27,7 +27,7 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 	account: (message: AssistantMessage) => void) {
 	const slash = settings.model?.indexOf("/") ?? -1;
 	const model = settings.model ? ctx.modelRegistry.find(settings.model.slice(0, slash), settings.model.slice(slash + 1)) : ctx.model;
-	if (!model) throw new Error("No reviewer model available. Check /review settings.");
+	if (!model) throw new Error("No reviewer model available. Check /pi-review.");
 	const thinking = clampThinkingLevel(model, settings.thinking ?? ctx.thinkingLevel ?? "off");
 	const reviewer: Reviewer = async ({ cwd, run, diff, previous, log, signal }) => {
 		const brief = { scope: run.scope, base: run.base, head: run.head, requirements: run.requirements, focus: run.focus, alreadyFlagged: run.manualLimits, previous };

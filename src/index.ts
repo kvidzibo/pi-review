@@ -81,6 +81,19 @@ export default function piReview(pi: ExtensionAPI) {
 			return { content: [{ type: "text", text: `Recorded ${args.resolutions.length} dispositions. Report: ${report}` }], details: { report } };
 		},
 	});
+	async function openSettings(ctx: ExtensionContext) {
+		try {
+			const current = existsSync(config) ? readFileSync(config, "utf8") : JSON.stringify(defaults, null, 2);
+			const edited = await ctx.ui.editor("Review settings · optional model (provider/id) and thinking", current);
+			if (edited === undefined) return;
+			atomic(config, JSON.stringify(parseSettings(edited), null, 2) + "\n");
+			ctx.ui.notify(`Saved ${config}`);
+		} catch (error) { ctx.ui.notify(plain(String(error)), "error"); }
+	}
+	pi.registerCommand("pi-review", {
+		description: "Open pi-review settings",
+		handler: (_args, ctx) => openSettings(ctx),
+	});
 	pi.registerCommand("review", {
 		description: "Review committed changes: /review [base | history | settings | stop]",
 		async handler(args, ctx) {
@@ -91,11 +104,7 @@ export default function piReview(pi: ExtensionAPI) {
 					for (const controller of active.values()) controller.abort();
 					ctx.ui.notify(active.size ? "Cancelling review…" : "No active review.");
 				} else if (action === "settings") {
-					const current = existsSync(config) ? readFileSync(config, "utf8") : JSON.stringify(defaults, null, 2);
-					const edited = await ctx.ui.editor("Review settings · optional model (provider/id) and thinking", current);
-					if (edited === undefined) return;
-					atomic(config, JSON.stringify(parseSettings(edited), null, 2) + "\n");
-					ctx.ui.notify(`Saved ${config}`);
+					await openSettings(ctx);
 				} else if (action === "history") {
 					const runs = history((await worktree(ctx.cwd)).dir);
 					const rows = runs.slice().reverse().flatMap(r => [plain(describe(r)), ...r.findings.map(f => `  ${plain(f.id)} ${plain(f.title)} — ${plain(f.resolution ?? "Unresolved")}`)]);

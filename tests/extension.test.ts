@@ -29,8 +29,35 @@ test("manifest loads in an isolated Pi instance", async t => {
 	const { errors, extensions } = loader.getExtensions();
 	assert.deepEqual(errors, []);
 	assert.equal(extensions.length, 1);
-	assert.deepEqual([...extensions[0].commands.keys()], ["review"]);
+	assert.deepEqual([...extensions[0].commands.keys()].sort(), ["pi-review", "review"]);
 	assert.deepEqual([...extensions[0].tools.keys()], ["review", "review_resolve"]);
+});
+
+test("/pi-review and /review settings share the settings editor without running a review", async t => {
+	const agentDir = mkdtempSync(join(tmpdir(), "pi-review-settings-"));
+	const old = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = agentDir;
+	t.after(() => {
+		if (old === undefined) delete process.env.PI_CODING_AGENT_DIR; else process.env.PI_CODING_AGENT_DIR = old;
+		rmSync(agentDir, { recursive: true, force: true });
+	});
+	const commands: Record<string, any> = {};
+	extension({ registerCommand(name: string, command: any) { commands[name] = command; }, on() {}, registerTool() {} } as any);
+	const edits: string[] = [];
+	const notices: string[] = [];
+	const ctx = { ui: {
+		editor: async (_title: string, value: string) => {
+			edits.push(value);
+			return edits.length === 1 ? '{"thinking":"low"}' : undefined;
+		},
+		notify: (message: string) => notices.push(message),
+	} };
+	await commands["pi-review"].handler("", ctx);
+	await commands.review.handler("settings", ctx);
+	assert.deepEqual(JSON.parse(edits[0]), { fullRounds: 9, mediumLimit: 2 });
+	assert.equal(JSON.parse(edits[1]).thinking, "low");
+	assert.equal(readFileSync(join(agentDir, "review.json"), "utf8"), edits[1]);
+	assert.deepEqual(notices, [`Saved ${join(agentDir, "review.json")}`]);
 });
 
 test("settings are strict, optional, and cannot inject custom tools", () => {

@@ -20,7 +20,7 @@ Commit the change on a feature branch. Run `/review main` in that worktree, or a
 
 - `/review [base]` starts a foreground review. The optional base is a local Git revision, not a PR URL. No fetch occurs.
 - `/review history` lists attempts and dispositions for this worktree, newest first.
-- `/review settings` edits the user-level `review.json` in Pi's agent directory.
+- `/pi-review` (also `/review settings`) opens the settings editor for the user-level `review.json` in Pi's agent directory.
 - `/review stop` cancels the current review in this Pi session. A tool call also respects Pi cancellation.
 
 The reviewer sees the **committed diff only**. Staged, unstaged and untracked files are not included. A manual review without recorded parent validation can find issues but cannot be marked clean.
@@ -61,7 +61,7 @@ Call `review` again with new validation after committing fixes. Requirements and
 - Failed, cancelled and partial reviews require another pass after the blocker is addressed. A second partial review on the same HEAD stops automatic retries for coverage gaps; resolve it manually. No findings plus missing, failed or inconclusive parent validation means `incomplete`, not `clean`. Missing validation alone does not force another review.
 - The first nine complete rounds cover the full diff. Later rounds review fixes since the last fully assessed head, falling back to the full range on an unchanged head. Partial or failed attempts don't move the baseline. A branch switch, moved target, changed merge base or rewritten head lineage starts a fresh cycle.
 
-Defaults use Pi's current model and thinking level (clamped to supported levels) in a new conversation, **not** the parent transcript. To pin a different reviewer, use `/review settings`. All fields are optional:
+Defaults use Pi's current model and thinking level (clamped to supported levels) in a new conversation, **not** the parent transcript. To pin a different reviewer, use `/pi-review`. All fields are optional:
 
 ```json
 {
