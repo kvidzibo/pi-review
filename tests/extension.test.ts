@@ -33,7 +33,7 @@ test("manifest loads in an isolated Pi instance", async t => {
 	assert.deepEqual([...extensions[0].tools.keys()], ["review", "review_resolve"]);
 });
 
-test("/pi-review and /review settings share the settings editor without running a review", async t => {
+test("/pi-review and /review settings retain the raw editor in RPC mode", async t => {
 	const agentDir = mkdtempSync(join(tmpdir(), "pi-review-settings-"));
 	const old = process.env.PI_CODING_AGENT_DIR;
 	process.env.PI_CODING_AGENT_DIR = agentDir;
@@ -45,7 +45,7 @@ test("/pi-review and /review settings share the settings editor without running 
 	extension({ registerCommand(name: string, command: any) { commands[name] = command; }, on() {}, registerTool() {} } as any);
 	const edits: string[] = [];
 	const notices: string[] = [];
-	const ctx = { ui: {
+	const ctx = { mode: "rpc", ui: {
 		editor: async (_title: string, value: string) => {
 			edits.push(value);
 			return edits.length === 1 ? '{"thinking":"low"}' : undefined;
