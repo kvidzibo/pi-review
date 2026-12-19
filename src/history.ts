@@ -62,8 +62,8 @@ export function render(runs: Run[]) {
 			`Diff: ${escape(run.base)}…${escape(run.head)}`, escape(run.summary)];
 		for (const item of run.findings) {
 			const location = item.file ? ` — ${escape(item.file)}${item.line ? `:${item.line}` : ""}` : "";
-			lines.push(`**${escape(item.id)} · ${escape(item.severity)}** ${escape(item.title)}${location}`, escape(item.evidence),
-				`Resolution: ${escape(item.resolution ?? "Unresolved")}`);
+			lines.push(`**${escape(item.id)} · ${escape(item.severity)}** ${escape(item.title)}${location}`, escape(item.evidence));
+			if (item.resolution) lines.push(`Resolution: ${escape(item.resolution)}`);
 		}
 		if (run.validation?.length) {
 			lines.push("**Parent validation**", ...run.validation.map(v => `${escape(v.check)}: ${v.result} ${escape(v.details ?? "")}`));

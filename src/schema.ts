@@ -14,13 +14,6 @@ export const input = Type.Object({
 }, strict);
 export type Input = Static<typeof input>;
 
-export const resolveInput = Type.Object({
-	cwd, resolutions: Type.Array(Type.Object({
-		id: text(64), fix: Type.Optional(text(64)), dismiss: Type.Optional(text(4000)),
-	}, strict), { minItems: 1, maxItems: 100 }),
-}, strict);
-export type Resolution = Static<typeof resolveInput>["resolutions"][number];
-
 // Advertise the call shape once; enforce repetitive string and size limits locally.
 function toolInput<T extends TSchema>(schema: T) {
 	const compact = JSON.stringify(schema, (key, value) =>
@@ -35,7 +28,6 @@ function toolInput<T extends TSchema>(schema: T) {
 }
 
 export const reviewArgs = toolInput(input);
-export const resolveArgs = toolInput(resolveInput);
 
 export const issue = Type.Object({
 	severity: StringEnum(["critical", "high", "medium", "low"] as const),

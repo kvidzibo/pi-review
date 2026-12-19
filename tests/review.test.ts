@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 import { Value } from "typebox/value";
 import { commit, defaultTarget, readBlob, search, worktree } from "../src/git.ts";
 import { history, locked } from "../src/history.ts";
-import { resolveFindings, review, type Reviewer } from "../src/review.ts";
+import { review, type Reviewer } from "../src/review.ts";
 import { defaults, result, type Issue, type Input } from "../src/schema.ts";
 
 async function fixture(t: TestContext) {
@@ -73,28 +73,28 @@ test("clean reviews need no checks and do not inherit legacy validation", async 
 	assert.match(readFileSync(next.report, "utf8"), /npm test: failed/);
 });
 
-test("findings, atomic dispositions, persisted requirements and cycle reset", async t => {
-	const { tree, run, change, git, base } = await fixture(t);
+test("re-review receives findings without resolution steps and retains legacy notes until cycle reset", async t => {
+	const { tree, run, change, git } = await fixture(t);
 	const r = await run(async ({ log }) => { log(issue); log({ ...issue, severity: "low" }); return done; }, { requirements: "Save records", focus: ["timeouts"] });
 	assert.equal(r.outcome, "changes_required", r.summary);
 	assert.ok(Value.Check(result, r));
 	assert.equal(r.rereview, true);
-	assert.doesNotMatch(readFileSync(r.report, "utf8"), /<img>|@user/);
-	const id = "R1-F1";
-	await assert.rejects(resolveFindings(tree, [{ id, dismiss: "why" }, { id: "bad", dismiss: "oops" }]));
-	await assert.rejects(resolveFindings(tree, [{ id, fix: base }]));
-	await assert.rejects(resolveFindings(tree, [{ id, fix: base, dismiss: "oops" }]));
-	assert.equal(history(tree.dir)[0].findings[0].resolution, undefined);
-	const fix = change("fixed");
-	await resolveFindings(tree, [{ id, fix: fix.slice(0, 9) }, { id: "R1-F2", dismiss: "Caller validates" }]);
-	assert.match(readFileSync(r.report, "utf8"), /Caller validates/);
+	assert.doesNotMatch(readFileSync(r.report, "utf8"), /<img>|@user|Resolution:|Unresolved/);
+	const path = join(tree.dir, "history.json");
+	const old = JSON.parse(readFileSync(path, "utf8"));
+	old.runs[0].findings[1].resolution = "Dismissed: Caller validates";
+	writeFileSync(path, JSON.stringify(old));
+	change("fixed");
 	const second = await run(async ({ previous, run }) => {
-		assert.equal(previous[0].resolution, `Fixed in ${fix}`);
+		assert.deepEqual(previous[0], r.findings[0]);
+		assert.equal(previous[1].resolution, "Dismissed: Caller validates");
 		assert.equal(run.requirements, "Save records");
 		assert.deepEqual(run.focus, ["timeouts"]);
 		return done;
 	});
 	assert.equal(second.round, 2);
+	assert.match(readFileSync(second.report, "utf8"), /Dismissed: Caller validates/);
+	assert.equal(history(tree.dir)[0].findings[1].resolution, "Dismissed: Caller validates");
 	assert.equal(second.outcome, "clean", second.summary);
 	assert.equal(second.rereview, false);
 	git("branch", "-f", "main", r.head);

@@ -1,6 +1,6 @@
 # pi-review
 
-Independent code reviews for [Pi](https://pi.dev). Review committed changes, record what happened to each finding, then recheck the fixes. No `pi-delegate` installation or separate API key required.
+Independent code reviews for [Pi](https://pi.dev). Review committed changes and recheck fixes. No `pi-delegate` installation or separate API key required.
 
 ## Install
 
@@ -16,16 +16,16 @@ From a checkout, try `pi -e ./src/index.ts` or install with `pi install /absolut
 
 Commit the change on a feature branch. Run `/review main` in that worktree, or ask Pi:
 
-> Review this branch against main. The change should retain logged issues when a job is cancelled. Address confirmed findings, record their dispositions and re-review when required.
+> Review this branch against main. The change should retain logged issues when a job is cancelled. Address confirmed findings and re-review when required.
 
 - `/review [base]` starts a foreground review. The optional base is a local Git revision, not a PR URL. No fetch occurs.
-- `/review history` lists attempts and dispositions for this worktree, newest first.
+- `/review history` lists attempts and findings for this worktree, newest first.
 - `/pi-review` (also `/review settings`) opens the settings menu for the user-level `review.json` in Pi's agent directory.
 - `/review stop` cancels the current review in this Pi session. A tool call also respects Pi cancellation.
 
 The reviewer sees the **committed diff only**. Staged, unstaged and untracked files are not included. A `clean` review means no findings or coverage limits, not that tests passed. Run tests separately.
 
-## Tools
+## Review tool
 
 `review` accepts optional `cwd`, `base`, `requirements` and `focus`. For example:
 
@@ -43,18 +43,7 @@ The result includes the pinned `base` and `head` SHAs, `round`, `scope`, `model`
 
 In Pi’s terminal, the `review` tool shows elapsed time while running, then the final duration and up to four findings with severity labels and file locations. Expand tool output (default **Ctrl+O**) to see all findings, evidence, the summary and report path. Coverage limits stay visible when collapsed. The `/review` command still shows the full result as a notification.
 
-`review_resolve` takes optional `cwd` and a `resolutions` array. Supply exactly one fix SHA (7+ hex digits) or dismissal reason per finding. The fix must follow the reviewed commit and be reachable from HEAD. A disposition is a claim, not verification.
-
-```json
-{
-  "resolutions": [
-    {"id":"R1-F1","fix":"a83c291"},
-    {"id":"R1-F2","dismiss":"The caller checks this before dispatch."}
-  ]
-}
-```
-
-Call `review` again after committing fixes. Requirements and focus are retained on the same branch. The reviewer independently reassesses previous findings and dispositions, not earlier verdicts.
+Call `review` again after committing fixes. Requirements and focus are retained on the same branch. The reviewer independently reassesses previous findings, not earlier verdicts.
 
 ## Policy
 
