@@ -94,7 +94,11 @@ Use a real provider/model available in Pi. Thinking levels: `off`, `minimal`, `l
 
 ## Data and limits
 
-The selected provider receives the patch, requirements, focus, previous findings and requested committed source excerpts. Only review repositories you trust and are authorized to share with that provider. The reviewer can read and search text at the two pinned commits, log an issue and finish. It has no shell, write tools, parent tools, extensions or delegation. **Static review only:** the parent owns testing and integration. The extension itself runs local Git commands and is not a sandbox.
+The selected provider receives the patch, requirements, focus, previous findings and requested committed source excerpts. Only review repositories you trust and are authorized to share with that provider.
+
+At either pinned commit (default head), the reviewer can read files (`read_file`), search text with `grep` (POSIX extended regex by default, or `literal: true` for a substring), find files recursively by glob (`find`) and list a directory (`ls`). `grep`, `find` and `ls` accept a repository-relative path. Both `grep` modes support `ignoreCase: true`. `find` matches basenames unless the glob contains `/`, in which case it matches paths relative to the selected directory. Use simple globs like `*.ts` or `src/**/*.ts` (at most four stars, no braces or extglobs, explicit leading dots).
+
+The reviewer records findings with `log_an_issue` and ends with `finish_review`. It has no shell, write tools, parent tools, extensions or delegation. **Static review only:** the parent owns testing and integration. The extension itself runs local Git commands and is not a sandbox.
 
 Patches over 384 KiB are refused rather than silently truncated. Binary, submodule and potentially misdecoded changes require manual inspection. They prevent a clean result but do not force paid retries or stop completed text reviews from advancing. These limits carry forward during fix-only rounds. The reviewer can correct up to five rejected tool calls per pass. A model context overflow, missing completion call or 60-turn limit fails the pass. Reads and searches have size limits. Results are model judgments, not proof of full coverage.
 

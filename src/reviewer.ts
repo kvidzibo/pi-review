@@ -1,7 +1,7 @@
 import { clampThinkingLevel, StringEnum, validateToolCall, type AssistantMessage, type Context, type Message, type Tool } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { readBlob, search } from "./git.ts";
+import { grep, inspectionLimit, listTree, readBlob } from "./git.ts";
 import { issue, text, type Settings } from "./schema.ts";
 import type { Reviewer } from "./review.ts";
 
@@ -13,12 +13,17 @@ Use limits only for material you needed but could not inspect, such as a skipped
 Inspect generated artifacts for consistency with the code that produces them. The parent agent handles builds, tests, runtime checks, artifact regeneration and checksum verification. Do not report lack of shell access or inability to perform these checks as gaps. For example, if you inspected the patch and relevant context but could not recompute checksums, return limits: [].`;
 
 const side = Type.Optional(StringEnum(["head", "base"] as const));
+const path = Type.Optional(text(1024));
 const strict = { additionalProperties: false };
 const tools: Tool[] = [
 	{ name: "read_file", description: "Read up to 200 lines of a committed text file, default head.",
 		parameters: Type.Object({ path: text(1024), start: Type.Optional(Type.Integer({ minimum: 1 })), side }, strict) },
-	{ name: "search", description: "Search committed text by literal substring, default head. Narrow broad queries.",
-		parameters: Type.Object({ query: text(256), side }, strict) },
+	{ name: "grep", description: "Search committed text by POSIX extended regex or literal substring (literal: true). Optional repository-relative file or directory path. Default head.",
+		parameters: Type.Object({ pattern: text(256), path, literal: Type.Optional(Type.Boolean()), ignoreCase: Type.Optional(Type.Boolean()), side }, strict) },
+	{ name: "find", description: "Find committed files recursively by basename glob (*.ts) or path glob (src/**/*.ts) relative to path. Default repository root, head. Match leading dots explicitly. No braces or extglobs; at most four stars.",
+		parameters: Type.Object({ pattern: text(256), path, side }, strict) },
+	{ name: "ls", description: "List immediate committed entries, directories end in /. Default repository root, head.",
+		parameters: Type.Object({ path, side }, strict) },
 	{ name: "log_an_issue", description: "Record a confirmed defect. Only include retryId when correcting that specific rejected finding.",
 		parameters: Type.Object({ ...issue.properties, retryId: Type.Optional(Type.Integer({ minimum: 1 })) }, strict) },
 	{ name: "finish_review", description: "Complete the review. Call alone. Supply an empty limits list for complete static inspection.",
@@ -121,11 +126,17 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 				} else {
 					const sha = args.side === "base" ? run.base : run.head;
 					try {
-						output = call.name === "search" ? await search(cwd, sha, args.query) : await readBlob(cwd, sha, args.path, args.start ?? 1);
-						if (output.length > 16000) output = output.slice(0, 16000) + "\n[Truncated. Narrow query or request later lines.]";
+						switch (call.name) {
+							case "read_file": output = await readBlob(cwd, sha, args.path, args.start ?? 1); break;
+							case "grep": output = await grep(cwd, sha, args); break;
+							case "find": output = await listTree(cwd, sha, args.path, args.pattern); break;
+							case "ls": output = await listTree(cwd, sha, args.path); break;
+							default: throw new Error("Unknown tool.");
+						}
+						if (output.length > inspectionLimit) output = output.slice(0, inspectionLimit) + "\n[Truncated. Narrow path or pattern, or request later lines.]";
 					} catch {
 						isError = true;
-						output = "Read failed. Check path, revision side or result size; disclose material gaps.";
+						output = "Read failed. Check path, pattern, revision side or result size; disclose material gaps.";
 					}
 				}
 				result(output, isError);

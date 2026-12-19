@@ -356,7 +356,7 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 		registerCommand(name: string, command: any) { commands[name] = command; }, appendUsage() { accounted++; },
 		appendEntry(type: string, data: unknown) { ctx.sessionManager.appendCustomEntry(type, data); } } as any);
 	const answers = [
-		[call("read_file", { path: "code" }), call("search", { query: "feature" })],
+		[call("read_file", { path: "code" }), call("grep", { pattern: "FEATURE", literal: true, ignoreCase: true, path: "code" })],
 		[call("log_an_issue", { severity: "high", title: "Fault 界", evidence: "observed" })],
 		[call("finish_review", { count: 1, summary: "Read code", limits: [] })],
 	];
@@ -435,7 +435,7 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	assert.match(stripTerminalSequences(notices[1]), /\[review history\].*R1-F1.*pi --session/s);
 	const expanded = tools.review.renderResult(res, { expanded: true }, theme, renderContext);
 	assert.ok(expanded.render(100).join("").includes(`pi --session ${id}`));
-	assert.deepEqual(transcripts[0].tools?.map(t => t.name), ["read_file", "search", "log_an_issue", "finish_review"]);
+	assert.deepEqual(transcripts[0].tools?.map(t => t.name), ["read_file", "grep", "find", "ls", "log_an_issue", "finish_review"]);
 	assert.deepEqual(res.details.limits, []);
 	assert.match(JSON.stringify(transcripts[1].messages.at(-1)), /code:1:feature text/);
 	const component = tools.review.renderResult(res, { expanded: false }, theme, renderContext);
@@ -472,6 +472,14 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	assert.match(JSON.stringify(transcripts.at(-5)?.messages.at(-1)), /pending retryId before finishing: 1/);
 	assert.match(JSON.stringify(transcripts.at(-2)?.messages.at(-1)), /pending retryId before finishing: 2/);
 	assert.ok(Value.Check(tools.review.outputSchema, retried.structuredContent));
+	answers.push([call("ls", { side: "base" }), call("find", { pattern: "co?e" }),
+		call("grep", { pattern: "^FEATURE", path: "code", ignoreCase: true }), call("grep", { pattern: "[" })],
+		[call("finish_review", { count: 0, summary: "Inspected files", limits: [] })]);
+	assert.equal((await execute()).isError, false);
+	const discovery = transcripts.at(-1)!.messages.slice(-4);
+	assert.deepEqual(discovery.map(m => m.role === "toolResult" && m.isError), [false, false, false, true]);
+	assert.deepEqual(discovery.slice(0, 3).map(m => m.role === "toolResult" && m.content[0].type === "text" && m.content[0].text),
+		["Empty directory", "code", "code:1:feature text\n"]);
 	for (const bad of [[], [call("bash", {})], [finish]]) {
 		const before = transcripts.length;
 		answers.push(...Array.from({ length: bad.length ? 6 : 1 }, () => bad));
