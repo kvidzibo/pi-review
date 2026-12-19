@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Bundle an optional Pi Review Icons font and Kitty mapping for a larger code-review bubble in the existing footer row.
+
 - Let the parent supply fixed, no-argument Bash inspections for a single `review` call. The reviewer can request live evidence without changing the pinned Git review range.
 
 - Show a clickable review status alongside other extensions in Pi’s footer with live progress, the latest result, attempt count and total cycle time. Click in fullscreen mode to inspect findings without starting another review.

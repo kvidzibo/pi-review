@@ -78,7 +78,20 @@ Once a review starts in Pi’s terminal, its status appears alongside other exte
 
 In fullscreen mode with Pi’s built-in footer, click the review status to see the reviewed worktree, live progress, findings, file locations and evidence. The view follows that attempt through completion. Use ↑/↓ or Page Up/Down to scroll and Esc to close it. Custom footers control how they display extension statuses and handle clicks. Without mouse support, use `/pi-review` → **Review summary** in the reviewed worktree for the latest saved attempt.
 
-The default icon is the Nerd Fonts code-review bubble. If your terminal doesn’t support it, set `"statusIcon": false` in `review.json` to use `[review]` starting with the next review.
+The footer uses the Nerd Fonts code-review bubble (U+F4AF). Set `"statusIcon": false` in `review.json` to use `[review]` starting with the next review.
+
+#### Larger icon in Kitty
+
+The optional **Pi Review Icons** font draws the same bubble across the icon cell and the space after it, without moving the status text. On Linux, run these commands from the package or checkout directory:
+
+```sh
+mkdir -p ~/.local/share/fonts ~/.config/kitty
+cp fonts/PiReviewIcons.ttf ~/.local/share/fonts/
+fc-cache -f ~/.local/share/fonts
+cp fonts/pi-review.conf ~/.config/kitty/
+```
+
+Add `globinclude pi-review.conf` to `kitty.conf` if not already present, then restart Kitty. The mapping applies to U+F4AF in all Kitty windows. Remove `~/.config/kitty/pi-review.conf` before uninstalling the font to restore normal rendering.
 
 ### After Pi finishes
 
@@ -169,6 +182,8 @@ For a regular conversation comment instead, use `gh pr comment 123 --body-file "
 
 ## Development and releases
 
-Run `npm ci --ignore-scripts`, `npm test` and `npm pack --dry-run`. Tests use temporary repositories, an isolated Pi loader and a scripted provider; no live model requests. The tarball contains the extension, manifest, license and docs, with Pi libraries supplied by the host.
+Run `npm ci --ignore-scripts`, `npm test` and `npm pack --dry-run`. Tests use temporary repositories, an isolated Pi loader and a scripted provider; no live model requests. The tarball contains the extension, optional icon font, manifest, licenses and docs, with Pi libraries supplied by the host.
+
+The font uses [Octicons](https://github.com/primer/octicons)' `code-review-16.svg` from `@primer/octicons` 19.44.0 ([MIT](fonts/LICENSE-Octicons.txt)). Rebuild it with `uv run --with fonttools==4.69.1 fonts/build.py`. No Python dependency is needed at runtime.
 
 First publication requires an authorized npm publisher for `@kvidzibo/pi-review`. For subsequent releases configure npm trusted publishing for `kvidzibo/pi-review` and `publish.yml`. After merging the version bump and changelog, dispatch **Publish** on `main` with the exact version. It verifies the version, runs tests via `prepublishOnly` and publishes with provenance. PRs and pushes alone never publish.
