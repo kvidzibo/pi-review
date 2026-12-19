@@ -56,7 +56,7 @@ Turn on **Bash only** in `/pi-review` (`"bashOnly": true` in `review.json`, off 
 
 Ask Pi to call `review` with Bash enabled. Manual `/review` cannot run in this mode because Pi only exposes nested tool calls to tools, not slash commands. Commands start at the live worktree root with Pi’s Bash hooks, a 15-second timeout and the last 16,000 characters of output.
 
-The host sends one pinned diff page per turn. If Git cannot deliver a page or the reviewer approaches its context or turn limit with pages outstanding, the host requests a partial report and records the gap. Findings are saved when the reviewer submits a valid JSON report, not during inspection. The 60-turn limit still applies.
+The reviewer uses Git through Bash to discover and inspect changes between the pinned base and head commits. The host does not send diffs or track which files the reviewer inspected. The reviewer must report gaps, including any unresolved truncation. A report without gaps requires at least one successful Bash command. Findings are saved when the reviewer submits a valid JSON report, not during inspection. The 60-turn limit still applies.
 
 ### Review status
 
