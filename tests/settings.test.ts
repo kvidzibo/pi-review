@@ -20,7 +20,7 @@ function setup(t: TestContext, models = [{ provider: "one", id: "reviewer" }, { 
 	const path = join(dir, "review.json");
 	initTheme("system");
 	const screens: string[] = [], errors: string[] = [];
-	const theme = { bg: (_: string, text: string) => text, fg: (_: string, text: string) => text, bold: (text: string) => text, style: (text: string) => text };
+	const theme = { appearance: "dark", bg: (_: string, text: string) => text, fg: (_: string, text: string) => text, bold: (text: string) => text, style: (text: string) => text };
 	type Factory = (tui: { terminal: { rows: number }; requestRender(): void }, palette: typeof theme, keys: ReturnType<typeof getKeybindings>, done: (value: unknown) => void) => Component;
 	const ui = {
 		async custom(_factory: Factory): Promise<unknown> { throw new Error("Unexpected dialog"); },

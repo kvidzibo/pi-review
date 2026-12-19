@@ -88,6 +88,6 @@ export function taskSummary(groups: ReviewGroup[], mode: Settings["taskSummary"]
 	if (mode === "off") return "";
 	return groups
 		.filter(group => mode !== "issues" || group.rounds.at(-1)!.r.outcome !== "clean")
-		.map(group => notice(panel(theme, "customMessageBg", 1, width => recap(group, mode === "detailed", theme, width))))
+		.map(group => notice(panel(theme, "summary", 1, width => recap(group, mode === "detailed", theme, width))))
 		.join("\n\n");
 }
