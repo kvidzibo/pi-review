@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { Value } from "typebox/value";
-import { commit, defaultTarget, listTree, readBlob, search, worktree } from "../src/git.ts";
+import { commit, defaultTarget, inspectionLimit, listTree, readBlob, search, worktree } from "../src/git.ts";
 import { history, locked } from "../src/history.ts";
 import { review, type Reviewer } from "../src/review.ts";
 import { defaults, result, type Issue, type Input } from "../src/schema.ts";
@@ -83,6 +83,19 @@ test("discovery and regex search inspect only the requested committed tree", asy
 		await assert.rejects(search(cwd, head, { pattern: "export", path }));
 	}
 	await assert.rejects(listTree(cwd, head, "code"));
+});
+
+test("find streams past 4 MiB of unrelated paths and bounds broad results", async t => {
+	const { cwd, git } = await fixture(t);
+	const tree = (entries: string[]) => execFileSync("git", ["mktree"], { cwd, encoding: "utf8", input: entries.join("\n") + "\n" }).trim();
+	const blob = git("rev-parse", "HEAD:code");
+	// Reuse the same subtree to exercise a large listing without creating thousands of files.
+	const subtree = tree(Array.from({ length: 200 }, (_, i) => `100644 blob ${blob}\t${"x".repeat(110)}${i}`));
+	const root = tree([...Array.from({ length: 200 }, (_, i) => `040000 tree ${subtree}\tdir${i}`), `100644 blob ${blob}\tzzz.ts`]);
+	const sha = git("commit-tree", root, "-m", "large tree");
+	assert.equal(await listTree(cwd, sha, ".", "*.ts"), "zzz.ts");
+	const broad = await listTree(cwd, sha, ".", "*");
+	assert.ok(broad.length > inspectionLimit && broad.length < inspectionLimit + 150);
 });
 
 test("clean reviews need no checks and do not inherit legacy validation", async t => {

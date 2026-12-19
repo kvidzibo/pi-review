@@ -1,14 +1,16 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { join, posix, resolve } from "node:path";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
+const gitOptions = ["--no-pager", "--no-replace-objects", "-c", "core.fsmonitor=false"];
+export const inspectionLimit = 16000;
 const env: NodeJS.ProcessEnv = { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_OPTIONAL_LOCKS: "0" };
 for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX"]) delete env[key];
 
 export async function git(cwd: string, args: string[], allowOne = false) {
 	try {
-		const { stdout } = await exec("git", ["--no-pager", "--no-replace-objects", "-c", "core.fsmonitor=false", ...args],
+		const { stdout } = await exec("git", [...gitOptions, ...args],
 			{ cwd, env, timeout: 15000, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" });
 		return stdout;
 	} catch (error) {
@@ -85,6 +87,29 @@ export async function search(cwd: string, sha: string, query: string | { pattern
 	return output.replace(new RegExp(`^${sha}:`, "gm"), "") || "No matches";
 }
 
+// Filter as records arrive: a narrow glob may match just one file in a multi-megabyte tree.
+async function* treeRecords(cwd: string, args: string[]) {
+	const child = spawn("git", [...gitOptions, "--literal-pathspecs", "ls-tree", "-z", ...args],
+		{ cwd, env, timeout: 15000, stdio: ["ignore", "pipe", "ignore"] });
+	const completed = new Promise<boolean>(resolve => {
+		child.once("error", () => resolve(false));
+		child.once("close", code => resolve(code === 0));
+	});
+	let pending = "";
+	try {
+		for await (const chunk of child.stdout.setEncoding("utf8")) {
+			const records = (pending + chunk).split("\0");
+			pending = records.pop()!;
+			if (pending.length > 65536) throw new Error("Oversized tree record.");
+			for (const record of records) yield record;
+		}
+		if (!await completed || pending) throw new Error("Incomplete tree listing.");
+	} finally {
+		// A broad query stops as soon as the reviewer has enough output.
+		if (child.exitCode === null) child.kill();
+	}
+}
+
 // A trailing slash asks ls-tree for the directory's children, without resolving a gitlink as a revision.
 export async function listTree(cwd: string, sha: string, path?: string, pattern?: string) {
 	const dir = scope(path);
@@ -94,13 +119,13 @@ export async function listTree(cwd: string, sha: string, path?: string, pattern?
 	if (recursive && (/{|[?*+@!]\(/.test(pattern) || pattern.split("*").length > 5)) {
 		throw new Error("Use a simple glob with at most four stars.");
 	}
-	const args = ["--literal-pathspecs", "ls-tree", "-z"];
-	if (recursive) args.push("-r", "--name-only");
-	const output = await git(cwd, [...args, sha, "--", ...(prefix ? [prefix] : [])]);
-	if (!output && dir) throw new Error("Directory not found.");
-	const entries: string[] = [];
-	for (const record of output.split("\0")) {
-		if (!record) continue;
+	const args = recursive ? ["-r", "--name-only"] : [];
+	args.push(sha, "--");
+	if (prefix) args.push(prefix);
+	let seen = false;
+	let output = "";
+	for await (const record of treeRecords(cwd, args)) {
+		seen = true;
 		let name = record;
 		if (recursive) {
 			const target = pattern.includes("/") ? name.slice(prefix.length) : posix.basename(name);
@@ -109,7 +134,10 @@ export async function listTree(cwd: string, sha: string, path?: string, pattern?
 			name = record.slice(record.indexOf("\t") + 1);
 			if (record.startsWith("040000 ")) name += "/";
 		}
-		entries.push(/[\x00-\x1f\x7f]/.test(name) ? JSON.stringify(name) : name);
+		if (output) output += "\n";
+		output += /[\x00-\x1f\x7f]/.test(name) ? JSON.stringify(name) : name;
+		if (output.length > inspectionLimit) break;
 	}
-	return entries.join("\n") || (recursive ? "No matches" : "Empty directory");
+	if (!seen && dir) throw new Error("Directory not found.");
+	return output || (recursive ? "No matches" : "Empty directory");
 }

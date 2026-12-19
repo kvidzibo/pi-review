@@ -1,7 +1,7 @@
 import { clampThinkingLevel, StringEnum, validateToolCall, type AssistantMessage, type Context, type Message, type Tool } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { listTree, readBlob, search } from "./git.ts";
+import { inspectionLimit, listTree, readBlob, search } from "./git.ts";
 import { issue, text, type Settings } from "./schema.ts";
 import type { Reviewer } from "./review.ts";
 
@@ -136,7 +136,7 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 							case "ls": output = await listTree(cwd, sha, args.path); break;
 							default: throw new Error("Unknown tool.");
 						}
-						if (output.length > 16000) output = output.slice(0, 16000) + "\n[Truncated. Narrow path or pattern, or request later lines.]";
+						if (output.length > inspectionLimit) output = output.slice(0, inspectionLimit) + "\n[Truncated. Narrow path or pattern, or request later lines.]";
 					} catch {
 						isError = true;
 						output = "Read failed. Check path, pattern, revision side or result size; disclose material gaps.";
