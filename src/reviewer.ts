@@ -32,14 +32,14 @@ function reviewSession(parent: ExtensionContext["sessionManager"], cwd: string) 
 	return SessionManager.create(cwd, dir, { parentSession });
 }
 
-export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "model" | "thinkingLevel" | "sessionManager">, settings: Settings,
-	account: (message: AssistantMessage) => void) {
+export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "model" | "thinkingLevel" | "sessionManager">,
+	settings: Settings, sessionCwd: string, account: (message: AssistantMessage) => void) {
 	const slash = settings.model?.indexOf("/") ?? -1;
 	const model = settings.model ? ctx.modelRegistry.find(settings.model.slice(0, slash), settings.model.slice(slash + 1)) : ctx.model;
 	if (!model) throw new Error("No reviewer model available. Check /pi-review.");
 	const thinking = clampThinkingLevel(model, settings.thinking ?? ctx.thinkingLevel ?? "off");
 	const reviewer: Reviewer = async task => {
-		const session = reviewSession(ctx.sessionManager, task.cwd);
+		const session = reviewSession(ctx.sessionManager, sessionCwd);
 		try {
 			return await runLoop(task, session);
 		} catch (error) {

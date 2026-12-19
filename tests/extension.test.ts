@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -346,4 +346,15 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	assert.match(ephemeral.details.summary, /offline/);
 	assert.equal(ephemeral.details.sessionId, undefined);
 	assert.equal((await SessionManager.list(cwd)).length, 1);
+
+	// Pi indexes a subdirectory separately even though Git history is shared at the root.
+	const subdir = join(cwd, "subdir");
+	mkdirSync(subdir);
+	for (const dir of [undefined, parent.getSessionDir()]) {
+		const sessionManager = SessionManager.create(subdir, dir);
+		const attempt = await tools.review.execute("id", {}, undefined, undefined, { ...ctx, cwd: subdir, sessionManager });
+		const id = attempt.details.sessionId;
+		assert.ok(SessionManager.findById(subdir, id, dir));
+		assert.ok((await SessionManager.list(subdir, dir)).some(s => s.id === id && s.cwd === subdir));
+	}
 });
