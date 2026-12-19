@@ -239,9 +239,11 @@ test("only current task review results reach the terminal once at settlement", a
 	mode("detailed");
 	await run(issue, finish("Third", 1));
 	await run(finish("Limited", 0, ["Coverage gap"]));
+	git("checkout", "-qb", "another-cycle");
+	await run(finish("Different branch"));
 	await settle();
-	assert.match(notices[1], /Incomplete.*Round 3.*No timeout.*Round 4.*Limit: Coverage gap.*comment.md/s);
-	assert.doesNotMatch(notices[1], /Original|Not reported again/);
+	assert.match(notices[1], /Incomplete.*Round 3.*No timeout.*Round 4.*Limit: Coverage gap.*Review summary · ✓ Clean.*Different branch/s);
+	assert.doesNotMatch(notices[1], /Original|Not reported again|comment\.md/);
 
 	mode("issues");
 	await run(issue, finish("Old cycle", 1));
@@ -267,7 +269,7 @@ test("only current task review results reach the terminal once at settlement", a
 	await commands.review.handler("", ctx);
 	await settle();
 	assert.equal(notices.length, 4);
-	assert.match(notices[3], /Manual/);
+	assert.match(notices[3], /Manual.*comment\.md/s);
 	assert.doesNotMatch(notices[3], /Review summary/);
 
 	mode("issues");

@@ -52,7 +52,7 @@ When Pi uses the review tool, a terminal notification summarizes the rounds from
 Choose **After task** in `/pi-review` or set `taskSummary` in `review.json`:
 
 - `compact` (default): final verdict, round history and a short summary with up to three finding titles. After a clean full review, it highlights earlier findings not reported again. This isn't proof of a fix.
-- `detailed`: each round's summary, findings, evidence and limits, plus the report path.
+- `detailed`: each round's summary, findings, evidence and limits. The recap omits report links because a later review cycle can overwrite the file.
 - `issues`: compact summary only for cycles ending with findings, coverage limits, failure or cancellation.
 - `off`: no automatic summary. Inline cards and the saved **Review summary** remain available.
 

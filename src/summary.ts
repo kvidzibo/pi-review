@@ -3,7 +3,7 @@ import { duration, findingCount, verdictLabel } from "./card.ts";
 import { plain } from "./history.ts";
 import type { Result, Settings } from "./schema.ts";
 
-export function reviewNotice(r: Result, durationMs: number, includeReport = true) {
+function roundNotice(r: Result, durationMs: number) {
 	const lines = [`Round ${r.round} · ${r.scope} · ${r.head.slice(0, 10)} · ${plain(r.model)} · ${duration(durationMs)}`,
 		`${r.status} · ${r.outcome} · ${findingCount(r.findings.length)}${r.rereview ? " · re-review required" : ""}`];
 	for (const f of r.findings) {
@@ -13,8 +13,12 @@ export function reviewNotice(r: Result, durationMs: number, includeReport = true
 	}
 	lines.push(plain(r.summary));
 	for (const limit of r.limits) lines.push(`Limit: ${plain(limit)}`);
-	if (includeReport) lines.push(plain(r.report));
 	return lines.join("\n");
+}
+
+// Only link the immediate /review result. Another cycle can replace comment.md before settlement.
+export function reviewNotice(r: Result, durationMs: number) {
+	return roundNotice(r, durationMs) + "\n" + plain(r.report);
 }
 
 export interface ReviewGroup {
@@ -27,7 +31,7 @@ function recap({ cwd, target, rounds }: ReviewGroup, detailed: boolean) {
 	const { r: last } = rounds.at(-1)!;
 	const lines = [`Review summary · ${verdictLabel(last)} · ${plain(last.head.slice(0, 10))} · ${last.scope} · ${plain(cwd)} vs ${plain(target)}`];
 	if (detailed) {
-		for (const { r, durationMs } of rounds) lines.push("", reviewNotice(r, durationMs, r === last));
+		for (const { r, durationMs } of rounds) lines.push("", roundNotice(r, durationMs));
 	} else {
 		lines.push(rounds.map(({ r }) => {
 			const status = r.outcome === "changes_required" ? findingCount(r.findings.length) : verdictLabel(r);
