@@ -1,8 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, rmdirSync } from "node:fs";
+import { join } from "node:path";
 import { DynamicBorder, ExtensionInputComponent, getSelectListTheme, getSettingsListTheme, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Container, fuzzyFilter, Input, SelectList, SettingsList, Spacer, Text, type SelectItem } from "@earendil-works/pi-tui";
+import { Container, fuzzyFilter, Input, SelectList, SettingsList, Spacer, Text, truncateToWidth, type SelectItem } from "@earendil-works/pi-tui";
 import { Value } from "typebox/value";
-import { atomic, plain } from "./history.ts";
+import { reviewCard } from "./card.ts";
+import { worktree } from "./git.ts";
+import { atomic, history, plain, reportPath } from "./history.ts";
 import { defaults, settingsSchema, thinkingLevels, type Settings } from "./schema.ts";
 
 export function parseSettings(raw: string): Settings {
@@ -53,6 +56,7 @@ function menu(ctx: ExtensionContext, settings: Settings, selected: string) {
 		row("thinking", "Thinking level", thinking ?? `session (${ctx.thinkingLevel ?? "off"})`, "Follow the session or set a thinking level just for reviews."),
 		row("fullRounds", "Full review rounds", String(fullRounds), "Review the full diff for this many rounds, then focus on new changes."),
 		row("mediumLimit", "Medium finding limit", String(mediumLimit), `Require another review for ${mediumLimit + 1}+ medium findings or any high or critical finding.`),
+		row("summary", "Review summary", "latest", "View the latest saved review in this worktree without running another review."),
 		row("json", "Edit raw JSON", "review.json", "Open the global review settings in Pi’s editor."),
 		row("reset", "Restore defaults", "confirm…", "Reset all review settings for every project."),
 	];
@@ -154,7 +158,52 @@ function pick(ctx: ExtensionContext, key: "model" | "thinking", current?: string
 	}, blocked);
 }
 
+async function showSummary(ctx: ExtensionContext) {
+	const tree = await worktree(ctx.cwd).catch(() => undefined);
+	if (!tree) return ctx.ui.notify("Could not find a Git worktree. Open /pi-review in the reviewed repository.", "warning");
+	const { dir } = tree;
+	let run;
+	try { run = history(dir).at(-1); }
+	catch { return ctx.ui.notify(`Could not read review history. Check ${plain(join(dir, "history.json"))}.`, "error"); }
+	// A live review checkpoints a failed run until it finishes.
+	if (existsSync(join(dir, ".lock"))) return ctx.ui.notify("Review in progress or stale lock. Try again when the review finishes.", "warning");
+	if (!run) return ctx.ui.notify("No reviews in this worktree. Run /review first.");
+
+	await ctx.ui.custom<void>((tui, theme, keys, done) => {
+		const card = reviewCard({ ...run, report: reportPath(dir) }, theme, {
+			expanded: true, outputPad: 0, key: "", durationMs: run.durationMs,
+		});
+		const back = `${keys.getKeys("tui.select.cancel").join("/")} to go back`;
+		let top = 0;
+		const page = () => Math.max(1, tui.terminal.rows - 6);
+		return {
+			capturesViewportInput: true,
+			invalidate: () => card.invalidate(),
+			render(width) {
+				const lines = card.render(width);
+				const height = page();
+				top = Math.max(0, Math.min(top, lines.length - height));
+				const hint = lines.length > height ? `${top + 1}–${top + height}/${lines.length} · ↑↓ scroll · ${back}` : back;
+				return [...lines.slice(top, top + height), truncateToWidth(theme.fg("dim", hint), width)];
+			},
+			handleInput(data) {
+				if (keys.matches(data, "tui.select.cancel") || keys.matches(data, "tui.select.confirm")) return done();
+				if (keys.matches(data, "tui.select.up")) top--;
+				else if (keys.matches(data, "tui.select.down")) top++;
+				else if (keys.matches(data, "tui.select.pageUp")) top -= page();
+				else if (keys.matches(data, "tui.select.pageDown")) top += page();
+				else return;
+				tui.requestRender();
+			},
+		};
+	}, { blocked: { kind: "question", message: "Review summary" } });
+}
+
 async function change(ctx: ExtensionContext, key: string, settings: Settings, raw: string): Promise<Settings | undefined> {
+	if (key === "summary") {
+		await showSummary(ctx);
+		return;
+	}
 	if (key === "json") {
 		const edited = await ctx.ui.editor("Review settings · review.json", raw);
 		return edited === undefined ? undefined : parseSettings(edited);

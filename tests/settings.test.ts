@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -6,7 +7,9 @@ import { test, type TestContext } from "node:test";
 import { stripVTControlCharacters } from "node:util";
 import { initTheme, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getKeybindings, visibleWidth, type Component } from "@earendil-works/pi-tui";
-import { defaults } from "../src/schema.ts";
+import { worktree } from "../src/git.ts";
+import { save } from "../src/history.ts";
+import { defaults, type Run } from "../src/schema.ts";
 import { openSettings, readSettings } from "../src/settings.ts";
 
 const enter = "\r", esc = "\x1b", down = "\x1b[B", backspace = "\x7f";
@@ -17,15 +20,15 @@ function setup(t: TestContext, models = [{ provider: "one", id: "reviewer" }, { 
 	const path = join(dir, "review.json");
 	initTheme("system");
 	const screens: string[] = [], errors: string[] = [];
-	const theme = { fg: (_: string, text: string) => text, bold: (text: string) => text };
-	type Factory = (tui: { requestRender(): void }, palette: typeof theme, keys: ReturnType<typeof getKeybindings>, done: (value: unknown) => void) => Component;
+	const theme = { fg: (_: string, text: string) => text, bold: (text: string) => text, style: (text: string) => text };
+	type Factory = (tui: { terminal: { rows: number }; requestRender(): void }, palette: typeof theme, keys: ReturnType<typeof getKeybindings>, done: (value: unknown) => void) => Component;
 	const ui = {
 		async custom(_factory: Factory): Promise<unknown> { throw new Error("Unexpected dialog"); },
 		async editor(_title: string, _text: string): Promise<string | undefined> { return undefined; },
 		async select(_title: string, options: string[]) { return options[0]; },
 		notify(message: string, type: string) { if (type === "error") errors.push(message); },
 	};
-	const ctx = { mode: "tui", ui, model: { provider: "one", id: "active" }, thinkingLevel: "high",
+	const ctx = { mode: "tui", cwd: dir, ui, model: { provider: "one", id: "active" }, thinkingLevel: "high",
 		modelRegistry: { getAvailable: () => models },
 	} as unknown as ExtensionContext;
 	// Drive the actual Pi lists and input fields, one sequence per dialog.
@@ -34,7 +37,7 @@ function setup(t: TestContext, models = [{ provider: "one", id: "reviewer" }, { 
 			const keys = dialogs.shift();
 			assert.ok(keys, "Unexpected dialog");
 			let completed = false, result: unknown;
-			const view = factory({ requestRender() {} }, theme, getKeybindings(), (value: unknown) => {
+			const view = factory({ terminal: { rows: 18 }, requestRender() {} }, theme, getKeybindings(), (value: unknown) => {
 				completed = true;
 				result = value;
 			});
@@ -56,8 +59,63 @@ function setup(t: TestContext, models = [{ provider: "one", id: "reviewer" }, { 
 		if (failure) throw failure;
 		assert.deepEqual(dialogs, [], errors.join("\n"));
 	}
-	return { path, ui, run, screens, errors, read: () => readSettings(path) };
+	return { dir, path, ui, run, screens, errors, read: () => readSettings(path) };
 }
+
+test("unavailable review history leaves the settings menu open", async t => {
+	const { dir, run, ui, screens } = setup(t);
+	const notices: string[] = [];
+	ui.notify = message => notices.push(message);
+	const summary = [..."summary", enter];
+	await run(summary, [esc]);
+	assert.match(notices[0], /Git worktree/);
+	assert.match(screens.at(-1)!, /→ Review summary/);
+
+	execFileSync("git", ["init", "-q"], { cwd: dir });
+	const tree = await worktree(dir);
+	mkdirSync(tree.dir);
+	const path = join(tree.dir, "history.json");
+	writeFileSync(path, "broken");
+	await run(summary, [esc]);
+	assert.match(notices[1], /Could not read review history/);
+	assert.match(screens.at(-1)!, /→ Review summary/);
+	assert.equal(readFileSync(path, "utf8"), "broken");
+});
+
+test("review summary reads the latest worktree attempt, scrolls and returns without saving", async t => {
+	const { dir, path, run, ui, screens } = setup(t);
+	execFileSync("git", ["init", "-q"], { cwd: dir });
+	const tree = await worktree(dir);
+	const notices: string[] = [];
+	ui.notify = message => notices.push(message);
+	const summary = [..."summary", enter];
+	await run(summary, [esc]);
+	assert.match(notices[0], /No reviews in this worktree/);
+	assert.ok(!existsSync(tree.dir));
+
+	mkdirSync(tree.dir);
+	const first: Run = {
+		round: 1, scope: "full", cycle: 1, branch: "demo", target: "main", base: "a", tip: "a", mergeBase: "a", head: "b",
+		model: "test/review", thinking: "high", durationMs: 2000, requirements: "", focus: [], partial: false,
+		status: "completed", outcome: "clean", rereview: false, summary: "Old summary", limits: [], findings: [],
+	};
+	save(tree.dir, [first, { ...first, round: 2, outcome: "changes_required", rereview: true, summary: "Checked sessions",
+		findings: [{ id: "R2-F1", severity: "high", title: "Missing expiry check", evidence: "Evidence ".repeat(140) }],
+		limits: ["Missing context"] }]);
+	const before = readFileSync(join(tree.dir, "history.json"));
+	await run(summary, ["\x1b[6~", "\x1b[6~", esc], [esc]);
+	assert.ok(screens.some(s => /Round 2.*Checked sessions.*Missing expiry check/s.test(s)));
+	assert.ok(screens.some(s => /Limit: Missing context.*comment.md/s.test(s)));
+	assert.match(screens.at(-1)!, /→ Review summary/);
+	assert.doesNotMatch(screens.join("\n"), /Old summary/);
+	assert.deepEqual(readFileSync(join(tree.dir, "history.json")), before);
+	assert.ok(!existsSync(path));
+	assert.ok(!existsSync(join(tree.dir, "comment.md")));
+
+	mkdirSync(join(tree.dir, ".lock"));
+	await run(summary, [esc]);
+	assert.match(notices.at(-1)!, /Review in progress/);
+});
 
 test("search, pin and clear independent model and thinking overrides", async t => {
 	const { path, run, read, screens, errors } = setup(t);

@@ -97,6 +97,7 @@ function layout(r: CardResult | Progress, theme: Theme, { expanded, outputPad, k
 	row(left, count);
 	if (cwd) row(muted(plain(cwd)));
 	if (r.status === "running") return finish();
+	if (expanded) row(muted(plain(r.summary)));
 	if (r.findings.length) row("");
 	for (const f of r.findings.slice(0, expanded ? undefined : 4)) {
 		const label = f.severity.toUpperCase();
@@ -122,7 +123,7 @@ function layout(r: CardResult | Progress, theme: Theme, { expanded, outputPad, k
 		const hint = key ? dim(`${key} ${expanded ? "collapse" : "details"}`) : "";
 		row(theme.style(count, { fg: "toolTitle", bold: true }) + (r.rereview ? dim(" · ") + muted(next) : ""), hint);
 	}
-	if (expanded || r.status !== "completed") row(muted(plain(r.summary)));
+	if (!expanded && r.status !== "completed") row(muted(plain(r.summary)));
 	for (const limit of r.limits) row(theme.fg("warning", `Limit: ${plain(limit)}`));
 	if (expanded) row(dim(plain(r.report)));
 	return finish();

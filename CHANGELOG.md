@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- View the latest saved review summary, findings and limits from `/pi-review`.
 - Shrink the `review` tool definition and remove `review_resolve`. Re-reviews still receive prior findings.
 - Remove the `validation` argument from `review`. A clean static review no longer depends on test results.
 - Show elapsed review time and responsive `review` tool cards with severity labels, file locations and expandable evidence.
