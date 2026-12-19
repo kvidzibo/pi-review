@@ -48,6 +48,7 @@ export interface Run extends Omit<Result, "report"> {
 	validation: NonNullable<Input["validation"]>;
 	mergeBase: string;
 	partial: boolean;
+	manualLimits?: string[];
 	durationMs: number;
 	thinking: string;
 }

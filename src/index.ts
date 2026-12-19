@@ -43,13 +43,13 @@ export default function piReview(pi: ExtensionAPI) {
 		lifetime.signal.throwIfAborted();
 		if (active.has(tree.dir)) throw new Error("Review already in progress in this worktree.");
 		const settings = existsSync(config) ? parseSettings(readFileSync(config, "utf8")) : defaults;
-		const { reviewer, model } = createReviewer(ctx, settings, message => {
+		const { reviewer, model, thinking } = createReviewer(ctx, settings, message => {
 			pi.appendUsage({ kind: "review", model: message.model, provider: message.provider, usage: message.usage });
 		});
 		const controller = new AbortController();
 		active.set(tree.dir, controller);
 		try {
-			return await review(tree, args, settings, model, AbortSignal.any([lifetime.signal, controller.signal, ...(signal ? [signal] : [])]),
+			return await review(tree, args, { ...settings, thinking }, model, AbortSignal.any([lifetime.signal, controller.signal, ...(signal ? [signal] : [])]),
 				reviewer, r => update(`Reviewing round ${r.round} · ${r.scope} · ${r.head.slice(0, 10)} · ${plain(model)} · ${r.findings.length} findings`));
 		} finally { active.delete(tree.dir); }
 	}
@@ -58,7 +58,7 @@ export default function piReview(pi: ExtensionAPI) {
 		name: "review", label: "Review", parameters: input, outputSchema: result, executionMode: "sequential",
 		description: "Independently review committed changes against a target branch. Static review only. Returns findings, coverage and re-review policy.",
 		promptSnippet: "Review a committed Git diff in a fresh context.",
-		promptGuidelines: ["For code review, call review with requirements and completed validation, not an approval request. Address findings with review_resolve. Repeat review when rereview is true. Incomplete, failed or cancelled reviews are not approval."],
+		promptGuidelines: ["For code review, call review with requirements and completed validation, not an approval request. Address findings with review_resolve. If rereview is true, recheck after fixes or after resolving the blocker. Never loop on unchanged limits or failures; report them. Incomplete, failed or cancelled reviews are not approval."],
 		async execute(_id, args, signal, update, ctx) {
 			const r = await start(ctx, args, signal, line => update?.({ content: [{ type: "text", text: line }], details: undefined }));
 			return { content: [{ type: "text", text: JSON.stringify(r) }], details: r, structuredContent: r, isError: r.status !== "completed" };

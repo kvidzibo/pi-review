@@ -136,6 +136,43 @@ test("failed, cancelled and concurrent runs cannot report clean or drop logged f
 	await assert.rejects(run(async () => done), /Invalid pi-review history/);
 });
 
+test("manual limits do not cause paid retries or disappear from fix-only reviews", async t => {
+	const { git, tree, change, cwd } = await fixture(t);
+	writeFileSync(join(cwd, "icon"), Buffer.from([0, 1, 2, 255, 0]));
+	git("add", "icon");
+	git("commit", "-qm", "binary");
+	const check = () => review(tree, passed, { ...defaults, fullRounds: 1 }, "fake/test", new AbortController().signal, async () => done);
+	const full = await check();
+	assert.equal(full.outcome, "incomplete");
+	assert.equal(full.rereview, false);
+	assert.match(full.limits.join(""), /Binary/);
+	change("text only");
+	const fix = await check();
+	assert.equal(fix.round, 2);
+	assert.equal(fix.scope, "fix");
+	assert.equal(fix.outcome, "incomplete");
+	assert.equal(fix.rereview, false);
+	assert.match(fix.limits.join(""), /Binary/);
+});
+
+test("repeated coverage gaps stop recommending retries and never advance the baseline", async t => {
+	const { run } = await fixture(t);
+	const gap = async () => ({ ...done, limits: ["Missing context"] });
+	assert.equal((await run(gap, passed)).rereview, true);
+	const second = await run(gap, passed);
+	assert.equal(second.rereview, false);
+	assert.equal(second.outcome, "incomplete");
+	assert.equal((await run(async () => done)).round, 1);
+});
+
+test("snapshot reads cover each 200-line boundary", async t => {
+	const { cwd, change } = await fixture(t);
+	const sha = change(Array.from({ length: 401 }, (_, i) => "line" + (i + 1)).join("\n"));
+	const first = await readBlob(cwd, sha, "code", 1);
+	assert.match(first, /200: line200$/);
+	assert.match(await readBlob(cwd, sha, "code", 201), /201: line201\n[\s\S]*400: line400$/);
+});
+
 test("ambiguous defaults, empty patches and oversized patches fail before calling reviewer", async t => {
 	const { git, run, cwd, change } = await fixture(t);
 	git("branch", "master", "main");

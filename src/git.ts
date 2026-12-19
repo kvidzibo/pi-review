@@ -19,7 +19,7 @@ export async function git(cwd: string, args: string[], allowOne = false) {
 
 export async function worktree(parent: string, path = ".") {
 	const cwd = (await git(resolve(parent, path), ["rev-parse", "--show-toplevel"])).replace(/\n$/, "");
-	const dir = join((await git(cwd, ["rev-parse", "--absolute-git-dir" ])).replace(/\n$/, ""), "pi-review");
+	const dir = join((await git(cwd, ["rev-parse", "--absolute-git-dir"])).replace(/\n$/, ""), "pi-review");
 	return { cwd, dir };
 }
 export async function commit(cwd: string, ref: string) {
@@ -61,8 +61,8 @@ export async function readBlob(cwd: string, sha: string, path: string, start: nu
 	if (path.split("/").some(part => !part || part === "." || part === "..")) throw new Error("Expected a repository-relative path.");
 	const blob = await git(cwd, ["cat-file", "blob", `${sha}:${path}`]);
 	if (blob.includes("\0")) throw new Error("Not a text file.");
-	const lines = blob.split("\n");
-	return `${lines.length} lines. From line ${start}:\n` + lines.slice(start - 1, start + 198).map((line, i) => `${start + i}: ${line}`).join("\n");
+	const lines = blob.replace(/\n$/, "").split("\n");
+	return `${lines.length} lines. From line ${start}:\n` + lines.slice(start - 1, start + 199).map((line, i) => `${start + i}: ${line}`).join("\n");
 }
 export async function search(cwd: string, sha: string, query: string) {
 	return (await git(cwd, ["grep", "--no-textconv", "-n", "-I", "-F", "-e", query, sha, "--"], true)).replaceAll(`${sha}:`, "") || "No matches";

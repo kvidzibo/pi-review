@@ -11,6 +11,10 @@ import type { Context } from "@earendil-works/pi-ai";
 import { Value } from "typebox/value";
 import extension, { parseSettings } from "../src/index.ts";
 
+// Node runs this file in its own process. Exercise the parent entrypoint even in a child CI shell.
+delete process.env.PI_DELEGATE_CHILD;
+delete process.env.PI_REVIEW_WRAPPER_ACTIVE;
+
 test("manifest loads in an isolated Pi instance", async t => {
 	const agentDir = mkdtempSync(join(tmpdir(), "pi-review-load-"));
 	t.after(() => rmSync(agentDir, { recursive: true, force: true }));
@@ -63,8 +67,10 @@ test("registered tools execute a fresh read-only model loop and reject false com
 		[call("finish_review", { count: 1, summary: "Read code", limits: [] })],
 	];
 	const transcripts: Context[] = [];
-	const ctx = { cwd, model: { provider: "fake", id: "test" }, modelRegistry: {
-		streamSimple(_model: unknown, context: Context) {
+	const levels: (string | undefined)[] = [];
+	const ctx = { cwd, thinkingLevel: "high", model: { provider: "fake", id: "test", reasoning: true }, modelRegistry: {
+		streamSimple(_model: unknown, context: Context, options: { reasoning?: string }) {
+			levels.push(options.reasoning);
 			transcripts.push(structuredClone(context));
 			return { result: async () => ({ role: "assistant", content: answers.shift(), stopReason: "toolUse" }) };
 		},
@@ -73,6 +79,8 @@ test("registered tools execute a fresh read-only model loop and reject false com
 	const res = await execute();
 	assert.equal(res.isError, false, res.details.summary);
 	assert.equal(accounted, 3);
+	assert.deepEqual(levels, ["high", "high", "high"]);
+	assert.match(readFileSync(res.details.report, "utf8"), /fake\/test · high/);
 	assert.ok(Value.Check(tools.review.outputSchema, res.structuredContent));
 	assert.equal(res.details.findings[0].id, "R1-F1");
 	assert.deepEqual(transcripts[0].tools?.map(t => t.name), ["read_file", "search", "log_an_issue", "finish_review"]);
@@ -81,13 +89,26 @@ test("registered tools execute a fresh read-only model loop and reject false com
 	const component = tools.review.renderResult(res, { expanded: false }, { fg: (_: string, s: string) => s });
 	for (const width of [22, 80]) assert.ok(component.render(width).every((s: string) => visibleWidth(s) <= width));
 	await tools.review_resolve.execute("id", { resolutions: [{ id: "R1-F1", dismiss: "not applicable" }] }, undefined, undefined, ctx);
-	for (const bad of [[], [call("bash", {})], [call("finish_review", { count: 1, summary: "oops", limits: [] })]]) {
-		answers.push(bad);
+	writeFileSync(join(cwd, "review.json"), '{"thinking":"off"}');
+	const finish = call("finish_review", { count: 1, summary: "Corrected", limits: [] });
+	const valid = { title: "Issue", evidence: "Observed", severity: "high" };
+	answers.push([call("bash", {})], [call("read_file", { path: "code", start: 0 })],
+		[call("log_an_issue", { ...valid, title: "x".repeat(181) })],
+		[call("log_an_issue", { ...valid, line: 1 })], [call("log_an_issue", valid)], [finish]);
+	const recovered = await execute();
+	assert.equal(recovered.isError, false, recovered.details.summary);
+	assert.equal(recovered.details.findings.length, 1);
+	assert.equal(levels.at(-1), undefined);
+	for (const response of transcripts.slice(4, 8)) assert.equal((response.messages.at(-1) as any).isError, true);
+	for (const bad of [[], [call("bash", {})], [finish]]) {
+		const before = transcripts.length;
+		answers.push(...Array.from({ length: bad.length ? 6 : 1 }, () => bad));
 		const failure = await execute();
 		assert.equal(failure.isError, true);
 		assert.equal(failure.details.rereview, true);
 		assert.equal(failure.details.outcome, "failed");
-		assert.equal(transcripts.at(-1)?.messages.length, 1);
+		assert.equal(transcripts[before].messages.length, 1);
+		if (bad.length) assert.match(failure.details.summary, /correction limit/);
 		assert.match(JSON.stringify(transcripts.at(-1)), /Dismissed: not applicable/);
 	}
 });

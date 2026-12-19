@@ -13,13 +13,16 @@ export interface Assignment {
 export type Reviewer = (task: Assignment) => Promise<{ summary: string; limits: string[] }>;
 export interface Worktree { cwd: string; dir: string }
 
-export function decide(run: Run, settings: Settings) {
+function decide(run: Run, settings: Settings, repeatedGap: boolean) {
 	const failed = run.status !== "completed";
-	const partial = run.partial = run.limits.length > 0;
+	run.partial = run.limits.length > 0;
 	const validated = run.validation.length > 0 && run.validation.every(v => v.result === "passed");
-	run.rereview = failed || partial || run.findings.some(i => ["critical", "high"].includes(i.severity)) ||
+	run.rereview = failed || (run.partial && !repeatedGap) || run.findings.some(i => ["critical", "high"].includes(i.severity)) ||
 		run.findings.filter(i => i.severity === "medium").length > settings.mediumLimit;
-	run.outcome = failed ? "failed" : run.findings.length ? "changes_required" : partial || !validated ? "incomplete" : "clean";
+	if (repeatedGap) run.limits.push("Coverage is still incomplete on this HEAD. Resolve the blocker manually before another attempt.");
+	// Static coverage exclusions cannot be fixed by retrying the same text review.
+	run.limits.push(...(run.manualLimits ?? []));
+	run.outcome = failed ? "failed" : run.findings.length ? "changes_required" : run.limits.length || !validated ? "incomplete" : "clean";
 	if (!validated) run.limits.push("Parent validation is missing, failed or inconclusive.");
 }
 
@@ -41,13 +44,14 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 		const small = previous && round > settings.fullRounds && previous.head !== head;
 		const base = small ? previous.head : mergeBase;
 		const { diff, limits } = await patch(cwd, base, head);
+		const manualLimits = [...new Set([...(small ? previous.manualLimits ?? [] : []), ...limits])];
 		signal.throwIfAborted();
 		const run: Run = {
-			branch: name, target, tip, mergeBase, base, head, round, cycle, scope: small ? "fix" : "full", model, thinking: settings.thinking ?? "default",
+			branch: name, target, tip, mergeBase, base, head, round, cycle, scope: small ? "fix" : "full", model, thinking: settings.thinking ?? "off",
 			requirements: input.requirements ?? last?.requirements ?? "", focus: input.focus ?? last?.focus ?? [],
 			validation: input.validation ?? (last?.head === head ? last.validation : []),
 			status: "failed", outcome: "failed", rereview: true, summary: "Review interrupted before completion.", durationMs: 0,
-			findings: [], limits, partial: true,
+			findings: [], limits: [], manualLimits, partial: true,
 		};
 		const start = Date.now();
 		runs.push(run);
@@ -75,7 +79,9 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 			run.summary = signal.aborted ? "Review cancelled." : `Review failed: ${error instanceof Error ? error.message : String(error)}`;
 		}
 		run.durationMs = Date.now() - start;
-		decide(run, settings);
+		const repeatedGap = Boolean(continuing && last.head === head && last.partial && last.status === "completed" &&
+			run.status === "completed" && run.limits.length);
+		decide(run, settings, repeatedGap);
 		save(dir, runs);
 		const report = writeReport(dir, runs);
 		return { round, base, head, scope: run.scope, model, status: run.status, outcome: run.outcome, rereview: run.rereview,

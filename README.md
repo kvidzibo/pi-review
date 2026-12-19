@@ -58,10 +58,10 @@ Call `review` again with new validation after committing fixes. Requirements and
 ## Policy
 
 - Any finding means `changes_required` on a completed review. One critical or high, or more than two mediums, requires re-review. Lows never trigger it. Address all findings even if `rereview` is false.
-- Failed, cancelled and partial reviews require another pass. No findings plus missing, failed or inconclusive parent validation means `incomplete`, not `clean`. Missing validation alone does not force another review.
+- Failed, cancelled and partial reviews require another pass after the blocker is addressed. A second partial review on the same HEAD stops automatic retries for coverage gaps; resolve it manually. No findings plus missing, failed or inconclusive parent validation means `incomplete`, not `clean`. Missing validation alone does not force another review.
 - The first nine complete rounds cover the full diff. Later rounds review fixes since the last fully assessed head, falling back to the full range on an unchanged head. Partial or failed attempts don't move the baseline. A branch switch, moved target, changed merge base or rewritten head lineage starts a fresh cycle.
 
-Defaults use Pi's current model in a new conversation, **not** the parent transcript. To pin a different reviewer, use `/review settings`. All fields are optional:
+Defaults use Pi's current model and thinking level (clamped to supported levels) in a new conversation, **not** the parent transcript. To pin a different reviewer, use `/review settings`. All fields are optional:
 
 ```json
 {
@@ -78,7 +78,7 @@ Use a real provider/model available in Pi. Thinking levels: `off`, `minimal`, `l
 
 The selected provider receives the patch, requirements, focus, previous findings and requested committed source excerpts. Only review repositories you trust and are authorized to share with that provider. The reviewer can read and search text at the two pinned commits, log an issue and finish. It has no shell, write tools, parent tools, extensions or delegation. **Static review only:** the parent owns testing and integration. The extension itself runs local Git commands and is not a sandbox.
 
-Patches over 384 KiB are refused rather than silently truncated. Binary, submodule and potentially misdecoded changes are flagged as partial. A model context overflow, missing completion call or 60-turn limit fails the pass. Reads and searches have size limits. Results are model judgments, not proof of full coverage.
+Patches over 384 KiB are refused rather than silently truncated. Binary, submodule and potentially misdecoded changes require manual inspection. They prevent a clean result but do not force paid retries or stop completed text reviews from advancing. These limits carry forward during fix-only rounds. The reviewer can correct up to five rejected tool calls per pass. A model context overflow, missing completion call or 60-turn limit fails the pass. Reads and searches have size limits. Results are model judgments, not proof of full coverage.
 
 `$(git rev-parse --absolute-git-dir)/pi-review/` contains private `history.json` and the current cycle's generated `comment.md`. Confirmed findings are checkpointed before the next request. Inspect the final report for sensitive content before sharing. Nothing is posted automatically. The `.lock` directory excludes concurrent writers, including across Pi sessions. After a crash, verify no review is running before manually removing a stale lock. History is authoritative; a report after a crash or write failure may be stale.
 
