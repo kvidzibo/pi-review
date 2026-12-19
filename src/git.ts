@@ -47,14 +47,61 @@ export async function ancestor(cwd: string, old: string, head: string) {
 	return (await git(cwd, ["merge-base", old, head], true)).trim() === old;
 }
 
+// With -z, a rename/copy has an empty path followed by two separate path records.
+function binaryPaths(stats: string) {
+	const records = stats.split("\0");
+	const paths = new Set<string>();
+	for (let i = 0; i < records.length - 1; i++) {
+		const stat = records[i];
+		const path = stat.replace(/^[^\t]+\t[^\t]+\t/, "");
+		const names = path ? [path] : records.slice(i + 1, i + 3);
+		if (!path) i += 2;
+		if (stat.startsWith("-\t-\t")) for (const name of names) paths.add(name);
+	}
+	return [...paths];
+}
+
+// Git reports -diff exactly like a binary. Only exempt explicitly generated text,
+// checking both pinned trees so a replacement or deletion cannot hide binary data.
+async function generatedText(cwd: string, base: string, head: string, paths: string[]) {
+	if (paths.some(path => path.includes("\uFFFD"))) return false;
+	const unchecked = new Set(paths);
+	const blobs = new Set<string>();
+	try {
+		for (const sha of [base, head]) {
+			const tree = await git(cwd, ["--literal-pathspecs", "ls-tree", "-z", sha, "--", ...paths]);
+			const entries = tree.split("\0").filter(Boolean);
+			if (!entries.length) continue;
+			const names = entries.map(entry => entry.slice(entry.indexOf("\t") + 1));
+			const attrs = await git(cwd, ["check-attr", "-z", `--source=${sha}`, "linguist-generated", "diff", "--", ...names]);
+			if (attrs !== names.map(name => `${name}\0linguist-generated\0true\0${name}\0diff\0unset\0`).join("")) return false;
+			for (const entry of entries) {
+				const blob = /^100(?:644|755) blob ([0-9a-f]+)\t/.exec(entry);
+				if (!blob) return false;
+				blobs.add(blob[1]);
+			}
+			for (const name of names) unchecked.delete(name);
+		}
+		if (unchecked.size) return false;
+		for (const blob of blobs) {
+			const content = await git(cwd, ["cat-file", "blob", blob]);
+			if (/[\0-\x08\x0b\x0e-\x1f\uFFFD]/.test(content)) return false;
+		}
+		return true;
+	} catch {
+		// Unsupported check-attr --source, oversized blobs or other inspection failures.
+		return false;
+	}
+}
+
 export async function patch(cwd: string, base: string, head: string) {
 	const args = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=none", "--submodule=short"];
 	const diff = await git(cwd, [...args, "--patch", base, head, "--"]);
 	if (!diff) throw new Error("No committed changes in the selected range.");
 	if (Buffer.byteLength(diff) > 384 * 1024) throw new Error("Diff exceeds 384 KiB. No partial diff was sent.");
-	const stats = await git(cwd, [...args, "--numstat", base, head, "--"]);
+	const paths = binaryPaths(await git(cwd, [...args, "--numstat", "-z", base, head, "--"]));
 	const limits: string[] = [];
-	if (/^-\t-\t/m.test(stats)) limits.push("Binary changes cannot be reviewed as text.");
+	if (paths.length && !await generatedText(cwd, base, head, paths)) limits.push("Binary changes cannot be reviewed as text.");
 	if (/^[+-]Subproject commit /m.test(diff)) limits.push("Submodule contents not inspected.");
 	if (diff.includes("\uFFFD")) limits.push("Diff may contain non-UTF-8 data.");
 	return { diff, limits };
