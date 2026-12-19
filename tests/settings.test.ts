@@ -169,6 +169,21 @@ test("a concurrent writer owns the settings lock until its save completes", asyn
 	assert.ok(existsSync(`${path}.lock`));
 });
 
+test("Bash only requires opt-in, persists, and turns off without another prompt", async t => {
+	const { path, run, ui, read, screens } = setup(t);
+	const bash = [..."bash", enter];
+	await run(bash, [esc]);
+	assert.ok(!existsSync(path));
+	assert.match(screens.at(-1)!, /→ Bash only\s+Off/);
+	ui.select = async (_title, options) => options[1];
+	await run(bash, [esc]);
+	assert.equal(read().bashOnly, true);
+	assert.match(screens.at(-1)!, /→ Bash only\s+On/);
+	ui.select = async () => undefined;
+	await run(bash, [esc]);
+	assert.equal(read().bashOnly, false);
+});
+
 test("after-task display modes persist, cancel and reset independently of the saved review viewer", async t => {
 	const { run, ui, read, screens, errors } = setup(t);
 	const after = [..."after", enter];

@@ -23,7 +23,7 @@ Commit the change on a feature branch. Run `/review main` in that worktree, or a
 - `/pi-review` (also `/review settings`) opens the menu. Choose **Review summary** to read the latest saved attempt in this worktree without starting a review. Scroll with the arrow keys or Page Up/Down and press Escape to return. Settings apply across projects via `review.json` in Pi's agent directory.
 - `/review stop` cancels the current review in this Pi session. A tool call also respects Pi cancellation.
 
-The reviewer starts with the worktree path and pinned review range, then uses read-only tools to discover and inspect changes. No patch is sent up front. The built-in tools exclude staged, unstaged and untracked changes. A `clean` review means no findings or coverage limits, not that tests passed. Run tests separately.
+By default, the reviewer starts with the worktree path and pinned review range, then uses read-only tools to discover and inspect changes. No patch is sent up front. The built-in tools exclude staged, unstaged and untracked changes. A `clean` review means no findings or coverage limits, not that tests passed. Run tests separately.
 
 ## Review tool
 
@@ -48,6 +48,14 @@ Pi’s terminal uses borderless cards for live reviews, results, saved summaries
 The `review` card shows the reviewer model and effective thinking level. While running, it shows elapsed time, reviewer tool calls and findings. The call count starts at zero for each review and includes reads, searches, issue logging, retries and the final submission. When finished, it shows the final duration and up to four findings with severity labels and file locations. Expand tool output (default **Ctrl+O**) to see all findings, evidence, the summary and report path. Coverage limits stay visible when collapsed. The `/review` command still shows the full result as a notification.
 
 Call `review` again after committing fixes. Requirements and focus are retained on the same branch. The reviewer independently reassesses previous findings, not earlier verdicts.
+
+### Bash only
+
+Turn on **Bash only** in `/pi-review` (`"bashOnly": true` in `review.json`, off by default) to give the reviewer exactly one tool: `bash`. This applies to all projects. **Bash is not sandboxed.** The reviewer is asked to use read-only commands but can modify files, access secrets or use the network. Commands and output can be saved in session history and sent to the reviewer provider.
+
+Ask Pi to call `review` with Bash enabled. Manual `/review` cannot run in this mode because Pi only exposes nested tool calls to tools, not slash commands. Commands start at the live worktree root with Pi’s Bash hooks, a 15-second timeout and the last 16,000 characters of output. Custom inspections are ignored.
+
+The host sends one pinned diff page per turn and accepts a validated JSON report only after the last page. Findings are saved at submission, not during inspection. The 60-turn limit still applies.
 
 ### Custom inspections
 
@@ -143,7 +151,7 @@ Use a real provider/model available in Pi. Thinking levels: `off`, `minimal`, `l
 
 The selected provider receives the absolute worktree path, target, pinned commit IDs, review scope, requirements, focus, prior findings and known exclusions. It also receives requested Git results and committed source excerpts. Only review repositories you trust and are authorized to share with that provider.
 
-At either pinned commit (default head), the reviewer can read files (`read_file`), search text with `grep` (POSIX extended regex by default, or `literal: true` for a substring), find files recursively by glob (`find`) and list a directory (`ls`). `grep`, `find` and `ls` accept a repository-relative path. Both `grep` modes support `ignoreCase: true`. `find` matches basenames unless the glob contains `/`, in which case it matches paths relative to the selected directory. Use simple globs like `*.ts` or `src/**/*.ts` (at most four stars, no braces or extglobs, explicit leading dots).
+With **Bash only** off, the following inspection and reporting rules apply. At either pinned commit (default head), the reviewer can read files (`read_file`), search text with `grep` (POSIX extended regex by default, or `literal: true` for a substring), find files recursively by glob (`find`) and list a directory (`ls`). `grep`, `find` and `ls` accept a repository-relative path. Both `grep` modes support `ignoreCase: true`. `find` matches basenames unless the glob contains `/`, in which case it matches paths relative to the selected directory. Use simple globs like `*.ts` or `src/**/*.ts` (at most four stars, no braces or extglobs, explicit leading dots).
 
 The reviewer uses a read-only `git` tool. The host fixes the range to the current review’s base and head, including in fix-only rounds. Paths are literal and repository-relative. No raw commands, flags or revisions are accepted.
 
