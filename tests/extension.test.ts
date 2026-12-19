@@ -486,6 +486,23 @@ test("Bash only replaces every tool, retains Pi hooks and validates reports afte
 	await assert.rejects(run({}), /requires an enabled Bash tool/);
 });
 
+test("Bash-only partial reports still get correction turns when the diff exceeds the turn limit", async t => {
+	const { cwd, tree, git, answers, run, transcripts } = await bashSession(t);
+	writeFileSync(join(cwd, "review.json"), '{"bashOnly":true}');
+	writeFileSync(join(tree, "code"), "line\n".repeat(200000));
+	git("-C", tree, "commit", "-qam", "large diff");
+	const next = [{ type: "text" as const, text: "next" }];
+	const report = { summary: "Checked code", findings: [], limits: [] };
+	// The first partial submission and its first four corrections are invalid.
+	answers.push(...Array(59).fill(next), [{ type: "text", text: JSON.stringify(report) }]);
+	const result = await run({});
+	assert.equal(result.details.outcome, "incomplete", result.details.summary);
+	assert.equal(result.details.blocked, true);
+	assert.match(result.details.limits[0], /turn limit/);
+	assert.match(JSON.stringify(transcripts[54].messages.at(-1)), /turn limit/);
+	assert.match(JSON.stringify(transcripts[59].messages.at(-1)), /valid review JSON/);
+});
+
 test("clickable status follows live tool and command reviews, including retries and cycle resets", async t => {
 	const { cwd, git } = featureRepo(t);
 	let tool: any, command: any;

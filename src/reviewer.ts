@@ -140,7 +140,7 @@ You may call supplemental inspections with no arguments when needed. Their descr
 		let corrections = 0;
 		const pending = new Set<number>();
 		let nextRetry = 1;
-		const maxTurns = 60;
+		const maxTurns = 60, maxCorrections = 5;
 		let gap: { reason: string; blocked: boolean } | undefined;
 		let usedTokens = 0;
 		for (let turn = 0; turn < maxTurns; turn++) {
@@ -153,7 +153,10 @@ You may call supplemental inspections with no arguments when needed. Their descr
 				} else {
 					try { diff = await inspect({ operation: "diff", page: turn + 1 }); }
 					catch { gap = { reason: `Could not read diff page ${turn + 1}.`, blocked: false }; }
-					if (!gap && remaining.size && turn + 1 === maxTurns) gap = { reason: "Diff exceeds reviewer turn limit.", blocked: true };
+					// Leave the full correction budget for the final report, including on very large patches.
+					if (!gap && remaining.size && turn + 1 === maxTurns - maxCorrections) {
+						gap = { reason: "Diff exceeds reviewer turn limit.", blocked: true };
+					}
 				}
 				append({ role: "user", timestamp: Date.now(), content: JSON.stringify({ diff, more: !gap && remaining.size > 0, gap: gap?.reason }) });
 			}
@@ -173,7 +176,7 @@ You may call supplemental inspections with no arguments when needed. Their descr
 				try { report = JSON.parse(content); } catch { /* Request a corrected report below. */ }
 				if (!Value.Check(bashReport, report) || report.findings.some(invalidLocation) ||
 					(report.limits.length ? report.blocked === undefined : report.blocked)) {
-					if (++corrections > 5) throw new Error("Invalid Bash-only review report.");
+					if (++corrections > maxCorrections) throw new Error("Invalid Bash-only review report.");
 					append({ role: "user", timestamp: Date.now(), content: "Return only valid review JSON with summary, findings, limits and blocked. Use repository-relative files with line numbers. Set blocked only for gaps." });
 					continue;
 				}
@@ -230,7 +233,7 @@ You may call supplemental inspections with no arguments when needed. Their descr
 						instruction = `Resubmit this finding with retryId: ${retryId}. Correct the error: `;
 					}
 					result(instruction + String(error).split("Received arguments:")[0].slice(0, 800), true);
-					if (++corrections > 5) throw new Error("Reviewer exceeded the tool correction limit.");
+					if (++corrections > maxCorrections) throw new Error("Reviewer exceeded the tool correction limit.");
 					continue;
 				}
 				if (call.name === "finish_review") {
