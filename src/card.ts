@@ -15,7 +15,19 @@ function verdict(r: Result, theme: Theme) {
 	return theme.style(r.outcome === "incomplete" ? "! Incomplete" : "! Changes required", { fg: "warning", bold: true });
 }
 
-interface CardOptions { expanded: boolean; outputPad: number; key: string; cwd?: string }
+export function findingCount(n: number) {
+	return `${n} finding${n === 1 ? "" : "s"}`;
+}
+
+export function duration(ms: number, live = false) {
+	if (!live && ms < 1000) return `${Math.round(ms)}ms`;
+	const seconds = Math.floor(ms / 1000);
+	const minutes = Math.floor(seconds / 60);
+	const hours = Math.floor(minutes / 60);
+	return (hours ? `${hours}h ` : "") + (minutes ? `${minutes % 60}m ` : "") + `${seconds % 60}s`;
+}
+
+interface CardOptions { expanded: boolean; outputPad: number; key: string; cwd?: string; durationMs?: number }
 
 export function reviewCard(r: Result, theme: Theme, options: CardOptions): Component {
 	let cached: { width: number; lines: string[] } | undefined;
@@ -28,7 +40,7 @@ export function reviewCard(r: Result, theme: Theme, options: CardOptions): Compo
 	};
 }
 
-function layout(r: Result, theme: Theme, { expanded, outputPad, key, cwd }: CardOptions, width: number) {
+function layout(r: Result, theme: Theme, { expanded, outputPad, key, cwd, durationMs }: CardOptions, width: number) {
 	if (width < 1) return [];
 	const pad = " ".repeat(Math.min(outputPad, Math.floor((width - 1) / 2)));
 	const available = width - pad.length * 2;
@@ -58,7 +70,9 @@ function layout(r: Result, theme: Theme, { expanded, outputPad, key, cwd }: Card
 
 	if (framed) lines.push(border("╭─ ") + title + border(` ${"─".repeat(rule)} `) + round + border(" ─╮"));
 	else row(title, round);
-	row(theme.fg("accent", plain(r.head.slice(0, 10))) + dim(" · ") + muted(plain(r.model)), r.outcome === "clean" ? muted("No findings") : "");
+	const metadata = [theme.fg("accent", plain(r.head.slice(0, 10))), muted(plain(r.model))];
+	if (durationMs !== undefined) metadata.push(muted(duration(durationMs)));
+	row(metadata.join(dim(" · ")), r.outcome === "clean" ? muted("No findings") : "");
 	if (cwd) row(muted(plain(cwd)));
 	if (r.findings.length) row("");
 	for (const f of r.findings.slice(0, expanded ? undefined : 4)) {
@@ -80,7 +94,7 @@ function layout(r: Result, theme: Theme, { expanded, outputPad, key, cwd }: Card
 	if (!expanded && r.findings.length > 4) row(dim(`… ${r.findings.length - 4} more`));
 	if (r.outcome !== "clean") {
 		if (r.findings.length) row("");
-		const count = `${r.findings.length} finding${r.findings.length === 1 ? "" : "s"}`;
+		const count = findingCount(r.findings.length);
 		const next = r.outcome === "changes_required" && !r.limits.length ? "Re-review after fixes" : "Re-review required";
 		const hint = key ? dim(`${key} ${expanded ? "collapse" : "details"}`) : "";
 		row(theme.style(count, { fg: "toolTitle", bold: true }) + (r.rereview ? dim(" · ") + muted(next) : ""), hint);

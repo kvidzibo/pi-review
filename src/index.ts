@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Container, Text } from "@earendil-works/pi-tui";
 import { Value } from "typebox/value";
-import { reviewCard } from "./card.ts";
+import { duration, findingCount, reviewCard } from "./card.ts";
 import { worktree } from "./git.ts";
 import { describe, history, plain } from "./history.ts";
 import { resolveFindings, review } from "./review.ts";
@@ -11,9 +11,9 @@ import { input, resolveInput, result, type Input, type Result } from "./schema.t
 import { openSettings, readSettings } from "./settings.ts";
 export { parseSettings } from "./settings.ts";
 
-function reviewNotice(r: Result) {
-	const lines = [`Round ${r.round} · ${r.scope} · ${r.head.slice(0, 10)} · ${plain(r.model)}`,
-		`${r.status} · ${r.outcome} · ${r.findings.length} findings${r.rereview ? " · re-review required" : ""}`];
+function reviewNotice(r: Result, durationMs: number) {
+	const lines = [`Round ${r.round} · ${r.scope} · ${r.head.slice(0, 10)} · ${plain(r.model)} · ${duration(durationMs)}`,
+		`${r.status} · ${r.outcome} · ${findingCount(r.findings.length)}${r.rereview ? " · re-review required" : ""}`];
 	for (const f of r.findings) {
 		const location = f.file ? ` ${plain(f.file)}${f.line ? `:${f.line}` : ""}` : "";
 		lines.push(`${f.id} ${f.severity.toUpperCase()}${location}  ${plain(f.title)}`);
@@ -33,6 +33,7 @@ export default function piReview(pi: ExtensionAPI) {
 	pi.on("session_shutdown", () => lifetime.abort());
 
 	async function start(ctx: ExtensionContext, args: Input, signal: AbortSignal | undefined, update: (line: string) => void) {
+		const started = performance.now();
 		const tree = await worktree(ctx.cwd, args.cwd);
 		lifetime.signal.throwIfAborted();
 		if (active.has(tree.dir)) throw new Error("Review already in progress in this worktree.");
@@ -41,11 +42,23 @@ export default function piReview(pi: ExtensionAPI) {
 			pi.appendUsage({ kind: "review", model: message.model, provider: message.provider, usage: message.usage });
 		});
 		const controller = new AbortController();
+		const cancel = AbortSignal.any([lifetime.signal, controller.signal, ...(signal ? [signal] : [])]);
 		active.set(tree.dir, controller);
+		let progress = "Starting review";
+		const refresh = () => {
+			if (!cancel.aborted) update(`${progress} · ${duration(performance.now() - started, true)} elapsed`);
+		};
+		const timer = ctx.mode === "tui" ? setInterval(refresh, 1000).unref() : undefined;
 		try {
-			return await review(tree, args, { ...settings, thinking }, model, AbortSignal.any([lifetime.signal, controller.signal, ...(signal ? [signal] : [])]),
-				reviewer, r => update(`Reviewing round ${r.round} · ${r.scope} · ${r.head.slice(0, 10)} · ${plain(model)} · ${r.findings.length} findings`));
-		} finally { active.delete(tree.dir); }
+			const r = await review(tree, args, { ...settings, thinking }, model, cancel, reviewer, run => {
+				progress = `Reviewing round ${run.round} · ${run.scope} · ${run.head.slice(0, 10)} · ${plain(model)} · ${findingCount(run.findings.length)}`;
+				if (timer) refresh(); else update(progress);
+			});
+			return { r, durationMs: performance.now() - started };
+		} finally {
+			clearInterval(timer);
+			active.delete(tree.dir);
+		}
 	}
 
 	pi.registerTool({
@@ -54,7 +67,7 @@ export default function piReview(pi: ExtensionAPI) {
 		promptSnippet: "Review a committed Git diff in a fresh context.",
 		promptGuidelines: ["For code review, call review with requirements and completed validation, not an approval request. Address findings with review_resolve. If rereview is true, recheck after fixes or after resolving the blocker. Never loop on unchanged limits or failures; report them. Incomplete, failed or cancelled reviews are not approval."],
 		async execute(_id, args, signal, update, ctx) {
-			const r = await start(ctx, args, signal, line => update?.({ content: [{ type: "text", text: line }], details: undefined }));
+			const { r } = await start(ctx, args, signal, line => update?.({ content: [{ type: "text", text: line }], details: undefined }));
 			return { content: [{ type: "text", text: JSON.stringify(r) }], details: r, structuredContent: r, isError: r.status !== "completed" };
 		},
 		renderShell: "self",
@@ -66,11 +79,14 @@ export default function piReview(pi: ExtensionAPI) {
 		renderResult(output, { expanded, isPartial }, theme, context) {
 			const cwd = typeof context.args?.cwd === "string" ? context.args.cwd : undefined;
 			if (!isPartial && Value.Check(result, output.details)) {
-				return reviewCard(output.details, theme, { expanded, cwd, outputPad: context.outputPad, key: context.keyText("app.tools.expand") });
+				return reviewCard(output.details, theme, {
+					expanded, cwd, outputPad: context.outputPad, key: context.keyText("app.tools.expand"), durationMs: context.durationMs,
+				});
 			}
 			const first = output.content[0];
 			const message = first?.type === "text" ? plain(first.text) : "";
-			const title = isPartial ? "" : `Review${cwd ? `  ${plain(cwd)}` : ""}\n`;
+			const elapsed = context.durationMs === undefined ? "" : ` · ${duration(context.durationMs)}`;
+			const title = isPartial ? "" : `Review${cwd ? `  ${plain(cwd)}` : ""}${elapsed}\n`;
 			return new Text(theme.fg(context.isError ? "error" : "toolOutput", title + message), context.outputPad, 0);
 		},
 	});
@@ -103,8 +119,8 @@ export default function piReview(pi: ExtensionAPI) {
 					ctx.ui.notify(rows.join("\n") || "No reviews in this worktree.");
 				} else {
 					try {
-						const r = await start(ctx, { base: action || undefined }, undefined, line => ctx.ui.setStatus("pi-review", line));
-						ctx.ui.notify(reviewNotice(r), r.status !== "completed" ? "error" : "info");
+						const { r, durationMs } = await start(ctx, { base: action || undefined }, undefined, line => ctx.ui.setStatus("pi-review", line));
+						ctx.ui.notify(reviewNotice(r, durationMs), r.status !== "completed" ? "error" : "info");
 					} finally { ctx.ui.setStatus("pi-review", undefined); }
 				}
 			} catch (error) { ctx.ui.notify(plain(String(error)), "error"); }

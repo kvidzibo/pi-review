@@ -73,7 +73,7 @@ const theme = new Theme({
 	muted: 8, dim: 8, borderMuted: 8, thinkingXhigh: 5,
 } as any, { selectedBg: 4, toolPendingBg: 0 } as any, "truecolor");
 const renderContext = {
-	args: {}, outputPad: 1, isPartial: false,
+	args: {}, outputPad: 1, isPartial: false, durationMs: undefined as number | undefined,
 	keyText: (id: string) => id === "app.tools.expand" ? "alt+o" : "",
 };
 
@@ -96,6 +96,10 @@ test("review renderer adapts to terminal width, expansion and review policy", ()
 	const view = (component: Component, width = 86) => component.render(width).map(stripTerminalSequences).join("\n");
 	const collapsed = card(result);
 	const wide = view(collapsed);
+	assert.doesNotMatch(wide, /test\/model ·/);
+	for (const [durationMs, expected] of [[372, "372ms"], [9500, "9s"], [81400, "1m 21s"], [3723000, "1h 2m 3s"]] as const) {
+		assert.ok(view(card(result, false, { ...renderContext, durationMs })).includes(`test/model · ${expected}`));
+	}
 	assert.match(wide, /╭─ Review · ! Changes required .*Round 3 · fix ─╮/);
 	assert.match(wide, /MEDIUM +R3-F1 +Session 界 expired +src\/auth.ts:42/);
 	assert.match(wide, /… 1 more/);
@@ -160,15 +164,24 @@ test("registered tools execute a fresh read-only model loop and reject false com
 	];
 	const transcripts: Context[] = [];
 	const levels: (string | undefined)[] = [];
-	const ctx = { cwd, thinkingLevel: "high", model: { provider: "fake", id: "test", reasoning: true }, modelRegistry: {
+	const updates: string[] = [];
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const ctx = { cwd, mode: "tui", thinkingLevel: "high", model: { provider: "fake", id: "test", reasoning: true }, modelRegistry: {
 		streamSimple(_model: unknown, context: Context, options: { reasoning?: string }) {
+			if (!levels.length) t.mock.timers.tick(1000);
 			levels.push(options.reasoning);
 			transcripts.push(structuredClone(context));
 			return { result: async () => ({ role: "assistant", content: answers.shift(), stopReason: "toolUse" }) };
 		},
 	} };
-	const execute = () => tools.review.execute("id", { validation: [{ check: "parent only", result: "passed" }] }, undefined, undefined, ctx);
+	const execute = () => tools.review.execute("id", { validation: [{ check: "parent only", result: "passed" }] }, undefined,
+		(update: { content: { text: string }[] }) => updates.push(update.content[0].text), ctx);
 	const res = await execute();
+	assert.equal(updates.length, 3); // Initial progress, timer tick, logged finding.
+	assert.match(updates[1], /0 findings · .*s elapsed/);
+	assert.match(updates[2], /1 finding · .*s elapsed/);
+	t.mock.timers.tick(2000);
+	assert.equal(updates.length, 3);
 	assert.equal(res.isError, false, res.details.summary);
 	assert.equal(accounted, 3);
 	assert.deepEqual(levels, ["high", "high", "high"]);
