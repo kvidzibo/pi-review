@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Use borderless, theme-aware review cards and summaries, with aligned findings and file locations in Pi’s terminal.
 - Keep the `review` card visible with codemode enabled by making `review` a direct model call only.
 - Show a live tool call count on the running `review` card and in the `/review` status line.
 - Save each review attempt as a native Pi session for inspection via `/resume` or `/review history`, unless Pi is running with `--no-session`.

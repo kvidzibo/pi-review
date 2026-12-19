@@ -20,7 +20,7 @@ function setup(t: TestContext, models = [{ provider: "one", id: "reviewer" }, { 
 	const path = join(dir, "review.json");
 	initTheme("system");
 	const screens: string[] = [], errors: string[] = [];
-	const theme = { fg: (_: string, text: string) => text, bold: (text: string) => text, style: (text: string) => text };
+	const theme = { bg: (_: string, text: string) => text, fg: (_: string, text: string) => text, bold: (text: string) => text, style: (text: string) => text };
 	type Factory = (tui: { terminal: { rows: number }; requestRender(): void }, palette: typeof theme, keys: ReturnType<typeof getKeybindings>, done: (value: unknown) => void) => Component;
 	const ui = {
 		async custom(_factory: Factory): Promise<unknown> { throw new Error("Unexpected dialog"); },
@@ -104,7 +104,7 @@ test("review summary reads the latest worktree attempt, scrolls and returns with
 		limits: ["Missing context"] }]);
 	const before = readFileSync(join(tree.dir, "history.json"));
 	await run(summary, ["\x1b[6~", "\x1b[6~", esc], [esc]);
-	assert.ok(screens.some(s => /Round 2.*Checked sessions.*Missing expiry check/s.test(s)));
+	assert.ok(screens.some(s => /\[review summary\].*Round 2.*Checked sessions.*Missing expiry check/s.test(s)));
 	assert.ok(screens.some(s => /Limit: Missing context.*comment.md/s.test(s)));
 	assert.match(screens.at(-1)!, /→ Review summary/);
 	assert.doesNotMatch(screens.join("\n"), /Old summary/);

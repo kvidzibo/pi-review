@@ -1,9 +1,17 @@
-import { truncateToWidth } from "@earendil-works/pi-tui";
-import { duration, findingCount, verdictLabel } from "./card.ts";
+import type { Theme } from "@earendil-works/pi-coding-agent";
+import { truncateToWidth, type Component } from "@earendil-works/pi-tui";
+import { duration, findingCount, findingRows, label, nextStep, panel, verdict, verdictLabel } from "./card.ts";
 import { plain } from "./history.ts";
-import type { Result, Settings } from "./schema.ts";
+import type { Result, Run, Settings } from "./schema.ts";
 
-function roundNotice(r: Result, durationMs: number) {
+// Pi's transient notifications accept text, not components, and reserve a column on each side.
+// Don't persist a second copy of reviews in the parent session just to render them.
+export function notice(card: Component) {
+	return card.render(Math.max(1, (process.stdout.columns || 80) - 2)).join("\n");
+}
+
+// Plain-text /review for non-TUI clients. Only immediate results can safely link comment.md.
+export function reviewNotice(r: Result, durationMs: number) {
 	const lines = [`Round ${r.round} · ${r.scope} · ${r.head.slice(0, 10)} · ${plain(r.model)} · ${duration(durationMs)}`,
 		`${r.status} · ${r.outcome} · ${findingCount(r.findings.length)}${r.rereview ? " · re-review required" : ""}`];
 	for (const f of r.findings) {
@@ -13,12 +21,9 @@ function roundNotice(r: Result, durationMs: number) {
 	}
 	lines.push(plain(r.summary));
 	for (const limit of r.limits) lines.push(`Limit: ${plain(limit)}`);
+	lines.push(plain(r.report));
+	if (r.sessionId) lines.push(`pi --session ${r.sessionId}`);
 	return lines.join("\n");
-}
-
-// Only link the immediate /review result. Another cycle can replace comment.md before settlement.
-export function reviewNotice(r: Result, durationMs: number) {
-	return roundNotice(r, durationMs) + "\n" + plain(r.report) + (r.sessionId ? `\npi --session ${r.sessionId}` : "");
 }
 
 export interface ReviewGroup {
@@ -27,37 +32,62 @@ export interface ReviewGroup {
 	rounds: { r: Result; durationMs: number }[];
 }
 
-function recap({ cwd, target, rounds }: ReviewGroup, detailed: boolean) {
+export function historyNotice(runs: Run[], theme: Theme) {
+	return notice(panel(theme, "customMessageBg", 1, width => {
+		const lines = [label(theme, "review history")];
+		for (const r of runs) {
+			lines.push("", verdict(r, theme) + theme.fg("muted", ` · Round ${r.round} · ${r.scope} · ${plain(r.head.slice(0, 10))} · ${findingCount(r.findings.length)}`));
+			if (r.rereview) lines.push(theme.fg("warning", "Re-review required"));
+			lines.push(...findingRows(r.findings, theme, width));
+			if (r.sessionId) lines.push(theme.fg("muted", `pi --session ${plain(r.sessionId)}`));
+		}
+		return lines;
+	}));
+}
+
+function recap({ cwd, target, rounds }: ReviewGroup, detailed: boolean, theme: Theme, width: number) {
 	const { r: last } = rounds.at(-1)!;
-	const lines = [`Review summary · ${verdictLabel(last)} · ${plain(last.head.slice(0, 10))} · ${last.scope} · ${plain(cwd)} vs ${plain(target)}`];
+	const muted = (s: string) => theme.fg("muted", s);
+	const lines = [label(theme, "review summary") + " " + verdict(last, theme) + muted(` · ${plain(last.head.slice(0, 10))} · ${last.scope}`),
+		muted(`${plain(cwd)} vs ${plain(target)}`)];
 	if (detailed) {
-		for (const { r, durationMs } of rounds) lines.push("", roundNotice(r, durationMs));
+		for (const { r, durationMs } of rounds) {
+			lines.push("", verdict(r, theme) + muted(` · Round ${r.round} · ${r.scope} · ${plain(r.head.slice(0, 10))} · ${plain(r.model)} · ${duration(durationMs)}`),
+				theme.fg("text", plain(r.summary)), ...findingRows(r.findings, theme, width, true));
+			for (const limit of r.limits) lines.push(theme.fg("warning", `Limit: ${plain(limit)}`));
+			lines.push(muted(findingCount(r.findings.length)) + nextStep(r, theme));
+		}
 	} else {
-		lines.push(rounds.map(({ r }) => {
-			const status = r.outcome === "changes_required" ? findingCount(r.findings.length) : verdictLabel(r);
-			return `Round ${r.round}: ${status}`;
-		}).join(" → ") + (last.rereview ? " · re-review required" : ""));
-		lines.push(truncateToWidth(plain(last.summary), 160));
-		for (const f of last.findings.slice(0, 3)) lines.push(`${f.id} ${f.severity.toUpperCase()}  ${plain(f.title)}`);
-		if (last.findings.length > 3) lines.push(`… ${last.findings.length - 3} more`);
-		if (last.limits.length) lines.push(`Limit: ${truncateToWidth(plain(last.limits[0]), 160)}`);
-		if (last.limits.length > 1) lines.push(`… ${last.limits.length - 1} more coverage limits`);
+		lines.push("", theme.fg("text", truncateToWidth(plain(last.summary), 160)));
+		if (last.findings.length) lines.push("", ...findingRows(last.findings.slice(0, 3), theme, width));
+		if (last.findings.length > 3) lines.push(muted(`… ${last.findings.length - 3} more`));
+		if (last.limits.length) lines.push(theme.fg("warning", `Limit: ${truncateToWidth(plain(last.limits[0]), 160)}`));
+		if (last.limits.length > 1) lines.push(muted(`… ${last.limits.length - 1} more coverage limits`));
 	}
 	// IDs are per attempt. A smaller count alone doesn't establish which issues disappeared.
 	if (last.outcome === "clean" && last.scope === "full") {
 		const earlier = rounds.flatMap(({ r }) => r.findings);
 		if (earlier.length) {
 			const shown = detailed ? earlier : earlier.slice(-3);
-			const more = earlier.length - shown.length;
-			lines.push("Not reported again: " + shown.map(f => `${f.id} ${plain(f.title)}`).join(" · ") + (more ? ` · +${more} more` : ""));
+			lines.push("", muted("Not reported again"));
+			for (const f of shown) lines.push(muted(plain(f.id)) + "  " + theme.fg("text", plain(f.title)));
+			if (earlier.length > shown.length) lines.push(muted(`… ${earlier.length - shown.length} more`));
 		}
 	}
-	return lines.join("\n");
+	if (!detailed) {
+		const history = rounds.map(({ r }) => {
+			const status = r.outcome === "changes_required" ? findingCount(r.findings.length) : verdictLabel(r);
+			return `Round ${r.round}: ${status}`;
+		}).join(" → ");
+		lines.push("", muted(history) + nextStep(last, theme));
+	}
+	return lines;
 }
 
-export function taskSummary(groups: ReviewGroup[], mode: Settings["taskSummary"]) {
+export function taskSummary(groups: ReviewGroup[], mode: Settings["taskSummary"], theme: Theme) {
 	if (mode === "off") return "";
 	return groups
 		.filter(group => mode !== "issues" || group.rounds.at(-1)!.r.outcome !== "clean")
-		.map(group => recap(group, mode === "detailed")).join("\n\n");
+		.map(group => notice(panel(theme, "customMessageBg", 1, width => recap(group, mode === "detailed", theme, width))))
+		.join("\n\n");
 }

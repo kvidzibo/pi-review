@@ -1,5 +1,5 @@
-import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
+import type { Theme, ThemeBg, ThemeColor } from "@earendil-works/pi-coding-agent";
+import { Text, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { plain } from "./history.ts";
 import type { CardResult, Issue, Progress, Result } from "./schema.ts";
 
@@ -7,14 +7,16 @@ const severityColors: Record<Issue["severity"], ThemeColor> = {
 	critical: "error", high: "error", medium: "warning", low: "accent",
 };
 
-export function verdictLabel(r: Result) {
+type Outcome = Pick<Result, "status" | "outcome">;
+
+export function verdictLabel(r: Outcome) {
 	if (r.status === "cancelled") return "× Cancelled";
 	if (r.status === "failed" || r.outcome === "failed") return "× Failed";
 	if (r.outcome === "clean") return "✓ Clean";
-	return r.outcome === "incomplete" ? "! Incomplete" : "! Changes required";
+	return r.outcome === "incomplete" ? "Incomplete" : "Changes required";
 }
 
-function verdict(r: Result, theme: Theme) {
+export function verdict(r: Outcome, theme: Theme) {
 	const fg = r.status !== "completed" || r.outcome === "failed" ? "error" : r.outcome === "clean" ? "success" : "warning";
 	return theme.style(verdictLabel(r), { fg, bold: true });
 }
@@ -35,108 +37,111 @@ export function duration(ms: number, live = false) {
 	return (hours ? `${hours}h ` : "") + (minutes ? `${minutes % 60}m ` : "") + `${seconds % 60}s`;
 }
 
-interface CardOptions { expanded: boolean; outputPad: number; key: string; cwd?: string; durationMs?: number }
+export function nextStep(r: Result, theme: Theme) {
+	if (!r.rereview) return "";
+	const next = r.outcome === "changes_required" && !r.limits.length ? "Re-review after fixes" : "Re-review required";
+	return theme.fg("muted", " · ") + theme.fg("warning", next);
+}
 
-export function reviewCard(r: CardResult | Progress, theme: Theme, options: CardOptions): Component {
+export function label(theme: Theme, name = "review") {
+	return theme.style(`[${name}]`, { fg: "customMessageLabel", bold: true });
+}
+
+// Keep a location with its finding when it fits, otherwise move it below the title.
+export function findingRows(findings: Result["findings"], theme: Theme, width: number, evidence = false) {
+	const rows: string[] = [];
+	const idWidth = findings.reduce((max, f) => Math.max(max, visibleWidth(plain(f.id))), 0);
+	const severityWidth = findings.reduce((max, f) => Math.max(max, f.severity.length), 0);
+	const titleWidth = findings.reduce((max, f) => Math.max(max, visibleWidth(plain(f.title))), 0);
+	const titleColumn = idWidth + severityWidth + 4;
+	for (const f of findings) {
+		if (evidence && rows.length) rows.push("");
+		const id = plain(f.id);
+		const prefix = theme.fg("muted", id) + " ".repeat(idWidth - visibleWidth(id) + 2) + theme.fg(severityColors[f.severity], f.severity);
+		const title = plain(f.title);
+		if (titleColumn + visibleWidth(title) <= width) {
+			rows.push(prefix + " ".repeat(severityWidth - f.severity.length + 2) + theme.fg("text", title));
+		} else {
+			rows.push(prefix, theme.fg("text", title));
+		}
+		if (f.file) {
+			const location = theme.fg("mdLink", plain(f.file) + (f.line ? `:${f.line}` : ""));
+			const column = titleColumn + titleWidth + 2;
+			if (column + visibleWidth(location) <= width) rows[rows.length - 1] += " ".repeat(titleWidth - visibleWidth(title) + 2) + location;
+			else rows.push("  " + location);
+		}
+		if (evidence) rows.push(theme.fg("muted", "  " + plain(f.evidence)));
+		if (f.resolution) rows.push(theme.fg("muted", "  Resolution: " + plain(f.resolution)));
+	}
+	return rows;
+}
+
+export function panel(theme: Theme, bg: ThemeBg, pad: number, content: (inner: number) => string[]): Component {
 	let cached: { width: number; lines: string[] } | undefined;
 	return {
 		invalidate() { cached = undefined; },
 		render(width) {
-			if (cached?.width !== width) cached = { width, lines: layout(r, theme, options, width) };
+			if (width < 1) return [];
+			if (cached?.width !== width) {
+				const margin = Math.min(pad, Math.floor((width - 1) / 2));
+				const lines = content(width - margin * 2);
+				const text = new Text(lines.join("\n"), margin, 1, line => theme.bg(bg, line));
+				// A single double-width glyph may be wider than the entire viewport.
+				cached = { width, lines: text.render(width).map(line => truncateToWidth(line, width)) };
+			}
 			return cached.lines;
 		},
 	};
 }
 
-function layout(r: CardResult | Progress, theme: Theme, { expanded, outputPad, key, cwd, durationMs }: CardOptions, width: number) {
-	if (width < 1) return [];
-	const pad = " ".repeat(Math.min(outputPad, Math.floor((width - 1) / 2)));
-	const available = width - pad.length * 2;
-	const border = (s: string) => theme.fg("borderMuted", s);
-	const dim = (s: string) => theme.fg("dim", s);
-	const muted = (s: string) => theme.fg("muted", s);
-	const status = r.status === "running"
-		? theme.style("Running", { fg: "accent", bold: true }) + dim(" · ") + theme.fg("toolTitle", plain(r.elapsed))
-			+ dim(" · ") + muted(toolCallCount(r.toolCalls))
-		: verdict(r, theme);
-	const title = theme.style("Review", { fg: "toolTitle", bold: true }) + dim(" · ") + status;
-	const round = muted(`Round ${r.round} · ${r.scope}`);
-	const rule = available - visibleWidth(title) - visibleWidth(round) - 8;
-	// When the header no longer fits, use the full text width instead of clipping the verdict.
-	const framed = rule >= 1;
-	const inner = framed ? available - 6 : available;
-	const lines: string[] = [];
-	function row(left: string, right = "", indent = 0) {
-		const gap = inner - visibleWidth(left) - visibleWidth(right);
-		if (right && gap >= 2) left += " ".repeat(gap) + right;
-		else if (right) {
-			row(left);
-			row((indent + visibleWidth(right) <= inner ? " ".repeat(indent) : "") + right);
-			return;
-		}
-		for (const line of wrapTextWithAnsi(left, inner)) {
-			const text = truncateToWidth(line, inner, "…", framed);
-			lines.push(framed ? border("│  ") + text + border("  │") : text);
-		}
-	}
+interface CardOptions { expanded: boolean; outputPad: number; key: string; cwd?: string; durationMs?: number; saved?: boolean }
 
-	function finish() {
-		if (framed) lines.push(border(`╰${"─".repeat(available - 2)}╯`));
-		return lines.map(line => pad + line + pad);
-	}
+export function reviewCard(r: CardResult | Progress, theme: Theme, options: CardOptions): Component {
+	const bg = options.saved ? "customMessageBg" : r.status === "running" ? "toolPendingBg"
+		: r.status !== "completed" || r.outcome === "failed" ? "toolErrorBg"
+		: r.outcome === "clean" ? "toolSuccessBg" : "toolPendingBg";
+	return panel(theme, bg, options.outputPad, width => {
+		const { expanded, key, cwd, durationMs } = options;
+		const lines: string[] = [];
+		const muted = (s: string) => theme.fg("muted", s);
+		function row(left: string, right = "") {
+			const gap = width - visibleWidth(left) - visibleWidth(right);
+			if (!right) lines.push(left);
+			else if (gap >= 2) lines.push(left + " ".repeat(gap) + right);
+			else lines.push(left, right);
+		}
+		const status = r.status === "running" ? theme.style("● Running", { fg: "accent", bold: true }) : verdict(r, theme);
+		const elapsed = r.status === "running" ? plain(r.elapsed) : durationMs === undefined ? "" : duration(durationMs);
+		const title = label(theme, options.saved ? "review summary" : "review") + " " + status;
+		const round = `Round ${r.round} · ${r.scope}` + (elapsed ? ` · ${elapsed}` : "");
+		lines.push(title + muted((visibleWidth(title) + 3 + round.length <= width ? " · " : "\n") + round));
 
-	if (framed) lines.push(border("╭─ ") + title + border(` ${"─".repeat(rule)} `) + round + border(" ─╮"));
-	else row(title, round);
-	const metadata = [theme.fg("accent", plain(r.head.slice(0, 10))), muted(plain(r.model))];
-	if (r.thinking) metadata.push(muted(`thinking: ${plain(r.thinking)}`));
-	if (durationMs !== undefined) metadata.push(muted(duration(durationMs)));
-	const count = r.status === "running" ? theme.fg(r.count ? "warning" : "muted", findingCount(r.count))
-		: r.outcome === "clean" ? muted("No findings") : "";
-	// Break between fields, not at the separator or inside the thinking label.
-	let left = metadata[0];
-	for (let i = 1; i < metadata.length; i++) {
-		const joined = left + dim(" · ") + metadata[i];
-		const reserve = count && i === metadata.length - 1 ? visibleWidth(count) + 2 : 0;
-		if (visibleWidth(joined) + reserve <= inner) left = joined;
-		else {
-			row(left);
-			left = metadata[i];
+		const metadata = [plain(r.head.slice(0, 10)), plain(r.model)];
+		if (r.thinking) metadata.push(`thinking: ${plain(r.thinking)}`);
+		let field = metadata[0];
+		for (const part of metadata.slice(1)) {
+			if (visibleWidth(field + " · " + part) <= width) field += " · " + part;
+			else { lines.push(muted(field)); field = part; }
 		}
-	}
-	row(left, count);
-	if (cwd) row(muted(plain(cwd)));
-	if (r.status === "running") return finish();
-	if (expanded) row(muted(plain(r.summary)));
-	if (r.findings.length) row("");
-	for (const f of r.findings.slice(0, expanded ? undefined : 4)) {
-		const label = f.severity.toUpperCase();
-		const badge = label.padStart((8 + label.length) / 2).padEnd(8);
-		const tag = theme.style(badge, { fg: severityColors[f.severity], bg: "toolPendingBg", bold: true });
-		const prefix = `${tag}  ${dim(plain(f.id))}`;
-		const title = plain(f.title);
-		const location = f.file ? theme.fg("mdLink", plain(f.file) + (f.line ? `:${f.line}` : "")) : "";
-		const indent = visibleWidth(prefix) + 2;
-		if (indent + visibleWidth(title) <= inner) row(`${prefix}  ${title}`, location, indent);
-		else {
-			row(prefix);
-			row(title);
-			if (location) row(location);
+		const stats = r.status === "running" ? theme.fg("text", toolCallCount(r.toolCalls)) + muted(" · ")
+			+ theme.fg(r.count ? "warning" : "muted", findingCount(r.count)) : r.outcome === "clean" ? muted("No findings") : "";
+		row(muted(field), stats);
+		if (cwd) lines.push(muted(plain(cwd)));
+		if (r.status === "running") return lines;
+
+		if (expanded || r.status !== "completed") lines.push("", theme.fg("text", plain(r.summary)));
+		if (r.findings.length) lines.push("", ...findingRows(r.findings.slice(0, expanded ? undefined : 4), theme, width, expanded));
+		if (!expanded && r.findings.length > 4) lines.push(muted(`… ${r.findings.length - 4} more`));
+		for (const limit of r.limits) lines.push(theme.fg("warning", `Limit: ${plain(limit)}`));
+		if (r.outcome !== "clean") {
+			lines.push("");
+			const hint = key ? muted(`${key} ${expanded ? "collapse" : "details"}`) : "";
+			row(theme.fg("text", findingCount(r.findings.length)) + nextStep(r, theme), hint);
 		}
-		if (expanded) row(muted(`  ${plain(f.evidence)}`));
-	}
-	if (!expanded && r.findings.length > 4) row(dim(`… ${r.findings.length - 4} more`));
-	if (r.outcome !== "clean") {
-		if (r.findings.length) row("");
-		const count = findingCount(r.findings.length);
-		const next = r.outcome === "changes_required" && !r.limits.length ? "Re-review after fixes" : "Re-review required";
-		const hint = key ? dim(`${key} ${expanded ? "collapse" : "details"}`) : "";
-		row(theme.style(count, { fg: "toolTitle", bold: true }) + (r.rereview ? dim(" · ") + muted(next) : ""), hint);
-	}
-	if (!expanded && r.status !== "completed") row(muted(plain(r.summary)));
-	for (const limit of r.limits) row(theme.fg("warning", `Limit: ${plain(limit)}`));
-	if (expanded) {
-		row(dim(plain(r.report)));
-		if (r.sessionId) row(dim(`pi --session ${r.sessionId}`));
-	}
-	return finish();
+		if (expanded) {
+			lines.push("", muted("Report  ") + theme.fg("text", plain(r.report)));
+			if (r.sessionId) lines.push(muted("Resume  ") + theme.fg("text", `pi --session ${plain(r.sessionId)}`));
+		}
+		return lines;
+	});
 }

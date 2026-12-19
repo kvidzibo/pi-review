@@ -2,14 +2,14 @@ import { join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Container, Text } from "@earendil-works/pi-tui";
 import { Value } from "typebox/value";
-import { duration, findingCount, reviewCard, toolCallCount } from "./card.ts";
+import { duration, findingCount, label, reviewCard, toolCallCount } from "./card.ts";
 import { worktree } from "./git.ts";
 import { describe, history, plain } from "./history.ts";
 import { review } from "./review.ts";
 import { createReviewer } from "./reviewer.ts";
 import { cardResult, progress, result, reviewArgs, type CardResult, type Input, type Progress, type Run } from "./schema.ts";
 import { openSettings, readSettings } from "./settings.ts";
-import { reviewNotice, taskSummary, type ReviewGroup } from "./summary.ts";
+import { historyNotice, notice, reviewNotice, taskSummary, type ReviewGroup } from "./summary.ts";
 export { parseSettings } from "./settings.ts";
 
 export default function piReview(pi: ExtensionAPI) {
@@ -29,7 +29,7 @@ export default function piReview(pi: ExtensionAPI) {
 		pending.clear();
 		if (ctx.mode !== "tui") return;
 		try {
-			const message = taskSummary(groups, readSettings(config).taskSummary);
+			const message = taskSummary(groups, readSettings(config).taskSummary, ctx.ui.theme);
 			if (message) ctx.ui.notify(message);
 		} catch (error) { ctx.ui.notify(plain(String(error)), "error"); }
 	});
@@ -102,9 +102,9 @@ export default function piReview(pi: ExtensionAPI) {
 		renderCall(args, theme, context) {
 			if (!context.isPartial) return new Container();
 			const cwd = typeof args.cwd === "string" ? `  ${plain(args.cwd)}` : "";
-			const header = context.state.header ??= new Text("", 0, 0);
+			const header = context.state.header ??= new Text("", 0, 0, line => theme.bg("toolPendingBg", line));
 			header.setPaddingX(context.outputPad);
-			header.setText(theme.style("Review", { fg: "toolTitle", bold: true }) + cwd);
+			header.setText(label(theme) + cwd);
 			return header;
 		},
 		renderResult(output, { expanded, isPartial }, theme, context) {
@@ -119,8 +119,9 @@ export default function piReview(pi: ExtensionAPI) {
 			const first = output.content[0];
 			const message = first?.type === "text" ? plain(first.text) : "";
 			const elapsed = context.durationMs === undefined ? "" : ` · ${duration(context.durationMs)}`;
-			const title = isPartial ? "" : `Review${cwd ? `  ${plain(cwd)}` : ""}${elapsed}\n`;
-			return new Text(theme.fg(context.isError ? "error" : "toolOutput", title + message), context.outputPad, 0);
+			const title = isPartial ? "" : `${label(theme)}${cwd ? `  ${plain(cwd)}` : ""}${elapsed}\n`;
+			return new Text(title + theme.fg(context.isError ? "error" : "toolOutput", message), context.outputPad, isPartial ? 0 : 1,
+				line => theme.bg(context.isError ? "toolErrorBg" : "toolPendingBg", line));
 		},
 	});
 	pi.registerCommand("pi-review", {
@@ -139,15 +140,19 @@ export default function piReview(pi: ExtensionAPI) {
 				} else if (action === "settings") {
 					await openSettings(ctx, config);
 				} else if (action === "history") {
-					const runs = history((await worktree(ctx.cwd)).dir);
-					const rows = runs.slice().reverse().flatMap(r => [plain(describe(r)),
+					const runs = history((await worktree(ctx.cwd)).dir).reverse();
+					if (!runs.length) return ctx.ui.notify("No reviews in this worktree.");
+					if (ctx.mode === "tui") return ctx.ui.notify(historyNotice(runs, ctx.ui.theme));
+					const rows = runs.flatMap(r => [plain(describe(r)),
 						...(r.sessionId ? [`  pi --session ${r.sessionId}`] : []),
 						...r.findings.map(f => `  ${plain(f.id)} ${plain(f.title)}${f.resolution ? ` — ${plain(f.resolution)}` : ""}`)]);
-					ctx.ui.notify(rows.join("\n") || "No reviews in this worktree.");
+					ctx.ui.notify(rows.join("\n"));
 				} else {
 					try {
-						const { r, durationMs } = await start(ctx, { base: action || undefined }, undefined, line => ctx.ui.setStatus("pi-review", line));
-						ctx.ui.notify(reviewNotice(r, durationMs), r.status !== "completed" ? "error" : "info");
+						const { r, durationMs, thinking } = await start(ctx, { base: action || undefined }, undefined, line => ctx.ui.setStatus("pi-review", line));
+						if (ctx.mode === "tui") {
+							ctx.ui.notify(notice(reviewCard({ ...r, thinking }, ctx.ui.theme, { durationMs, expanded: true, outputPad: 1, key: "" })));
+						} else ctx.ui.notify(reviewNotice(r, durationMs), r.status !== "completed" ? "error" : "info");
 					} finally { ctx.ui.setStatus("pi-review", undefined); }
 				}
 			} catch (error) { ctx.ui.notify(plain(String(error)), "error"); }
