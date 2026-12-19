@@ -1,6 +1,6 @@
 import { ancestor, branch, commit, defaultTarget, git, patch } from "./git.ts";
 import { locked, save, writeReport } from "./history.ts";
-import type { Input, Issue, Resolution, Result, Run, Settings } from "./schema.ts";
+import type { Input, Issue, Result, Run, Settings } from "./schema.ts";
 
 export interface Assignment {
 	cwd: string;
@@ -16,14 +16,12 @@ export interface Worktree { cwd: string; dir: string }
 function decide(run: Run, settings: Settings, repeatedGap: boolean) {
 	const failed = run.status !== "completed";
 	run.partial = run.limits.length > 0;
-	const validated = run.validation.length > 0 && run.validation.every(v => v.result === "passed");
 	run.rereview = failed || (run.partial && !repeatedGap) || run.findings.some(i => ["critical", "high"].includes(i.severity)) ||
 		run.findings.filter(i => i.severity === "medium").length > settings.mediumLimit;
 	if (repeatedGap) run.limits.push("Coverage is still incomplete on this HEAD. Resolve the blocker manually before another attempt.");
 	// Static coverage exclusions cannot be fixed by retrying the same text review.
 	run.limits.push(...(run.manualLimits ?? []));
-	run.outcome = failed ? "failed" : run.findings.length ? "changes_required" : run.limits.length || !validated ? "incomplete" : "clean";
-	if (!validated) run.limits.push("Parent validation is missing, failed or inconclusive.");
+	run.outcome = failed ? "failed" : run.findings.length ? "changes_required" : run.limits.length ? "incomplete" : "clean";
 }
 
 export async function review({ cwd, dir }: Worktree, input: Input, settings: Settings, model: string,
@@ -49,7 +47,6 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 		const run: Run = {
 			branch: name, target, tip, mergeBase, base, head, round, cycle, scope: small ? "fix" : "full", model, thinking: settings.thinking ?? "off",
 			requirements: input.requirements ?? last?.requirements ?? "", focus: input.focus ?? last?.focus ?? [],
-			validation: input.validation ?? (last?.head === head ? last.validation : []),
 			status: "failed", outcome: "failed", rereview: true, summary: "Review interrupted before completion.", durationMs: 0,
 			findings: [], limits: [], manualLimits, partial: true,
 		};
@@ -88,33 +85,5 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 		const report = writeReport(dir, runs);
 		return { round, base, head, scope: run.scope, model, status: run.status, outcome: run.outcome, rereview: run.rereview,
 			summary: run.summary, limits: run.limits, findings: run.findings, report };
-	});
-}
-
-export async function resolveFindings({ cwd, dir }: Worktree, items: Resolution[]) {
-	return locked(dir, async runs => {
-		const last = runs.at(-1);
-		const head = await commit(cwd, "HEAD");
-		if (!last || last.branch !== await branch(cwd) || !await ancestor(cwd, last.head, head)) throw new Error("No review on this branch lineage.");
-		const current = runs.filter(run => run.cycle === last.cycle);
-		const seen = new Set<string>();
-		for (const { id, fix, dismiss } of items) {
-			const run = current.find(r => r.findings.some(i => i.id === id));
-			const finding = run?.findings.find(i => i.id === id);
-			if (!run || !finding || seen.has(id)) throw new Error(`Unknown or duplicate finding: ${id}`);
-			seen.add(id);
-			if ((fix === undefined) === (dismiss === undefined)) throw new Error("Provide exactly one of fix or dismiss.");
-			if (fix !== undefined) {
-				if (!/^[\da-f]{7,64}$/i.test(fix)) throw new Error("Expected a fix commit SHA (7+ hex digits).");
-				const sha = await commit(cwd, fix);
-				if (sha === run.head || !await ancestor(cwd, run.head, sha) || !await ancestor(cwd, sha, head)) throw new Error("Fix must be after the reviewed commit and reachable from HEAD.");
-				finding.resolution = `Fixed in ${sha}`;
-			} else {
-				if (!dismiss?.trim() || dismiss.length > 4000) throw new Error("Provide a dismissal reason (1–4000 characters).");
-				finding.resolution = `Dismissed: ${dismiss}`;
-			}
-		}
-		save(dir, runs);
-		return writeReport(dir, runs);
 	});
 }

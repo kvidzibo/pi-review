@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { DefaultResourceLoader, SettingsManager, Theme } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import type { Result } from "../src/schema.ts";
-import type { Context } from "@earendil-works/pi-ai";
+import { validateToolArguments, type Context, type ToolCall } from "@earendil-works/pi-ai";
 import { Value } from "typebox/value";
 import extension, { parseSettings } from "../src/index.ts";
 
@@ -31,7 +31,23 @@ test("manifest loads in an isolated Pi instance", async t => {
 	assert.deepEqual(errors, []);
 	assert.equal(extensions.length, 1);
 	assert.deepEqual([...extensions[0].commands.keys()].sort(), ["pi-review", "review"]);
-	assert.deepEqual([...extensions[0].tools.keys()], ["review", "review_resolve"]);
+	assert.deepEqual([...extensions[0].tools.keys()], ["review"]);
+});
+
+test("compact review parameters retain argument shapes and enforce limits before accessing Git", async () => {
+	const tools: Record<string, any> = {};
+	extension({ registerTool(tool: any) { tools[tool.name] = tool; }, on() {}, registerCommand() {} } as any);
+	const { name, description, parameters, promptGuidelines } = tools.review;
+	assert.ok(JSON.stringify({ name, description, parameters }).length < 350);
+	assert.doesNotMatch(promptGuidelines.join(" "), /review_resolve|validation/);
+	const parse = (args: ToolCall["arguments"]) => validateToolArguments(tools.review, { type: "toolCall", id: "id", name, arguments: args });
+	const review = { cwd: ".", base: "main", requirements: "spec", focus: ["API"] };
+	assert.deepEqual(parse(review), review);
+	assert.throws(() => parse({ validation: [{ check: "test", result: "passed" }] }), /validation/);
+	const run = (args: ToolCall["arguments"]) => tools.review.execute("id", parse(args));
+	await assert.rejects(run({ focus: Array(17).fill("x") }), /focus.*16/);
+	await assert.rejects(run({ requirements: "x".repeat(16001) }), /requirements.*16000/);
+	await assert.rejects(run({ focus: [" "] }), /focus/);
 });
 
 test("/pi-review and /review settings retain the raw editor in RPC mode", async t => {
@@ -113,9 +129,9 @@ test("review renderer adapts to terminal width, expansion and review policy", ()
 	assert.equal(clean.split("\n").length, 3);
 	assert.match(clean, /✓ Clean/);
 	assert.match(clean, /No findings/);
-	const limited = view(card({ ...result, outcome: "incomplete", findings: [], limits: ["Missing validation"], rereview: false }));
+	const limited = view(card({ ...result, outcome: "incomplete", findings: [], limits: ["Missing context"], rereview: false }));
 	assert.match(limited, /! Incomplete/);
-	assert.match(limited, /Limit: Missing validation/);
+	assert.match(limited, /Limit: Missing context/);
 	assert.doesNotMatch(limited, /Clean|Re-review/);
 	for (const status of ["failed", "cancelled"] as const) {
 		const text = view(card({ ...result, status, outcome: "failed", findings: [] }));
@@ -140,7 +156,7 @@ function call(name: string, args: object) {
 	return { type: "toolCall", name, id: `call-${name}`, arguments: args };
 }
 
-test("registered tools execute a fresh read-only model loop and reject false completion", async t => {
+test("registered review tool executes a fresh read-only model loop and rejects false completion", async t => {
 	const cwd = mkdtempSync(join(tmpdir(), "pi-review-loop-"));
 	const old = process.env.PI_CODING_AGENT_DIR;
 	process.env.PI_CODING_AGENT_DIR = cwd;
@@ -174,7 +190,7 @@ test("registered tools execute a fresh read-only model loop and reject false com
 			return { result: async () => ({ role: "assistant", content: answers.shift(), stopReason: "toolUse" }) };
 		},
 	} };
-	const execute = () => tools.review.execute("id", { validation: [{ check: "parent only", result: "passed" }] }, undefined,
+	const execute = () => tools.review.execute("id", {}, undefined,
 		(update: { content: { text: string }[] }) => updates.push(update.content[0].text), ctx);
 	const res = await execute();
 	assert.equal(updates.length, 3); // Initial progress, timer tick, logged finding.
@@ -189,11 +205,10 @@ test("registered tools execute a fresh read-only model loop and reject false com
 	assert.ok(Value.Check(tools.review.outputSchema, res.structuredContent));
 	assert.equal(res.details.findings[0].id, "R1-F1");
 	assert.deepEqual(transcripts[0].tools?.map(t => t.name), ["read_file", "search", "log_an_issue", "finish_review"]);
-	assert.doesNotMatch(JSON.stringify(transcripts), /parent only/);
+	assert.deepEqual(res.details.limits, []);
 	assert.match(JSON.stringify(transcripts[1].messages.at(-1)), /code:1:feature text/);
 	const component = tools.review.renderResult(res, { expanded: false }, theme, renderContext);
 	for (const width of [22, 80]) assert.ok(component.render(width).every((s: string) => visibleWidth(s) <= width));
-	await tools.review_resolve.execute("id", { resolutions: [{ id: "R1-F1", dismiss: "not applicable" }] }, undefined, undefined, ctx);
 	writeFileSync(join(cwd, "review.json"), '{"thinking":"off"}');
 	const finish = call("finish_review", { count: 1, summary: "Corrected", limits: [] });
 	const valid = { title: "Issue", evidence: "Observed", severity: "high" };
@@ -230,6 +245,6 @@ test("registered tools execute a fresh read-only model loop and reject false com
 		assert.equal(failure.details.outcome, "failed");
 		assert.equal(transcripts[before].messages.length, 1);
 		if (bad.length) assert.match(failure.details.summary, /correction limit/);
-		assert.match(JSON.stringify(transcripts.at(-1)), /Dismissed: not applicable/);
+		assert.match(JSON.stringify(transcripts.at(-1)), /R1-F1/);
 	}
 });
