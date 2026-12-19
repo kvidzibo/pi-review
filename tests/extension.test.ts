@@ -374,6 +374,41 @@ test("only current task review results reach the terminal once at settlement", a
 	assert.match(notices[7], /Round (\d+): Incomplete → Round \1 \(retry\): ✓ Clean\s+Earlier limit \(Round \1\): Missing dependency sources/);
 });
 
+test("diff pages report outstanding paths and other limits cannot hide missing diffs", async t => {
+	const { cwd, git } = featureRepo(t);
+	writeFileSync(join(cwd, "large"), "x".repeat(18000) + "end\n");
+	git("add", "large"); git("commit", "-qm", "add large");
+	const tools: Record<string, any> = {};
+	extension({ registerTool(tool: any) { tools[tool.name] = tool; }, registerCommand() {}, on() {}, appendUsage() {} } as any);
+	const answers: ReturnType<typeof call>[] = [];
+	const replies: string[] = [];
+	const ctx = { cwd, sessionManager: SessionManager.inMemory(cwd), model: { provider: "fake", id: "test", reasoning: false },
+		modelRegistry: { streamSimple(_model: unknown, context: Context) {
+			const last = context.messages.at(-1);
+			if (last?.role === "toolResult" && last.content[0].type === "text") replies.push(last.content[0].text);
+			return { result: async () => ({ role: "assistant", content: answers.splice(0, 1), stopReason: "toolUse" }) };
+		} } };
+	const execute = () => tools.review.execute("id", {}, undefined, undefined, ctx);
+	const page = (page: number) => call("git", { operation: "diff", path: "large", page });
+	const other = "Dependency sources unavailable";
+	const partial = { summary: "Checked large file", count: 0, limits: [other] };
+	const skipped = call("finish_review", { ...partial, skippedDiffReason: "Could not fetch code" });
+	answers.push(page(1), page(2), call("finish_review", partial), skipped);
+	const result = await execute();
+	assert.match(replies[0], /Continue with page 2.*Paths needing a complete git diff: 2 \["code","large"\]/s);
+	assert.match(replies[1], /end\n.*Paths needing a complete git diff: 1 \["code"\]/s);
+	assert.match(replies[2], /Missing complete git diff.*skippedDiffReason/);
+	assert.equal(result.details.outcome, "incomplete");
+	assert.equal(result.details.rereview, true);
+	assert.deepEqual(result.details.limits, ['Paths needing a complete git diff: 1 ["code"]. Reason: Could not fetch code', other]);
+
+	answers.push(page(1), page(2), call("git", { operation: "diff", path: "code" }), skipped,
+		call("finish_review", { summary: "Checked both files", count: 0, limits: [] }));
+	assert.equal((await execute()).details.outcome, "clean");
+	assert.match(replies.at(-2)!, /Paths needing a complete git diff: 0/);
+	assert.match(replies.at(-1)!, /Omit skippedDiffReason/);
+});
+
 test("registered review tool executes a fresh read-only model loop and rejects false completion", async t => {
 	const { cwd } = featureRepo(t);
 	let accounted = 0;
