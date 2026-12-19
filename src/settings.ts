@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmdirSync } from "node:fs";
 import { DynamicBorder, ExtensionInputComponent, getSelectListTheme, getSettingsListTheme, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Container, fuzzyFilter, Input, SelectList, SettingsList, Spacer, Text, type SelectItem } from "@earendil-works/pi-tui";
 import { Value } from "typebox/value";
@@ -18,6 +18,22 @@ function rawSettings(path: string) {
 }
 export function readSettings(path: string) {
 	return parseSettings(rawSettings(path) ?? "{}");
+}
+
+// Serialize the snapshot check and rename across Pi sessions, not the user interaction.
+function saveSettings(path: string, original: string | undefined, settings: Settings) {
+	const content = JSON.stringify(settings, null, 2) + "\n";
+	parseSettings(content);
+	const lock = `${path}.lock`;
+	try { mkdirSync(lock, { mode: 0o700 }); }
+	catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error(`Settings save in progress or stale lock: ${lock}`);
+		throw error;
+	}
+	try {
+		if (rawSettings(path) !== original) throw new Error("review.json changed while editing. Reopen /pi-review to try again.");
+		atomic(path, content);
+	} finally { rmdirSync(lock); }
 }
 
 const blocked = { blocked: { kind: "question", message: "Review settings" } } as const;
@@ -61,9 +77,10 @@ const thinkingDescriptions = {
 
 function pick(ctx: ExtensionContext, key: "model" | "thinking", current?: string) {
 	const model = key === "model";
+	const available = model ? ctx.modelRegistry.getAvailable() : [];
 	const options: SelectItem[] = [{ value: "", label: "session", description: model ? sessionModel(ctx) : `Follow the active level · ${ctx.thinkingLevel ?? "off"}` }];
 	if (model) {
-		for (const { provider, id } of ctx.modelRegistry.getAvailable()) {
+		for (const { provider, id } of available) {
 			options.push({ value: `${provider}/${id}`, label: plain(id), description: plain(provider) });
 		}
 		if (current && !options.some(item => item.value === current)) {
@@ -107,9 +124,9 @@ function pick(ctx: ExtensionContext, key: "model" | "thinking", current?: string
 			}
 			render(width: number) {
 				const value = list.getSelectedItem()?.value;
-				const info = options.length === 1 ? "No models available. Use /login to configure a provider."
+				const info = !available.length ? "No models available. Use /login to configure a provider."
 					: "Choose a model for reviews without changing the current session.";
-				detail.setText(theme.fg("muted", model ? (value ? plain(value) : info)
+				detail.setText(theme.fg("muted", model ? (value && available.length ? plain(value) : info)
 					: "Pi adjusts the level to what the reviewer model supports."));
 				return super.render(width);
 			}
@@ -176,10 +193,7 @@ export async function openSettings(ctx: ExtensionContext, path: string) {
 			selected = key;
 			const next = await change(ctx, key, settings ?? defaults, raw);
 			if (next) {
-				const content = JSON.stringify(next, null, 2) + "\n";
-				parseSettings(content);
-				if (rawSettings(path) !== original) throw new Error("review.json changed while editing. Reopen /pi-review to try again.");
-				atomic(path, content);
+				saveSettings(path, original, next);
 				ctx.ui.notify(`Saved ${path}`);
 			}
 			if (ctx.mode !== "tui" || !settings) return;

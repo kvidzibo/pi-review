@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -11,7 +11,7 @@ import { openSettings, readSettings } from "../src/settings.ts";
 
 const enter = "\r", esc = "\x1b", down = "\x1b[B", backspace = "\x7f";
 
-function setup(t: TestContext) {
+function setup(t: TestContext, models = [{ provider: "one", id: "reviewer" }, { provider: "two", id: "reviewer" }]) {
 	const dir = mkdtempSync(join(tmpdir(), "pi-review-menu-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	const path = join(dir, "review.json");
@@ -26,11 +26,11 @@ function setup(t: TestContext) {
 		notify(message: string, type: string) { if (type === "error") errors.push(message); },
 	};
 	const ctx = { mode: "tui", ui, model: { provider: "one", id: "active" }, thinkingLevel: "high",
-		modelRegistry: { getAvailable: () => [{ provider: "one", id: "reviewer" }, { provider: "two", id: "reviewer" }] },
+		modelRegistry: { getAvailable: () => models },
 	} as unknown as ExtensionContext;
 	// Drive the actual Pi lists and input fields, one sequence per dialog.
 	async function run(...dialogs: string[][]) {
-		ui.custom = async factory => {
+		function drive(factory: Factory) {
 			const keys = dialogs.shift();
 			assert.ok(keys, "Unexpected dialog");
 			let completed = false, result: unknown;
@@ -45,8 +45,15 @@ function setup(t: TestContext) {
 			}
 			assert.ok(completed, "Dialog did not close");
 			return result;
+		}
+		// openSettings converts dialog failures to notifications. Preserve test failures.
+		let failure: unknown;
+		ui.custom = async factory => {
+			try { return drive(factory); }
+			catch (error) { failure = error; throw error; }
 		};
 		await openSettings(ctx, path);
+		if (failure) throw failure;
 		assert.deepEqual(dialogs, [], errors.join("\n"));
 	}
 	return { path, ui, run, screens, errors, read: () => readSettings(path) };
@@ -63,6 +70,25 @@ test("search, pin and clear independent model and thinking overrides", async t =
 	await run([enter], [..."session", enter], [down, enter], ["\x1b[A", "\x1b[A", enter], [esc]);
 	assert.deepEqual(read(), defaults);
 	assert.deepEqual(errors, []);
+});
+
+test("a stale pin does not hide login guidance when there are no available models", async t => {
+	const { path, run, screens, read } = setup(t, []);
+	writeFileSync(path, '{"model":"missing/model"}');
+	await run([enter], [down, esc], [esc]);
+	assert.match(screens[1], /unavailable/);
+	assert.match(screens[1], /\/login/);
+	assert.match(screens[2], /\/login/);
+	assert.equal(read().model, "missing/model");
+});
+
+test("a concurrent writer owns the settings lock until its save completes", async t => {
+	const { path, run, errors } = setup(t);
+	mkdirSync(`${path}.lock`);
+	await run([enter], [down, enter]);
+	assert.match(errors[0], /save in progress/);
+	assert.ok(!existsSync(path));
+	assert.ok(existsSync(`${path}.lock`));
 });
 
 test("numeric fields enforce limits, explain the actual trigger and confirm reset", async t => {
@@ -93,4 +119,5 @@ test("raw editing can repair invalid settings and does not overwrite a concurren
 	await run([..."json", enter]);
 	assert.match(errors.at(-1)!, /changed while editing/);
 	assert.equal(read().fullRounds, 3);
+	assert.ok(!existsSync(`${path}.lock`));
 });
