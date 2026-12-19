@@ -96,11 +96,11 @@ export default function piReview(pi: ExtensionAPI) {
 		name: "review", label: "Review", parameters: reviewArgs.parameters, outputSchema: result,
 		exposure: "model-only", executionMode: "sequential",
 		reachesTools: input => Array.isArray(input.tools) && input.tools.length ? ["bash"] : [],
-		description: "Independent static review of commits against base (previous target or default branch).",
-		promptSnippet: "Review a committed Git diff in a fresh context.",
+		description: "Review commits against base (previous target or default branch).",
+		promptSnippet: "Independent static Git review.",
 		promptGuidelines: [
-			"Call review with requirements, not approval requests. Address findings. If blocked, report the gap; don't retry until unblocked. If rereview, retry after fixes or unblocking. Report unchanged limits/failures; never loop. Non-clean results aren't approval.",
-			"Optional review tools are fixed, no-argument Bash commands in the live worktree root for this call only. Supply only trusted, read-only inspections; never include secrets or run tests.",
+			"Give review requirements, not approval requests. Address findings. Report blockers and unchanged limits/failures; never loop. If rereview, retry after fixes or unblocking, never while blocked. Non-clean isn't approval.",
+			"Per-review tools: supply only trusted, fixed read-only Bash commands at the live worktree root. No secrets or tests.",
 		],
 		async execute(_id, args, signal, update, ctx) {
 			reviewArgs.validate(args);

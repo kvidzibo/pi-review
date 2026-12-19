@@ -68,8 +68,11 @@ for (const mode of ["on", "only"] as const) test(`codemode ${mode}: review stays
 test("compact review parameters retain argument shapes and enforce limits before accessing Git", async () => {
 	const tools: Record<string, any> = {};
 	extension({ registerTool(tool: any) { tools[tool.name] = tool; }, on() {}, registerCommand() {} } as any);
-	const { name, description, parameters, promptGuidelines } = tools.review;
-	assert.ok(JSON.stringify({ name, description, parameters }).length < 600);
+	const { name, description, parameters, promptSnippet, promptGuidelines } = tools.review;
+	const declaration = JSON.stringify({ name, description, parameters });
+	assert.ok(declaration.length < 600);
+	// Bound the always-present parent context, not just the tool declaration.
+	assert.ok(declaration.length + promptSnippet.length + promptGuidelines.join(" ").length < 900);
 	assert.doesNotMatch(promptGuidelines.join(" "), /review_resolve|validation/);
 	const parse = (args: ToolCall["arguments"]) => validateToolArguments(tools.review, { type: "toolCall", id: "id", name, arguments: args });
 	const review = { cwd: ".", base: "main", requirements: "spec", focus: ["API"] };
