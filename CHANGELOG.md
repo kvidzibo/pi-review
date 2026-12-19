@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep Git notices for generated text marked `linguist-generated=true -diff` without reporting a binary coverage limit.
+
 - Replace the reviewer’s `search` tool with `grep` (regex by default, `literal: true` for substrings). Add `find` and `ls` for file discovery at either pinned commit.
 
 - Use borderless, theme-aware review cards and summaries, with aligned findings and file locations in Pi’s terminal.

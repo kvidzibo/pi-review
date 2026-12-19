@@ -205,6 +205,55 @@ test("failed, cancelled and concurrent runs cannot report clean or drop logged f
 	await assert.rejects(run(async () => done), /Invalid pi-review history/);
 });
 
+test("generated text stays compact without a binary limit, even alongside normal source changes", async t => {
+	const { git, cwd, run } = await fixture(t);
+	writeFileSync(join(cwd, ".gitattributes"), "*.profile linguist-generated=true -diff\n");
+	writeFileSync(join(cwd, "old.profile"), "old output\n");
+	writeFileSync(join(cwd, "checksum.profile"), "first\n");
+	git("add", ".");
+	git("commit", "-qm", "initial profiles");
+	const base = git("rev-parse", "HEAD");
+	git("rm", "old.profile");
+	writeFileSync(join(cwd, "checksum.profile"), "second\n");
+	writeFileSync(join(cwd, "new output.profile"), "generated output\n".repeat(30000));
+	writeFileSync(join(cwd, "code"), "changed source\n");
+	git("add", ".");
+	git("commit", "-qm", "regenerate profiles");
+	// Neither the worktree attributes nor uncommitted bytes determine the exemption.
+	writeFileSync(join(cwd, ".gitattributes"), "*.profile -diff\n");
+	writeFileSync(join(cwd, "checksum.profile"), "dirty\0data");
+	const result = await run(async ({ diff }) => {
+		assert.match(diff, /Binary files .*old\.profile/);
+		assert.match(diff, /Binary files .*checksum\.profile/);
+		assert.match(diff, /Binary files .*new output\.profile/);
+		assert.doesNotMatch(diff, /generated output/);
+		assert.match(diff, /\+changed source/);
+		return done;
+	}, { base });
+	assert.equal(result.outcome, "clean", result.summary);
+	assert.deepEqual(result.limits, []);
+});
+
+test("generated text cannot mask other skipped files or binary content on either side", async t => {
+	const { git, cwd, run } = await fixture(t);
+	writeFileSync(join(cwd, ".gitattributes"), "*.profile linguist-generated=true -diff\nhidden -diff\n");
+	writeFileSync(join(cwd, "data.profile"), "binary\0data");
+	git("add", ".");
+	git("commit", "-qm", "base profiles");
+	for (const [name, data] of [
+		["data.profile", "now text"], ["new.profile", "binary\0data"], ["icon", "binary\0data"], ["hidden", "text"],
+	]) {
+		const base = git("rev-parse", "HEAD");
+		writeFileSync(join(cwd, "other.profile"), `generated for ${name}`);
+		writeFileSync(join(cwd, name), data);
+		git("add", ".");
+		git("commit", "-qm", name);
+		const result = await run(async () => done, { base });
+		assert.equal(result.outcome, "incomplete", name);
+		assert.match(result.limits.join(""), /Binary/, name);
+	}
+});
+
 test("manual limits do not cause paid retries or disappear from fix-only reviews", async t => {
 	const { git, tree, change, cwd } = await fixture(t);
 	writeFileSync(join(cwd, "icon"), Buffer.from([0, 1, 2, 255, 0]));
