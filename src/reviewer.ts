@@ -11,6 +11,7 @@ Call log_an_issue immediately for each confirmed defect with its trigger, impact
 End by calling finish_review alone with the scope summary, exact number of issues logged this run and any gaps in static inspection. No findings is valid.
 Summarize only what you reviewed in one sentence of at most 12 words, e.g. "Reviewed extension defaults and startup checks." Omit the verdict, findings, file lists and process details.
 Use limits only for material you needed but could not inspect, such as a skipped patch section or an unreadable caller. State what you missed and why. Do not repeat binary, encoding or submodule limits already flagged by the host.
+Report missing third-party source as a limit only when repository evidence points to a specific correctness or compatibility risk you cannot resolve without it. Otherwise, leave runtime behavior such as how a UI library renders multiline prompts to the parent agent.
 Inspect generated artifacts for consistency with the code that produces them. The parent agent handles builds, tests, runtime checks, artifact regeneration and checksum verification. Do not report lack of shell access or inability to perform these checks as gaps. For example, if you inspected the patch and relevant context but could not recompute checksums, return limits: [].`;
 
 const side = Type.Optional(StringEnum(["head", "base"] as const));
