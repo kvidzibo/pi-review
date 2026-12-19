@@ -162,13 +162,14 @@ test("clean reviews need no checks and do not inherit legacy validation", async 
 
 test("re-review receives findings without resolution steps and retains legacy notes until cycle reset", async t => {
 	const { tree, run, change, git } = await fixture(t);
-	const r = await run(async ({ log }) => { log(issue); log({ ...issue, severity: "low" }); return done; }, { requirements: "Save records", focus: ["timeouts"] });
+	const r = await run(async ({ log }) => { log(issue); log({ ...issue, severity: "low" }); return done; }, { requirements: "Save records" });
 	assert.equal(r.outcome, "changes_required", r.summary);
 	assert.ok(Value.Check(result, r));
 	assert.equal(r.rereview, true);
 	assert.doesNotMatch(readFileSync(r.report, "utf8"), /<img>|@user|Resolution:|Unresolved/);
 	const path = join(tree.dir, "history.json");
 	const old = JSON.parse(readFileSync(path, "utf8"));
+	old.runs[0].focus = ["timeouts"];
 	old.runs[0].findings[1].resolution = "Dismissed: Caller validates";
 	writeFileSync(path, JSON.stringify(old));
 	change("fixed");
@@ -176,7 +177,7 @@ test("re-review receives findings without resolution steps and retains legacy no
 		assert.deepEqual(previous[0], r.findings[0]);
 		assert.equal(previous[1].resolution, "Dismissed: Caller validates");
 		assert.equal(run.requirements, "Save records");
-		assert.deepEqual(run.focus, ["timeouts"]);
+		assert.equal("focus" in run, false);
 		return done;
 	});
 	assert.equal(second.round, 2);

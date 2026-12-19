@@ -44,7 +44,7 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 		signal.throwIfAborted();
 		const run: Run = {
 			branch: name, target, tip, mergeBase, base, head, round, cycle, scope: small ? "fix" : "full", model, thinking: settings.thinking ?? "off",
-			requirements: input.requirements ?? last?.requirements ?? "", focus: input.focus ?? last?.focus ?? [],
+			requirements: input.requirements ?? last?.requirements ?? "",
 			status: "failed", outcome: "failed", rereview: true, summary: "Review interrupted before completion.", durationMs: 0,
 			findings: [], limits: [], partial: true,
 		};

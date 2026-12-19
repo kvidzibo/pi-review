@@ -6,7 +6,7 @@ import { duration, findingCount, label, reviewCard, toolCallCount } from "./card
 import { worktree } from "./git.ts";
 import { describe, history, plain } from "./history.ts";
 import { review } from "./review.ts";
-import { createReviewer, customInspections } from "./reviewer.ts";
+import { bashInspection, createReviewer } from "./reviewer.ts";
 import { cardResult, progress, result, reviewArgs, type CardResult, type Input, type Progress, type Run } from "./schema.ts";
 import { openSettings, readSettings } from "./settings.ts";
 import { ReviewStatus } from "./status.ts";
@@ -37,9 +37,9 @@ export default function piReview(pi: ExtensionAPI) {
 	});
 
 	async function start(ctx: ExtensionContext, args: Input, signal: AbortSignal | undefined,
-		update: (line: string, details?: Progress) => void, settings = readSettings(config), custom?: ReturnType<typeof customInspections>) {
+		update: (line: string, details?: Progress) => void, settings = readSettings(config), bash?: ReturnType<typeof bashInspection>) {
 		// Slash commands lack executeTool. Never bypass Pi's Bash permissions with a local shell.
-		if (settings.bashOnly && !custom) throw new Error("Bash only requires Pi’s review tool. Ask Pi to call review or turn off Bash only in /pi-review.");
+		if (settings.bashOnly && !bash) throw new Error("Bash only requires Pi’s review tool. Ask Pi to call review or turn off Bash only in /pi-review.");
 		const started = performance.now();
 		const tree = await worktree(ctx.cwd, args.cwd);
 		lifetime.signal.throwIfAborted();
@@ -50,7 +50,7 @@ export default function piReview(pi: ExtensionAPI) {
 		}, () => {
 			toolCalls++;
 			refresh();
-		}, custom);
+		}, bash);
 		const controller = new AbortController();
 		const cancel = AbortSignal.any([lifetime.signal, controller.signal, ...(signal ? [signal] : [])]);
 		active.set(tree.dir, controller);
@@ -96,18 +96,17 @@ export default function piReview(pi: ExtensionAPI) {
 	pi.registerTool<typeof reviewArgs.parameters, CardResult | Progress | undefined, { header?: Text }>({
 		name: "review", label: "Review", parameters: reviewArgs.parameters, outputSchema: result,
 		exposure: "model-only", executionMode: "sequential",
-		reachesTools: input => (Array.isArray(input.tools) && input.tools.length) || readSettings(config).bashOnly ? ["bash"] : [],
+		reachesTools: () => readSettings(config).bashOnly ? ["bash"] : [],
 		description: "Review commits against base (previous target or default branch).",
 		promptSnippet: "Independent static Git review.",
 		promptGuidelines: [
 			"Give review requirements, not approval requests. Address findings. Report blockers and unchanged limits/failures; never loop. If rereview, retry after fixes or unblocking, never while blocked. Non-clean isn't approval.",
-			"Per-review tools: supply only trusted, fixed read-only Bash commands at the live worktree root. No secrets or tests.",
 		],
 		async execute(_id, args, signal, update, ctx) {
 			reviewArgs.validate(args);
 			const settings = readSettings(config);
 			const { r, thinking, durationMs, cwd, run } = await start(ctx, args, signal,
-				(line, details) => update?.({ content: [{ type: "text", text: line }], details }), settings, customInspections(ctx, args.tools, settings.bashOnly));
+				(line, details) => update?.({ content: [{ type: "text", text: line }], details }), settings, settings.bashOnly ? bashInspection(ctx) : undefined);
 			if (ctx.mode === "tui" && run && !lifetime.signal.aborted) {
 				const key = `${cwd}:${run.cycle}`;
 				const group = pending.get(key) ?? { cwd, target: run.target, rounds: [] };

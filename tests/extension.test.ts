@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, FooterComponent, initTheme, isToolCallEventType, SessionManager, SettingsManager, Theme } from "@earendil-works/pi-coding-agent";
@@ -65,8 +65,7 @@ for (const mode of ["on", "only"] as const) test(`codemode ${mode}: review stays
 	assert.equal(declared.has("read"), mode === "on");
 });
 
-test("compact review parameters retain argument shapes and enforce limits before accessing Git", async t => {
-	isolatedAgentDir(t); // User Bash-only settings would bypass custom inspection validation.
+test("compact review parameters retain argument shapes and enforce limits before accessing Git", async () => {
 	const tools: Record<string, any> = {};
 	extension({ registerTool(tool: any) { tools[tool.name] = tool; }, on() {}, registerCommand() {} } as any);
 	const { name, description, parameters, promptSnippet, promptGuidelines } = tools.review;
@@ -74,26 +73,16 @@ test("compact review parameters retain argument shapes and enforce limits before
 	assert.ok(declaration.length < 600);
 	// Bound the always-present parent context, not just the tool declaration.
 	assert.ok(declaration.length + promptSnippet.length + promptGuidelines.join(" ").length < 900);
-	assert.doesNotMatch(promptGuidelines.join(" "), /review_resolve|validation/);
+	assert.doesNotMatch(promptGuidelines.join(" "), /review_resolve|validation|Per-review tools/);
 	const parse = (args: ToolCall["arguments"]) => validateToolArguments(tools.review, { type: "toolCall", id: "id", name, arguments: args });
-	const review = { cwd: ".", base: "main", requirements: "spec", focus: ["API"] };
+	const review = { cwd: ".", base: "main", requirements: "spec" };
 	assert.deepEqual(parse(review), review);
 	assert.throws(() => parse({ validation: [{ check: "test", result: "passed" }] }), /validation/);
 	const run = (args: ToolCall["arguments"]) => tools.review.execute("id", parse(args));
-	await assert.rejects(run({ focus: Array(17).fill("x") }), /focus.*16/);
+	assert.throws(() => parse({ focus: ["API"] }), /focus/);
 	await assert.rejects(run({ requirements: "x".repeat(16001) }), /requirements.*16000/);
-	await assert.rejects(run({ focus: [" "] }), /focus/);
 	const tool = { name: "inspect_types", description: "Read installed types", command: "head types.d.ts" };
-	assert.deepEqual(parse({ tools: [tool] }), { tools: [tool] });
-	assert.throws(() => parse({ tools: [{ ...tool, args: [] }] }), /args/);
-	await assert.rejects(run({ tools: [tool, tool] }), /Duplicate/);
-	for (const name of ["git", "finish_review", "log_an_issue"]) {
-		await assert.rejects(run({ tools: [{ ...tool, name }] }), /reserved/);
-	}
-	await assert.rejects(run({ tools: Array(9).fill(tool) }), /tools.*8/);
-	for (const invalid of [{ name: "x y" }, { name: "a".repeat(65) }, { description: " " }, { command: "\n" }, { command: "a\0b" }]) {
-		await assert.rejects(run({ tools: [{ ...tool, ...invalid }] }), /tools/);
-	}
+	assert.throws(() => parse({ tools: [tool] }), /tools/);
 });
 
 test("/pi-review and /review settings retain the raw editor in RPC mode", async t => {
@@ -394,14 +383,6 @@ async function bashSession(t: TestContext) {
 	const model = registry.getAll()[0];
 	session.agent.state.model = model;
 	const review = session.agent.state.tools.find(tool => tool.name === "review")!;
-	const tools = [
-		{ name: "inspect_types", description: "Read installed types", command: "head types.d.ts" },
-		{ name: "denied", description: "Blocked command", command: "echo forbidden" },
-		{ name: "large", description: "Long output", command: "printf '%20000s' x; exit 7" },
-		{ name: "unused", description: "Not needed", command: "echo unused" },
-	];
-	const diff = call("git", { operation: "diff" });
-	const finish = call("finish_review", { summary: "Reviewed types", count: 0, limits: [] });
 	const answers: (ReturnType<typeof call> | { type: "text"; text: string })[][] = [];
 	const transcripts: Context[] = [];
 	const message = { role: "assistant", api: model.api, provider: model.provider, model: model.id, stopReason: "toolUse", timestamp: Date.now(),
@@ -411,54 +392,18 @@ async function bashSession(t: TestContext) {
 		const content = answers.shift()!;
 		return { result: async () => ({ ...message, content, stopReason: content[0].type === "text" ? "stop" : "toolUse" }) };
 	});
-	const run = (args: object) => {
-		const input = { cwd: tree, base: "main", ...args };
+	const run = () => {
+		const input = { cwd: tree, base: "main" };
 		session.agent.state.messages.push({ ...message, content: [call("review", input)] } as any);
 		return review.execute("call-review", input);
 	};
 	const reaches = session.getAllTools().find(tool => tool.name === "review")!.reachesTools!;
-	return { cwd, tree, git, session, commands, tools, diff, finish, answers, transcripts, run, reaches, usage: message.usage, model };
+	return { cwd, tree, git, session, commands, answers, transcripts, run, reaches, usage: message.usage, model };
 }
 
-test("custom inspections use Pi's Bash hooks, only on demand and only for one review", async t => {
-	const { session, commands, tools, diff, finish, answers, transcripts, run, reaches } = await bashSession(t);
-	assert.deepEqual(reaches({}), []);
-	assert.deepEqual(reaches({ tools }), ["bash"]);
-	answers.push([call("inspect_types", { command: "echo override" }), call("inspect_types", {}), call("denied", {}), call("large", {})],
-		[finish], [diff], [finish], [call("inspect_types", {}), diff], [finish]);
-	const first = await run({ tools });
-	assert.equal(first.details.outcome, "clean", first.details.summary);
-	assert.deepEqual(commands.map(c => c.timeout), [15, 15, 15]);
-	assert.doesNotMatch(JSON.stringify(transcripts[0]), /head types|echo forbidden/);
-	assert.match(transcripts[0].systemPrompt!, /live environment/);
-	const results = transcripts[1].messages.filter(m => m.role === "toolResult");
-	assert.deepEqual(results.map(m => m.isError), [true, false, true, true]);
-	assert.match(JSON.stringify(results[1]), /live dependency/);
-	assert.match(JSON.stringify(results[2]), /Blocked by hook/);
-	assert.match(JSON.stringify(results[3]), /Truncated.*code 7/);
-	assert.ok(JSON.stringify(results[3]).length < 17000);
-	assert.match(JSON.stringify(transcripts[2].messages.at(-1)), /Missing complete git diff/);
-	assert.equal((await run({})).details.outcome, "clean");
-	assert.equal(commands.length, 3);
-	assert.ok(!transcripts[4].tools?.some(tool => tool.name === "inspect_types"));
-	const runs = history(dirname(first.details.report));
-	assert.equal(runs.length, 2);
-	assert.doesNotMatch(JSON.stringify(runs), /inspect_types|head types/);
-
-	// Exercise Pi's real nested-tool failure path with Bash disabled, not just a hook denial.
-	session.setActiveToolsByName(["review"]);
-	assert.ok(!session.getCallableToolNames().includes("bash"));
-	answers.push([call("inspect_types", {}), diff], [finish]);
-	const disabled = await run({ tools });
-	assert.equal(disabled.details.status, "completed", disabled.details.summary);
-	const unavailable = transcripts.at(-1)!.messages.at(-2)!;
-	assert.ok(unavailable.role === "toolResult" && unavailable.isError);
-	assert.match(JSON.stringify(unavailable.content), /bash.*not found/i);
-	assert.equal(commands.length, 3);
-});
-
 test("Bash only replaces every tool, retains Pi hooks and validates reports after all diff pages", async t => {
-	const { cwd, tree, git, session, commands, tools, diff, answers, transcripts, run, reaches, usage, model } = await bashSession(t);
+	const { cwd, tree, git, session, commands, answers, transcripts, run, reaches, usage, model } = await bashSession(t);
+	assert.deepEqual(reaches({}), []);
 	writeFileSync(join(cwd, "review.json"), '{"bashOnly":true}');
 	assert.deepEqual(reaches({}), ["bash"]);
 	writeFileSync(join(tree, "code"), "x".repeat(18000) + "last page\n");
@@ -466,30 +411,33 @@ test("Bash only replaces every tool, retains Pi hooks and validates reports afte
 	writeFileSync(join(tree, "code"), "uncommitted");
 	const finding = { severity: "high", title: "Broken", evidence: "Missing type", file: "code", line: 1 };
 	const report = (findings: object[]) => [{ type: "text" as const, text: JSON.stringify({ summary: "Checked types", limits: [], findings }) }];
-	answers.push(report([]), [diff, call("inspect_types", {}), call("bash", { command: "echo forbidden" }), call("bash", { command: "head types.d.ts" })],
+	answers.push(report([]), [call("git", { operation: "diff" }), call("bash", { command: "echo forbidden" }),
+		call("bash", { command: "head types.d.ts" }), call("bash", { command: "printf '%20000s' x; exit 7" })],
 		report([finding, { ...finding, file: "../code" }]), report([finding]));
-	const bash = await run({ tools });
+	const bash = await run();
 	assert.equal(bash.details.outcome, "changes_required", bash.details.summary);
 	assert.deepEqual(bash.details.findings, [{ ...finding, id: "R1-F1" }]);
-	assert.deepEqual(commands.map(c => c.timeout), [15, 15]);
+	assert.deepEqual(commands.map(c => c.timeout), [15, 15, 15]);
 	const context = transcripts.at(-2)!;
 	assert.deepEqual(context.tools?.map(tool => tool.name), ["bash"]);
 	assert.doesNotMatch(context.systemPrompt!, /finish_review|log_an_issue|No shell/);
 	assert.match(JSON.stringify(context.messages), /diff --git a\/code.*last page/);
 	assert.doesNotMatch(JSON.stringify(context.messages), /uncommitted/);
 	const shellResults = context.messages.filter(m => m.role === "toolResult");
-	assert.deepEqual(shellResults.map(m => m.isError), [true, true, true, false]);
+	assert.deepEqual(shellResults.map(m => m.isError), [true, true, false, true]);
+	assert.match(JSON.stringify(shellResults[3]), /Truncated.*code 7/);
+	assert.ok(JSON.stringify(shellResults[3]).length < 17000);
 	assert.match(JSON.stringify(shellResults), /Blocked by hook.*live dependency/);
 
 	usage.totalTokens = model.contextWindow - 1000;
 	answers.push([{ type: "text", text: "next" }], report([finding]));
-	const partial = await run({});
+	const partial = await run();
 	assert.equal(partial.details.blocked, true);
 	assert.match(partial.details.limits[0], /complete git diff: 1.*context/);
 	assert.equal(partial.details.findings.length, 1);
 
 	session.setActiveToolsByName(["review"]);
-	await assert.rejects(run({}), /requires an enabled Bash tool/);
+	await assert.rejects(run(), /requires an enabled Bash tool/);
 });
 
 test("Bash-only partial reports still get correction turns when the diff exceeds the turn limit", async t => {
@@ -501,7 +449,7 @@ test("Bash-only partial reports still get correction turns when the diff exceeds
 	const report = { summary: "Checked code", findings: [], limits: [] };
 	// The first partial submission and its first four corrections are invalid.
 	answers.push(...Array(59).fill(next), [{ type: "text", text: JSON.stringify(report) }]);
-	const result = await run({});
+	const result = await run();
 	assert.equal(result.details.outcome, "incomplete", result.details.summary);
 	assert.equal(result.details.blocked, true);
 	assert.match(result.details.limits[0], /turn limit/);
@@ -835,7 +783,9 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	const brief = transcripts[0].messages[0];
 	assert.equal(brief.role, "user");
 	assert.equal(typeof brief.content, "string");
-	assert.equal(JSON.parse(brief.content as string).cwd, cwd);
+	const request = JSON.parse(brief.content as string);
+	assert.equal(request.cwd, cwd);
+	assert.equal("focus" in request, false);
 	assert.doesNotMatch(brief.content as string, /feature text|diff --git|Git patch:/);
 	assert.match(JSON.stringify(transcripts[1].messages), /diff --git a\/code/);
 	assert.deepEqual(messages.slice(1, -2), transcripts[2].messages);
