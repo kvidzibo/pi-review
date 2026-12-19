@@ -179,6 +179,7 @@ async function change(ctx: ExtensionContext, key: string, settings: Settings, ra
 }
 
 export async function openSettings(ctx: ExtensionContext, path: string) {
+	const report = (error: unknown) => ctx.ui.notify(plain(error instanceof Error ? error.message : String(error)), "error");
 	try {
 		let selected = "model";
 		for (;;) {
@@ -186,7 +187,7 @@ export async function openSettings(ctx: ExtensionContext, path: string) {
 			const raw = original ?? JSON.stringify(defaults, null, 2);
 			let settings: Settings | undefined;
 			try { settings = parseSettings(raw); }
-			catch (error) { ctx.ui.notify(plain(String(error)), "error"); }
+			catch (error) { report(error); }
 			// RPC clients and invalid files must still be able to use the raw editor.
 			const key = ctx.mode === "tui" && settings ? await menu(ctx, settings, selected) : "json";
 			if (!key) return;
@@ -198,5 +199,5 @@ export async function openSettings(ctx: ExtensionContext, path: string) {
 			}
 			if (ctx.mode !== "tui" || !settings) return;
 		}
-	} catch (error) { ctx.ui.notify(plain(String(error)), "error"); }
+	} catch (error) { report(error); }
 }
