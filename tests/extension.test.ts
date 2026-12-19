@@ -430,6 +430,17 @@ test("custom inspections use Pi's Bash hooks, only on demand and only for one re
 	const runs = history(dirname(first.details.report));
 	assert.equal(runs.length, 2);
 	assert.doesNotMatch(JSON.stringify(runs), /inspect_types|head types/);
+
+	// Exercise Pi's real nested-tool failure path with Bash disabled, not just a hook denial.
+	session.setActiveToolsByName(["review"]);
+	assert.ok(!session.getCallableToolNames().includes("bash"));
+	answers.push([call("inspect_types", {}), diff], [finish]);
+	const disabled = await run({ tools });
+	assert.equal(disabled.details.status, "completed", disabled.details.summary);
+	const unavailable = transcripts.at(-1)!.messages.at(-2)!;
+	assert.ok(unavailable.role === "toolResult" && unavailable.isError);
+	assert.match(JSON.stringify(unavailable.content), /bash.*not found/i);
+	assert.equal(commands.length, 3);
 });
 
 test("clickable status follows live tool and command reviews, including retries and cycle resets", async t => {
