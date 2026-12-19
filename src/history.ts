@@ -72,8 +72,11 @@ export function render(runs: Run[]) {
 		return lines.join("\n\n");
 	}).join("\n\n---\n\n") + "\n";
 }
+export function reportPath(dir: string) {
+	return join(dir, "comment.md");
+}
 export function writeReport(dir: string, runs: Run[]) {
-	const path = join(dir, "comment.md");
+	const path = reportPath(dir);
 	atomic(path, render(runs.filter(r => r.cycle === runs.at(-1)?.cycle)));
 	return path;
 }

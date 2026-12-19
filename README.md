@@ -20,7 +20,7 @@ Commit the change on a feature branch. Run `/review main` in that worktree, or a
 
 - `/review [base]` starts a foreground review. The optional base is a local Git revision, not a PR URL. No fetch occurs.
 - `/review history` lists attempts and findings for this worktree, newest first.
-- `/pi-review` (also `/review settings`) opens the settings menu for the user-level `review.json` in Pi's agent directory.
+- `/pi-review` (also `/review settings`) opens the menu. Choose **Review summary** to read the latest saved attempt in this worktree without starting a review. Scroll with the arrow keys or Page Up/Down and press Escape to return. Settings apply across projects via `review.json` in Pi's agent directory.
 - `/review stop` cancels the current review in this Pi session. A tool call also respects Pi cancellation.
 
 The reviewer sees the **committed diff only**. Staged, unstaged and untracked files are not included. A `clean` review means no findings or coverage limits, not that tests passed. Run tests separately.
@@ -73,6 +73,24 @@ The selected provider receives the patch, requirements, focus, previous findings
 Patches over 384 KiB are refused rather than silently truncated. Binary, submodule and potentially misdecoded changes require manual inspection. They prevent a clean result but do not force paid retries or stop completed text reviews from advancing. These limits carry forward during fix-only rounds. The reviewer can correct up to five rejected tool calls per pass. A model context overflow, missing completion call or 60-turn limit fails the pass. Reads and searches have size limits. Results are model judgments, not proof of full coverage.
 
 `$(git rev-parse --absolute-git-dir)/pi-review/` contains private `history.json` and the current cycle's generated `comment.md`. Confirmed findings are checkpointed before the next request. Inspect the final report for sensitive content before sharing. Nothing is posted automatically. The `.lock` directory excludes concurrent writers, including across Pi sessions. After a crash, verify no review is running before manually removing a stale lock. History is authoritative; a report after a crash or write failure may be stale.
+
+## Share a review on GitHub
+
+The menu shows the latest attempt. The Markdown report includes **all attempts in the current cycle**, newest first. From the reviewed worktree, inspect it for sensitive details and verify the latest reviewed commit matches the PR head. Replace `123` with your PR number:
+
+```sh
+report="$(git rev-parse --absolute-git-dir)/pi-review/comment.md"
+gh pr view 123 --json url,headRefOid
+less "$report"
+```
+
+To post it as a single review without approving or requesting changes, run:
+
+```sh
+gh pr review 123 --comment --body-file "$report"
+```
+
+For a regular conversation comment instead, use `gh pr comment 123 --body-file "$report"`. Both commands use your signed-in GitHub CLI account.
 
 ## Development and releases
 

@@ -104,7 +104,7 @@ export default function piReview(pi: ExtensionAPI) {
 		},
 	});
 	pi.registerCommand("pi-review", {
-		description: "Open pi-review settings",
+		description: "View the latest review summary or change pi-review settings",
 		handler: (_args, ctx) => openSettings(ctx, config),
 	});
 	pi.registerCommand("review", {
