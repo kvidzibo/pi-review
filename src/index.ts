@@ -1,21 +1,14 @@
-import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
-import { Value } from "typebox/value";
 import { worktree } from "./git.ts";
-import { atomic, describe, history, plain } from "./history.ts";
+import { describe, history, plain } from "./history.ts";
 import { resolveFindings, review } from "./review.ts";
 import { createReviewer } from "./reviewer.ts";
-import { defaults, input, resolveInput, result, settingsSchema, type Input, type Result, type Settings } from "./schema.ts";
+import { input, resolveInput, result, type Input, type Result } from "./schema.ts";
+import { openSettings, readSettings } from "./settings.ts";
+export { parseSettings } from "./settings.ts";
 
-export function parseSettings(raw: string): Settings {
-	const obj = JSON.parse(raw);
-	if (!obj || typeof obj !== "object" || Array.isArray(obj) || !Value.Check(settingsSchema, { ...defaults, ...obj })) {
-		throw new Error("Invalid review.json. Expected optional model (provider/id), thinking, fullRounds (1–100), mediumLimit (0–100).");
-	}
-	return { ...defaults, ...obj };
-}
 function card(r: Result, expanded: boolean) {
 	const lines = [`Round ${r.round} · ${r.scope} · ${r.head.slice(0, 10)} · ${plain(r.model)}`,
 		`${r.status} · ${r.outcome} · ${r.findings.length} findings${r.rereview ? " · re-review required" : ""}`];
@@ -42,7 +35,7 @@ export default function piReview(pi: ExtensionAPI) {
 		const tree = await worktree(ctx.cwd, args.cwd);
 		lifetime.signal.throwIfAborted();
 		if (active.has(tree.dir)) throw new Error("Review already in progress in this worktree.");
-		const settings = existsSync(config) ? parseSettings(readFileSync(config, "utf8")) : defaults;
+		const settings = readSettings(config);
 		const { reviewer, model, thinking } = createReviewer(ctx, settings, message => {
 			pi.appendUsage({ kind: "review", model: message.model, provider: message.provider, usage: message.usage });
 		});
@@ -81,18 +74,9 @@ export default function piReview(pi: ExtensionAPI) {
 			return { content: [{ type: "text", text: `Recorded ${args.resolutions.length} dispositions. Report: ${report}` }], details: { report } };
 		},
 	});
-	async function openSettings(ctx: ExtensionContext) {
-		try {
-			const current = existsSync(config) ? readFileSync(config, "utf8") : JSON.stringify(defaults, null, 2);
-			const edited = await ctx.ui.editor("Review settings · optional model (provider/id) and thinking", current);
-			if (edited === undefined) return;
-			atomic(config, JSON.stringify(parseSettings(edited), null, 2) + "\n");
-			ctx.ui.notify(`Saved ${config}`);
-		} catch (error) { ctx.ui.notify(plain(String(error)), "error"); }
-	}
 	pi.registerCommand("pi-review", {
 		description: "Open pi-review settings",
-		handler: (_args, ctx) => openSettings(ctx),
+		handler: (_args, ctx) => openSettings(ctx, config),
 	});
 	pi.registerCommand("review", {
 		description: "Review committed changes: /review [base | history | settings | stop]",
@@ -104,7 +88,7 @@ export default function piReview(pi: ExtensionAPI) {
 					for (const controller of active.values()) controller.abort();
 					ctx.ui.notify(active.size ? "Cancelling review…" : "No active review.");
 				} else if (action === "settings") {
-					await openSettings(ctx);
+					await openSettings(ctx, config);
 				} else if (action === "history") {
 					const runs = history((await worktree(ctx.cwd)).dir);
 					const rows = runs.slice().reverse().flatMap(r => [plain(describe(r)), ...r.findings.map(f => `  ${plain(f.id)} ${plain(f.title)} — ${plain(f.resolution ?? "Unresolved")}`)]);
