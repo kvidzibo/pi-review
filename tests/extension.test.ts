@@ -200,7 +200,8 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	const tools: Record<string, any> = {};
 	const commands: Record<string, any> = {};
 	extension({ registerTool(tool: any) { tools[tool.name] = tool; }, on() {},
-		registerCommand(name: string, command: any) { commands[name] = command; }, appendUsage() { accounted++; } } as any);
+		registerCommand(name: string, command: any) { commands[name] = command; }, appendUsage() { accounted++; },
+		appendEntry(type: string, data: unknown) { ctx.sessionManager.appendCustomEntry(type, data); } } as any);
 	const answers = [
 		[call("read_file", { path: "code" }), call("search", { query: "feature" })],
 		[call("log_an_issue", { severity: "high", title: "Fault 界", evidence: "observed" })],
@@ -263,6 +264,9 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	assert.deepEqual(messages.slice(-2).map(m => m.role), ["assistant", "toolResult"]);
 	assert.doesNotMatch(JSON.stringify(messages), /Private parent context/);
 	assert.equal(parent.buildSessionContext().messages.length, 1);
+	const link = parent.getLeafEntry();
+	assert.equal(link?.type, "custom");
+	assert.deepEqual(link.data, { sessionId: id });
 	assert.ok(!readFileSync(res.details.report, "utf8").includes(id));
 	const notices: string[] = [];
 	await commands.review.handler("history", { cwd, ui: { notify: (s: string) => notices.push(s) } });
@@ -351,9 +355,15 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	const subdir = join(cwd, "subdir");
 	mkdirSync(subdir);
 	for (const dir of [undefined, parent.getSessionDir()]) {
-		const sessionManager = SessionManager.create(subdir, dir);
-		const attempt = await tools.review.execute("id", {}, undefined, undefined, { ...ctx, cwd: subdir, sessionManager });
-		const id = attempt.details.sessionId;
+		ctx.cwd = subdir;
+		ctx.sessionManager = SessionManager.create(subdir, dir);
+		ctx.sessionManager.appendMessage({ role: "user", content: "Work in progress", timestamp: Date.now() });
+		const ui = { notify() {}, setStatus() {} };
+		await commands.review.handler("", { ...ctx, ui });
+		const link = ctx.sessionManager.getLeafEntry();
+		assert.equal(link?.type, "custom");
+		const { sessionId: id } = link.data as { sessionId: string };
+		assert.equal(SessionManager.continueRecent(subdir, dir).getSessionId(), ctx.sessionManager.getSessionId());
 		assert.ok(SessionManager.findById(subdir, id, dir));
 		assert.ok((await SessionManager.list(subdir, dir)).some(s => s.id === id && s.cwd === subdir));
 	}

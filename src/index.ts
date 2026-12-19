@@ -62,6 +62,9 @@ export default function piReview(pi: ExtensionAPI) {
 				current = run;
 				refresh();
 			});
+			// Link back without adding model context. This also leaves the working session
+			// as Pi's most recent file for --continue, even for slash-command reviews.
+			if (r.sessionId && !lifetime.signal.aborted) pi.appendEntry("pi-review", { sessionId: r.sessionId });
 			return { r, thinking, durationMs: performance.now() - started };
 		} finally {
 			clearInterval(timer);

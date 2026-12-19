@@ -51,6 +51,8 @@ Each attempt that reaches the reviewer gets a separate native Pi session named `
 
 Pi saves the review prompt, patch, model replies and usage, tool calls, results and validation errors as the review runs. Failed and cancelled attempts keep their partial transcript. These files can contain sensitive source code; they use Pi's normal session storage and permissions. With `--no-session`, no reviewer transcript is saved; worktree history and reports are still written.
 
+Pi chooses the most recently written session for `--continue`. After a review, pi-review records a link in the working session without adding to its model context. If there is no saved working conversation yet, the review runs in a different directory, or Pi exits mid-review, the transcript may be the newest session. Use `/resume` to choose a different one.
+
 Opening a transcript doesn't restart the review loop. Any follow-up uses normal Pi tools, not the restricted reviewer tools. Run a new review to recheck changes.
 
 ## Policy
