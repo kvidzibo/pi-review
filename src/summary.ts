@@ -64,16 +64,25 @@ function range(r: Result) {
 // A later review of another range or cycle says nothing about these gaps.
 function earlierGaps(groups: ReviewGroup[]) {
 	const last = groups.at(-1)!.rounds.at(-1)!.r;
-	const gaps = new Set<Result>();
+	const rechecked = new Set<Result>();
+	const unconfirmed = new Set<string>();
 	for (const { rounds } of groups) {
 		const covered = new Set<string>();
 		for (const { r } of rounds.toReversed()) {
 			const key = `${r.base}:${r.head}`;
 			if (r.status === "completed" && !r.limits.length) covered.add(key);
-			if (r !== last && r.limits.length && !covered.has(key)) gaps.add(r);
+			if (r === last || !r.limits.length) continue;
+			if (covered.has(key)) {
+				rechecked.add(r);
+				continue;
+			}
+			// A repeated limit on this exact range is confirmed current, not an unknown earlier gap.
+			for (const limit of r.limits) {
+				if (r.base !== last.base || r.head !== last.head || !last.limits.includes(limit)) unconfirmed.add(limit);
+			}
 		}
 	}
-	return gaps;
+	return { rechecked, limits: [...unconfirmed] };
 }
 
 function timeline({ rounds }: ReviewGroup, multipleCycles: boolean) {
@@ -89,7 +98,7 @@ function timeline({ rounds }: ReviewGroup, multipleCycles: boolean) {
 	}).join(multipleCycles ? "\n" : " → ");
 }
 
-function recap(groups: ReviewGroup[], gaps: Set<Result>, detailed: boolean, theme: Theme, width: number) {
+function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof earlierGaps>, detailed: boolean, theme: Theme, width: number) {
 	const { cwd, target, rounds } = groups.at(-1)!;
 	const { r: last } = rounds.at(-1)!;
 	const attempts = groups.flatMap(group => group.rounds);
@@ -112,7 +121,7 @@ function recap(groups: ReviewGroup[], gaps: Set<Result>, detailed: boolean, them
 				if (r !== last || attempts.length === 1 || reviewAction(r)) {
 					lines.push(muted(findingCount(r.findings.length)) + (r === last ? nextStep(r, theme) : ""));
 				}
-				if (r === last && gaps.size) lines.push("", warning("Earlier coverage gaps · resolution unconfirmed (see limits below)"));
+				if (r === last && limits.length) lines.push("", warning("Earlier coverage gaps · resolution unconfirmed (see limits below)"));
 			}
 		}
 	} else {
@@ -142,10 +151,9 @@ function recap(groups: ReviewGroup[], gaps: Set<Result>, detailed: boolean, them
 			}
 		}
 		for (const { r } of rounds.slice(0, -1)) {
-			if (!gaps.has(r) && r.limits.length) lines.push(muted(preview(`Earlier limit (Round ${r.round}): ${r.limits[0]}`, width)));
+			if (rechecked.has(r)) lines.push(muted(preview(`Earlier limit (Round ${r.round}): ${r.limits[0]}`, width)));
 		}
-		if (gaps.size) {
-			const limits = [...new Set([...gaps].flatMap(r => r.limits))];
+		if (limits.length) {
 			lines.push("", warning("Earlier coverage gaps · resolution unconfirmed"));
 			for (const limit of limits.slice(0, 3)) lines.push(warning(preview(`• ${limit}`, width)));
 			if (limits.length > 3) lines.push(muted(`… ${limits.length - 3} more coverage limits`));
@@ -165,7 +173,7 @@ export function taskSummary(groups: ReviewGroup[], mode: Settings["taskSummary"]
 	const cards = [];
 	for (const cycles of trees.values()) {
 		const gaps = earlierGaps(cycles);
-		if (mode === "issues" && !gaps.size && cycles.every(group => group.rounds.at(-1)!.r.outcome === "clean")) continue;
+		if (mode === "issues" && !gaps.limits.length && cycles.every(group => group.rounds.at(-1)!.r.outcome === "clean")) continue;
 		cards.push(notice(panel(theme, "summary", 1, width => recap(cycles, gaps, mode === "detailed", theme, width))));
 	}
 	return cards.join("\n\n");

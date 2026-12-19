@@ -175,6 +175,17 @@ test("one recap per worktree keeps the latest verdict separate from earlier gaps
 	assert.equal(oneCycle("base1", "head1"), "");
 	assert.match(oneCycle("base2", "head1"), /resolution unconfirmed/);
 	assert.match(oneCycle("base1", "head2"), /resolution unconfirmed/);
+
+	const blocked = { ...first, r: { ...first.r, blocked: true, rereview: false } };
+	for (const mode of ["compact", "issues", "detailed"] as const) {
+		const repeated = stripTerminalSequences(taskSummary([{ cwd, target: "main", rounds: [first, blocked] }], mode, theme));
+		assert.match(repeated, /Limit: Missing Codemode.*Blocked/s);
+		assert.doesNotMatch(repeated, /Earlier limit|resolution unconfirmed/);
+		assert.equal(repeated.match(/Missing Codemode/g)?.length, mode === "detailed" ? 2 : 1);
+	}
+	const mixed = stripTerminalSequences(taskSummary([{ cwd, target: "main", rounds: [retry, blocked] }], "compact", theme));
+	assert.equal(mixed.match(/Missing Codemode/g)?.length, 1);
+	assert.match(mixed, /resolution unconfirmed\s+• Missing pi-tui/);
 });
 
 test("review renderer adapts to terminal width, expansion and review policy", () => {
