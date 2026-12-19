@@ -124,6 +124,24 @@ const renderContext = {
 	keyText: (id: string) => id === "app.tools.expand" ? "alt+o" : "",
 };
 
+test("compact previews wrap to three rows without clearing the background at the ellipsis", () => {
+	const width = (process.stdout.columns || 80) - 4; // Pi notice and panel each reserve two columns.
+	const long = "界".repeat(width * 2);
+	const r: Result = {
+		status: "completed", outcome: "incomplete", rereview: true, round: 1, scope: "full",
+		base: "a".repeat(40), head: "b".repeat(40), model: "test/model", report: "comment.md",
+		summary: long, limits: [long], findings: [],
+	};
+	const groups = [{ cwd: "/tmp/sample", target: "main", rounds: [{ r, durationMs: 100 }] }];
+	const rows = taskSummary(groups, "compact", theme).split("\n").filter(line => line.includes("界"));
+	assert.equal(rows.length, 6);
+	assert.ok(rows[2].includes("…") && rows[5].includes("…"));
+	for (const row of rows) {
+		assert.equal(visibleWidth(row), width + 2);
+		assert.doesNotMatch(row, /\x1b\[(?:0|49)m./);
+	}
+});
+
 test("review renderer adapts to terminal width, expansion and review policy", () => {
 	const tools: Record<string, any> = {};
 	extension({ registerTool(tool: any) { tools[tool.name] = tool; }, on() {}, registerCommand() {} } as any);
@@ -345,6 +363,12 @@ test("only current task review results reach the terminal once at settlement", a
 	await commands.review.handler("", ctx);
 	assert.equal(levels[6], "error");
 	assert.match(notices[6], /\[review\] × Failed.*Review failed.*comment\.md/s);
+
+	mode("compact");
+	await run(finish("No defects", 0, ["Missing dependency sources"]));
+	await run(finish("Checked the API contract"));
+	await settle();
+	assert.match(notices[7], /Round (\d+): Incomplete → Round \1 \(retry\): ✓ Clean\s+Earlier limit \(Round \1\): Missing dependency sources/);
 });
 
 test("registered review tool executes a fresh read-only model loop and rejects false completion", async t => {

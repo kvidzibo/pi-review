@@ -1,5 +1,5 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, type Component } from "@earendil-works/pi-tui";
+import { sliceByColumn, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
 import { duration, findingCount, findingRows, label, nextStep, panel, verdict, verdictLabel } from "./card.ts";
 import { plain } from "./history.ts";
 import type { Result, Run, Settings } from "./schema.ts";
@@ -45,6 +45,16 @@ export function historyNotice(runs: Run[], theme: Theme) {
 	}));
 }
 
+// Clip plain text before styling. truncateToWidth inserts an ANSI reset that clears the panel background.
+function preview(text: string, width: number) {
+	const rows = wrapTextWithAnsi(plain(text), width);
+	if (rows.length > 3) {
+		rows.length = 3;
+		rows[2] = sliceByColumn(rows[2], 0, width - 1, true).trimEnd() + "…";
+	}
+	return rows.join("\n");
+}
+
 function recap({ cwd, target, rounds }: ReviewGroup, detailed: boolean, theme: Theme, width: number) {
 	const { r: last } = rounds.at(-1)!;
 	const muted = (s: string) => theme.fg("muted", s);
@@ -58,10 +68,10 @@ function recap({ cwd, target, rounds }: ReviewGroup, detailed: boolean, theme: T
 			lines.push(muted(findingCount(r.findings.length)) + nextStep(r, theme));
 		}
 	} else {
-		lines.push("", theme.fg("text", truncateToWidth(plain(last.summary), 160)));
+		lines.push("", theme.fg("text", preview(last.summary, width)));
 		if (last.findings.length) lines.push("", ...findingRows(last.findings.slice(0, 3), theme, width));
 		if (last.findings.length > 3) lines.push(muted(`… ${last.findings.length - 3} more`));
-		if (last.limits.length) lines.push(theme.fg("warning", `Limit: ${truncateToWidth(plain(last.limits[0]), 160)}`));
+		if (last.limits.length) lines.push(theme.fg("warning", preview(`Limit: ${last.limits[0]}`, width)));
 		if (last.limits.length > 1) lines.push(muted(`… ${last.limits.length - 1} more coverage limits`));
 	}
 	// IDs are per attempt. A smaller count alone doesn't establish which issues disappeared.
@@ -75,11 +85,17 @@ function recap({ cwd, target, rounds }: ReviewGroup, detailed: boolean, theme: T
 		}
 	}
 	if (!detailed) {
-		const history = rounds.map(({ r }) => {
+		const history = rounds.map(({ r }, i) => {
+			const retry = rounds[i - 1]?.r.round === r.round ? " (retry)" : "";
 			const status = r.outcome === "changes_required" ? findingCount(r.findings.length) : verdictLabel(r);
-			return `Round ${r.round}: ${status}`;
+			return `Round ${r.round}${retry}: ${status}`;
 		}).join(" → ");
 		lines.push("", muted(history) + nextStep(last, theme));
+		for (const { r } of rounds.slice(0, -1)) {
+			if (r.outcome === "incomplete" && r.limits.length) {
+				lines.push(muted(preview(`Earlier limit (Round ${r.round}): ${r.limits[0]}`, width)));
+			}
+		}
 	}
 	return lines;
 }
