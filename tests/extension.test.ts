@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { DefaultResourceLoader, SessionManager, SettingsManager, Theme } from "@earendil-works/pi-coding-agent";
+import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, SessionManager, SettingsManager, Theme } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import type { Result } from "../src/schema.ts";
 import { validateToolArguments, type Context, type ToolCall } from "@earendil-works/pi-ai";
@@ -32,7 +32,34 @@ test("manifest loads in an isolated Pi instance", async t => {
 	assert.equal(extensions.length, 1);
 	assert.deepEqual([...extensions[0].commands.keys()].sort(), ["pi-review", "review"]);
 	assert.deepEqual([...extensions[0].tools.keys()], ["review"]);
-	assert.equal(extensions[0].tools.get("review")?.definition.exposure, "model-only");
+});
+
+test("codemode only mode keeps review declared to the model but unavailable to scripts", async t => {
+	const cwd = mkdtempSync(join(tmpdir(), "pi-review-codemode-"));
+	t.after(() => rmSync(cwd, { recursive: true, force: true }));
+	const settingsManager = SettingsManager.inMemory({ packages: [] });
+	const resourceLoader = new DefaultResourceLoader({
+		cwd, agentDir: cwd, settingsManager, noExtensions: true,
+		extensionFactories: [extension, createCodemodeExtension({ mode: "only" })],
+		noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+	});
+	await resourceLoader.reload();
+	const { session } = await createAgentSession({
+		cwd, agentDir: cwd, resourceLoader, settingsManager, sessionManager: SessionManager.inMemory(cwd), tools: ["+codemode"],
+	});
+	t.after(() => session.dispose());
+	assert.ok(session.getCallableToolNames().includes("read"));
+	assert.ok(!session.getCallableToolNames().includes("review"));
+	// Pi filters the active tool declarations just before sending them to the model.
+	const toolsAdded = session.agent.state.tools.map(({ name, description, parameters }) => ({ name, description, parameters }));
+	const [message] = await session.agent.transformContext!([
+		{ role: "system", content: "", toolsAdded, timestamp: Date.now() },
+	]);
+	assert.ok(message.role === "system");
+	const declared = new Set(message.toolsAdded?.map(tool => tool.name));
+	assert.ok(declared.has("codemode"));
+	assert.ok(declared.has("review"));
+	assert.ok(!declared.has("read"));
 });
 
 test("compact review parameters retain argument shapes and enforce limits before accessing Git", async () => {
