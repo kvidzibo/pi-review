@@ -79,6 +79,7 @@ export const thinkingLevels = ["off", "minimal", "low", "medium", "high", "xhigh
 export const summaryModes = ["compact", "detailed", "issues", "off"] as const;
 export const settingsSchema = Type.Object({
 	taskSummary: StringEnum(summaryModes),
+	statusIcon: Type.Optional(Type.Boolean()),
 	model: Type.Optional(Type.String({ pattern: "^[^/\\s]+/\\S+$" })),
 	thinking: Type.Optional(StringEnum(thinkingLevels)),
 	fullRounds: Type.Integer({ minimum: 1, maximum: 100 }),

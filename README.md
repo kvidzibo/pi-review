@@ -49,6 +49,14 @@ The `review` card shows the reviewer model and effective thinking level. While r
 
 Call `review` again after committing fixes. Requirements and focus are retained on the same branch. The reviewer independently reassesses previous findings, not earlier verdicts.
 
+### Review status
+
+Once a review starts in Pi’s terminal, a one-line status appears below the editor, just above the existing footer. Both the tool and `/review` show the current round, elapsed time and finding count here. When the review finishes, the row shows the latest result, number of attempts (including retries) and total recorded review time for that worktree’s current review cycle. A running review takes priority over a finished one. The row resets on session change or reload.
+
+In fullscreen mode, click anywhere on the status to see the reviewed worktree, live progress, findings, file locations and evidence. The view follows that attempt through completion. Use ↑/↓ or Page Up/Down to scroll and Esc to close it. Without mouse support, use `/pi-review` → **Review summary** in the reviewed worktree for the latest saved attempt.
+
+The default icon is the Nerd Fonts code-review bubble. If your terminal doesn’t support it, set `"statusIcon": false` in `review.json` to use `[review]` starting with the next review.
+
 ### After Pi finishes
 
 When Pi uses the review tool, a terminal notification shows one card per worktree once Pi finishes retries and queued follow-ups. The headline is the **latest review's verdict**, not approval of every range in the task. For multiple attempts, the card shows their count, total review time and the latest finding count. Earlier reviewer gaps remain unconfirmed unless a later review covers the same pinned base and head without reviewer gaps in the same cycle. Static exclusions such as binary files don't prevent a complete text review. Limits repeated on the latest range and inherited static exclusions appear as current limits, not new warnings.

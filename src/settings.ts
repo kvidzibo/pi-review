@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { DynamicBorder, ExtensionInputComponent, getSelectListTheme, getSettingsListTheme, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Container, fuzzyFilter, Input, SelectList, SettingsList, Spacer, Text, truncateToWidth, type SelectItem } from "@earendil-works/pi-tui";
 import { Value } from "typebox/value";
-import { reviewCard } from "./card.ts";
+import { reviewCard, type ReviewDisplay } from "./card.ts";
 import { worktree } from "./git.ts";
 import { atomic, history, plain, reportPath } from "./history.ts";
 import { defaults, settingsSchema, summaryModes, thinkingLevels, type Settings } from "./schema.ts";
@@ -11,7 +11,7 @@ import { defaults, settingsSchema, summaryModes, thinkingLevels, type Settings }
 export function parseSettings(raw: string): Settings {
 	const obj = JSON.parse(raw);
 	if (!obj || typeof obj !== "object" || Array.isArray(obj) || !Value.Check(settingsSchema, { ...defaults, ...obj })) {
-		throw new Error("Invalid review.json. Expected optional model (provider/id), thinking, fullRounds (1–100), mediumLimit (0–100), taskSummary (compact, detailed, issues, off).");
+		throw new Error("Invalid review.json. Expected optional model (provider/id), thinking, fullRounds (1–100), mediumLimit (0–100), taskSummary (compact, detailed, issues, off), statusIcon (boolean).");
 	}
 	return { ...defaults, ...obj };
 }
@@ -172,18 +172,26 @@ async function showSummary(ctx: ExtensionContext) {
 	if (existsSync(join(dir, ".lock"))) return ctx.ui.notify("Review in progress or stale lock. Try again when the review finishes.", "warning");
 	if (!run) return ctx.ui.notify("No reviews in this worktree. Run /review first.");
 
+	await showReview(ctx, { result: { ...run, report: reportPath(dir) }, durationMs: run.durationMs });
+}
+
+export async function showReview(ctx: ExtensionContext, view: { result: ReviewDisplay; durationMs?: number; cwd?: string }, overlay = false) {
 	await ctx.ui.custom<void>((tui, theme, keys, done) => {
-		const card = reviewCard({ ...run, report: reportPath(dir) }, theme, {
-			expanded: true, saved: true, outputPad: 1, key: "", durationMs: run.durationMs,
-		});
+		let cached: { result: ReviewDisplay; card: ReturnType<typeof reviewCard> } | undefined;
 		const back = `${keys.getKeys("tui.select.cancel").join("/")} to go back`;
 		let top = 0;
 		const page = () => Math.max(1, tui.terminal.rows - 6);
 		return {
 			capturesViewportInput: true,
-			invalidate: () => card.invalidate(),
+			invalidate: () => { cached = undefined; },
 			render(width) {
-				const lines = card.render(width);
+				const { result, cwd, durationMs } = view;
+				if (cached?.result !== result) {
+					cached = { result, card: reviewCard(result, theme, {
+						expanded: true, saved: result.status !== "running", outputPad: 1, key: "", durationMs, cwd,
+					}) };
+				}
+				const lines = cached.card.render(width);
 				const height = page();
 				top = Math.max(0, Math.min(top, lines.length - height));
 				const hint = lines.length > height ? `${top + 1}–${top + height}/${lines.length} · ↑↓ scroll · ${back}` : back;
@@ -199,7 +207,7 @@ async function showSummary(ctx: ExtensionContext) {
 				tui.requestRender();
 			},
 		};
-	}, { blocked: { kind: "question", message: "Review summary" } });
+	}, overlay ? { overlay: true, overlayOptions: { width: "96%" } } : { blocked: { kind: "question", message: "Review summary" } });
 }
 
 async function change(ctx: ExtensionContext, key: string, settings: Settings, raw: string): Promise<Settings | undefined> {

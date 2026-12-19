@@ -102,7 +102,9 @@ export function panel(theme: Theme, background: ThemeBg | "summary", pad: number
 
 interface CardOptions { expanded: boolean; outputPad: number; key: string; cwd?: string; durationMs?: number; saved?: boolean }
 
-export function reviewCard(r: CardResult | Progress, theme: Theme, options: CardOptions): Component {
+export type ReviewDisplay = CardResult | (Progress & { findings?: Result["findings"] });
+
+export function reviewCard(r: ReviewDisplay, theme: Theme, options: CardOptions): Component {
 	const bg = options.saved ? "summary" : r.status === "running" ? "toolPendingBg"
 		: r.status !== "completed" || r.outcome === "failed" ? "toolErrorBg"
 		: r.outcome === "clean" ? "toolSuccessBg" : "toolPendingBg";
@@ -145,7 +147,10 @@ export function reviewCard(r: CardResult | Progress, theme: Theme, options: Card
 		if (r.thinking) metadata.push(`thinking: ${plain(r.thinking)}`);
 		fields(metadata.map(muted), r.status !== "running" && r.outcome === "clean" ? muted("No findings") : "");
 		if (cwd) lines.push(muted(plain(cwd)));
-		if (r.status === "running") return lines;
+		if (r.status === "running") {
+			if (expanded && r.findings?.length) lines.push("", ...findingRows(r.findings, theme, width, true));
+			return lines;
+		}
 
 		if (expanded || r.status !== "completed") lines.push("", theme.fg("text", plain(r.summary)));
 		if (r.findings.length) lines.push("", ...findingRows(r.findings.slice(0, expanded ? undefined : 4), theme, width, expanded));
@@ -157,7 +162,7 @@ export function reviewCard(r: CardResult | Progress, theme: Theme, options: Card
 			row(theme.fg("text", findingCount(r.findings.length)) + nextStep(r, theme), hint);
 		}
 		if (expanded) {
-			lines.push("", muted("Report  ") + theme.fg("text", plain(r.report)));
+			if (r.report) lines.push("", muted("Report  ") + theme.fg("text", plain(r.report)));
 			if (r.sessionId) lines.push(muted("Resume  ") + theme.fg("text", `pi --session ${plain(r.sessionId)}`));
 		}
 		return lines;
