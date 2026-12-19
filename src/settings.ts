@@ -159,8 +159,12 @@ function pick(ctx: ExtensionContext, key: "model" | "thinking", current?: string
 }
 
 async function showSummary(ctx: ExtensionContext) {
-	const { dir } = await worktree(ctx.cwd);
-	const run = history(dir).at(-1);
+	const tree = await worktree(ctx.cwd).catch(() => undefined);
+	if (!tree) return ctx.ui.notify("Could not find a Git worktree. Open /pi-review in the reviewed repository.", "warning");
+	const { dir } = tree;
+	let run;
+	try { run = history(dir).at(-1); }
+	catch { return ctx.ui.notify(`Could not read review history. Check ${plain(join(dir, "history.json"))}.`, "error"); }
 	// A live review checkpoints a failed run until it finishes.
 	if (existsSync(join(dir, ".lock"))) return ctx.ui.notify("Review in progress or stale lock. Try again when the review finishes.", "warning");
 	if (!run) return ctx.ui.notify("No reviews in this worktree. Run /review first.");

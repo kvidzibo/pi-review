@@ -62,6 +62,26 @@ function setup(t: TestContext, models = [{ provider: "one", id: "reviewer" }, { 
 	return { dir, path, ui, run, screens, errors, read: () => readSettings(path) };
 }
 
+test("unavailable review history leaves the settings menu open", async t => {
+	const { dir, run, ui, screens } = setup(t);
+	const notices: string[] = [];
+	ui.notify = message => notices.push(message);
+	const summary = [..."summary", enter];
+	await run(summary, [esc]);
+	assert.match(notices[0], /Git worktree/);
+	assert.match(screens.at(-1)!, /→ Review summary/);
+
+	execFileSync("git", ["init", "-q"], { cwd: dir });
+	const tree = await worktree(dir);
+	mkdirSync(tree.dir);
+	const path = join(tree.dir, "history.json");
+	writeFileSync(path, "broken");
+	await run(summary, [esc]);
+	assert.match(notices[1], /Could not read review history/);
+	assert.match(screens.at(-1)!, /→ Review summary/);
+	assert.equal(readFileSync(path, "utf8"), "broken");
+});
+
 test("review summary reads the latest worktree attempt, scrolls and returns without saving", async t => {
 	const { dir, path, run, ui, screens } = setup(t);
 	execFileSync("git", ["init", "-q"], { cwd: dir });
