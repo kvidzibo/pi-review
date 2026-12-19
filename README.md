@@ -45,6 +45,17 @@ In Pi’s terminal, the `review` card shows the reviewer model and effective thi
 
 Call `review` again after committing fixes. Requirements and focus are retained on the same branch. The reviewer independently reassesses previous findings, not earlier verdicts.
 
+### After Pi finishes
+
+When Pi uses the review tool, a terminal notification summarizes the rounds from that task once Pi finishes retries and queued follow-ups. It groups results by worktree and review cycle. The notification adds nothing to model context and doesn't run another review. The tool still returns its normal result to Pi. Manual `/review` commands don't trigger a second notification.
+
+Choose **After task** in `/pi-review` or set `taskSummary` in `review.json`:
+
+- `compact` (default): final verdict, round history and a short summary with up to three finding titles. After a clean full review, it highlights earlier findings not reported again. This isn't proof of a fix.
+- `detailed`: each round's summary, findings, evidence and limits, plus the report path.
+- `issues`: compact summary only for cycles ending with findings, coverage limits, failure or cancellation.
+- `off`: no automatic summary. Inline cards and the saved **Review summary** remain available.
+
 ## Policy
 
 - Any finding means `changes_required` on a completed review. One critical or high, or more than two mediums, requires re-review. Lows never trigger it. Address all findings even if `rereview` is false.
@@ -60,7 +71,8 @@ Defaults use Pi's current model and thinking level (clamped to supported levels)
   "model": "provider/model-id",
   "thinking": "high",
   "fullRounds": 9,
-  "mediumLimit": 2
+  "mediumLimit": 2,
+  "taskSummary": "compact"
 }
 ```
 

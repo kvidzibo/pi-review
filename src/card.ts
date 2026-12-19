@@ -7,12 +7,16 @@ const severityColors: Record<Issue["severity"], ThemeColor> = {
 	critical: "error", high: "error", medium: "warning", low: "accent",
 };
 
+export function verdictLabel(r: Result) {
+	if (r.status === "cancelled") return "× Cancelled";
+	if (r.status === "failed" || r.outcome === "failed") return "× Failed";
+	if (r.outcome === "clean") return "✓ Clean";
+	return r.outcome === "incomplete" ? "! Incomplete" : "! Changes required";
+}
+
 function verdict(r: Result, theme: Theme) {
-	if (r.status !== "completed" || r.outcome === "failed") {
-		return theme.style(r.status === "cancelled" ? "× Cancelled" : "× Failed", { fg: "error", bold: true });
-	}
-	if (r.outcome === "clean") return theme.style("✓ Clean", { fg: "success", bold: true });
-	return theme.style(r.outcome === "incomplete" ? "! Incomplete" : "! Changes required", { fg: "warning", bold: true });
+	const fg = r.status !== "completed" || r.outcome === "failed" ? "error" : r.outcome === "clean" ? "success" : "warning";
+	return theme.style(verdictLabel(r), { fg, bold: true });
 }
 
 export function findingCount(n: number) {

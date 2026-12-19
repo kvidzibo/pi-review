@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { DefaultResourceLoader, SettingsManager, Theme } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences, visibleWidth, type Component } from "@earendil-works/pi-tui";
@@ -71,7 +71,7 @@ test("/pi-review and /review settings retain the raw editor in RPC mode", async 
 	} };
 	await commands["pi-review"].handler("", ctx);
 	await commands.review.handler("settings", ctx);
-	assert.deepEqual(JSON.parse(edits[0]), { fullRounds: 9, mediumLimit: 2 });
+	assert.deepEqual(JSON.parse(edits[0]), { fullRounds: 9, mediumLimit: 2, taskSummary: "compact" });
 	assert.equal(JSON.parse(edits[1]).thinking, "low");
 	assert.equal(readFileSync(join(agentDir, "review.json"), "utf8"), edits[1]);
 	assert.deepEqual(notices, [`Saved ${join(agentDir, "review.json")}`]);
@@ -79,7 +79,7 @@ test("/pi-review and /review settings retain the raw editor in RPC mode", async 
 
 test("settings are strict, optional, and cannot inject custom tools", () => {
 	assert.equal(parseSettings('{"model":"test/reviewer","thinking":"high"}').fullRounds, 9);
-	for (const bad of [{ model: "oops" }, { tools: ["bash"] }, { mediumLimit: -1 }, { thinking: "oops" }]) {
+	for (const bad of [{ model: "oops" }, { tools: ["bash"] }, { mediumLimit: -1 }, { thinking: "oops" }, { taskSummary: "always" }]) {
 		assert.throws(() => parseSettings(JSON.stringify(bad)));
 	}
 });
@@ -182,7 +182,7 @@ function call(name: string, args: object) {
 	return { type: "toolCall", name, id: `call-${name}`, arguments: args };
 }
 
-test("registered review tool executes a fresh read-only model loop and rejects false completion", async t => {
+function featureRepo(t: TestContext) {
 	const cwd = mkdtempSync(join(tmpdir(), "pi-review-loop-"));
 	const old = process.env.PI_CODING_AGENT_DIR;
 	process.env.PI_CODING_AGENT_DIR = cwd;
@@ -196,6 +196,91 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	git("checkout", "-qb", "feature");
 	writeFileSync(join(cwd, "code"), "feature text\n");
 	git("add", "code"); git("commit", "-qm", "add code");
+	return { cwd, git };
+}
+
+test("only current task review results reach the terminal once at settlement", async t => {
+	const { cwd, git } = featureRepo(t);
+	const tools: Record<string, any> = {}, commands: Record<string, any> = {}, events: Record<string, any> = {};
+	extension({
+		registerTool(tool: any) { tools[tool.name] = tool; },
+		registerCommand(name: string, command: any) { commands[name] = command; },
+		on(event: string, handler: any) { events[event] = handler; },
+		appendUsage() {},
+	} as any);
+	const notices: string[] = [];
+	const answers: ReturnType<typeof call>[] = [];
+	const ctx = {
+		cwd, mode: "tui", ui: { notify: (message: string) => notices.push(message), setStatus() {} },
+		model: { provider: "fake", id: "test", reasoning: false },
+		modelRegistry: { streamSimple: () => ({ result: async () => ({
+			role: "assistant", content: answers.splice(0, 1), stopReason: "toolUse",
+		}) }) },
+	};
+	const issue = call("log_an_issue", { title: "Expiry\ncheck", severity: "high", evidence: "No timeout" });
+	const finish = (summary: string, count = 0, limits: string[] = []) => call("finish_review", { count, summary, limits });
+	const run = async (...calls: typeof answers) => {
+		answers.push(...calls);
+		return tools.review.execute("id", {}, undefined, undefined, ctx);
+	};
+	const mode = (taskSummary: string) => writeFileSync(join(cwd, "review.json"), JSON.stringify({ taskSummary }));
+	const settle = () => events.agent_settled({}, ctx);
+	await run(issue, finish("Original", 1));
+	await events.agent_end?.({}, ctx);
+	const clean = await run(finish("Checked again"));
+	assert.doesNotMatch(JSON.stringify(clean), /Review summary|Original|Expiry/);
+	assert.deepEqual(notices, []);
+	await settle();
+	await settle();
+	assert.equal(notices.length, 1);
+	assert.match(notices[0], /Review summary · ✓ Clean.*Round 1: 1 finding → Round 2: ✓ Clean.*Checked again.*Not reported again: R1-F1 Expiry check/s);
+	assert.doesNotMatch(notices[0], /No timeout/);
+
+	mode("detailed");
+	await run(issue, finish("Third", 1));
+	await run(finish("Limited", 0, ["Coverage gap"]));
+	await settle();
+	assert.match(notices[1], /Incomplete.*Round 3.*No timeout.*Round 4.*Limit: Coverage gap.*comment.md/s);
+	assert.doesNotMatch(notices[1], /Original|Not reported again/);
+
+	mode("issues");
+	await run(issue, finish("Old cycle", 1));
+	git("checkout", "-qb", "other");
+	await run(finish("New cycle"));
+	await settle();
+	assert.match(notices[2], /Changes required.*Old cycle/s);
+	assert.doesNotMatch(notices[2], /New cycle/);
+	await run(finish("Clean"));
+	await settle();
+	mode("off");
+	await run(issue, finish("Hidden", 1));
+	await settle();
+	mode("compact");
+	ctx.mode = "rpc";
+	await run(finish("Noninteractive"));
+	await settle();
+	ctx.mode = "tui";
+	await settle();
+	assert.equal(notices.length, 3);
+
+	answers.push(finish("Manual"));
+	await commands.review.handler("", ctx);
+	await settle();
+	assert.equal(notices.length, 4);
+	assert.match(notices[3], /Manual/);
+	assert.doesNotMatch(notices[3], /Review summary/);
+
+	mode("issues");
+	await run(finish("Partial", 0, ["Missing file"]));
+	await settle();
+	assert.match(notices[4], /Incomplete.*Limit: Missing file/s);
+	await run();
+	await settle();
+	assert.match(notices[5], /Failed.*Review failed/s);
+});
+
+test("registered review tool executes a fresh read-only model loop and rejects false completion", async t => {
+	const { cwd } = featureRepo(t);
 	let accounted = 0;
 	const tools: Record<string, any> = {};
 	extension({ registerTool(tool: any) { tools[tool.name] = tool; }, on() {}, registerCommand() {}, appendUsage() { accounted++; } } as any);
