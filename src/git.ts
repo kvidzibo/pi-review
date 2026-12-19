@@ -47,85 +47,27 @@ export async function ancestor(cwd: string, old: string, head: string) {
 	return (await git(cwd, ["merge-base", old, head], true)).trim() === old;
 }
 
-// With -z, a rename/copy has an empty path followed by two separate path records.
-function binaryPaths(records: string[], start: number) {
-	const paths = new Set<string>();
-	for (let i = start; i < records.length - 1; i++) {
-		const stat = records[i];
-		const path = stat.replace(/^[^\t]+\t[^\t]+\t/, "");
-		const names = path ? [path] : records.slice(i + 1, i + 3);
-		if (!path) i += 2;
-		if (stat.startsWith("-\t-\t")) for (const name of names) paths.add(name);
-	}
-	return [...paths];
-}
-
-// Git reports -diff exactly like a binary. Only exempt explicitly generated text,
-// checking both pinned trees so a replacement or deletion cannot hide binary data.
-async function generatedText(cwd: string, base: string, head: string, paths: string[]) {
-	if (paths.some(path => path.includes("\uFFFD"))) return false;
-	const unchecked = new Set(paths);
-	const blobs = new Set<string>();
-	try {
-		for (const sha of [base, head]) {
-			const tree = await git(cwd, ["--literal-pathspecs", "ls-tree", "-z", sha, "--", ...paths]);
-			const entries = tree.split("\0").filter(Boolean);
-			if (!entries.length) continue;
-			const names = entries.map(entry => entry.slice(entry.indexOf("\t") + 1));
-			const attrs = await git(cwd, ["check-attr", "-z", `--source=${sha}`, "linguist-generated", "diff", "--", ...names]);
-			if (attrs !== names.map(name => `${name}\0linguist-generated\0true\0${name}\0diff\0unset\0`).join("")) return false;
-			for (const entry of entries) {
-				const blob = /^100(?:644|755) blob ([0-9a-f]+)\t/.exec(entry);
-				if (!blob) return false;
-				blobs.add(blob[1]);
-			}
-			for (const name of names) unchecked.delete(name);
-		}
-		if (unchecked.size) return false;
-		for (const blob of blobs) {
-			const content = await git(cwd, ["cat-file", "blob", blob]);
-			if (/[\0-\x08\x0b\x0e-\x1f\uFFFD]/.test(content)) return false;
-		}
-		return true;
-	} catch {
-		// Unsupported check-attr --source, oversized blobs or other inspection failures.
-		return false;
-	}
-}
-
 // Use the same committed attributes across discovery and later pages on Git versions with attr.tree.
 function diffArgs(head: string) {
 	return ["-c", `attr.tree=${head}`, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv",
 		"--no-color", "--ignore-submodules=none", "--submodule=short"];
 }
 
-// Collect paths and manual exclusions without building the patch. Raw records precede numstat.
+// With -z, status and paths are separate records, including both sides of a rename.
 async function changes(cwd: string, base: string, head: string) {
-	const stats = await git(cwd, [...diffArgs(head), "--raw", "--numstat", "-z", base, head, "--"]);
+	const stats = await git(cwd, [...diffArgs(head), "--name-status", "-z", base, head, "--"]);
 	if (!stats) throw new Error("No committed changes in the selected range.");
 	const records = stats.split("\0");
 	const paths = new Set<string>();
-	let submodule = false;
-	let i = 0;
-	while (records[i]?.startsWith(":")) {
-		const meta = records[i++];
-		if (/^:(?:160000 |\d+ 160000 )/.test(meta)) submodule = true;
-		if (/ [RC]/.test(meta)) {
-			// A path-scoped diff sees a rename as a deletion and an addition. Copy sources needn't change.
-			if (/ R/.test(meta)) paths.add(records[i]);
-			i++;
-		}
+	for (let i = 0; i < records.length - 1;) {
+		const status = records[i++];
+		// A path-scoped diff sees a rename as a deletion and an addition. Copy sources needn't change.
+		if (status.startsWith("R")) paths.add(records[i++]);
+		else if (status.startsWith("C")) i++;
 		paths.add(records[i++]);
 	}
-	const binary = binaryPaths(records, i);
-	const limits: string[] = [];
-	if (binary.length && !await generatedText(cwd, base, head, binary)) limits.push("Binary changes cannot be reviewed as text.");
-	if (submodule) limits.push("Submodule contents not inspected.");
-	if (stats.includes("\uFFFD")) limits.push(encodingLimit);
-	return { paths, limits };
+	return paths;
 }
-
-const encodingLimit = "Diff may contain non-UTF-8 data.";
 
 // Do not consult the filesystem, follow symlinks, or expose arbitrary revisions.
 function relativePath(path: string) {
@@ -137,9 +79,8 @@ function scope(path = ".") {
 }
 
 // Only the host supplies revisions and flags. Paths stay literal even when they look like options or pathspecs.
-export async function gitInspector(cwd: string, base: string, head: string, inherited: string[] = []) {
-	const { paths: remaining, limits } = await changes(cwd, base, head);
-	const manualLimits = [...new Set([...inherited, ...limits])];
+export async function gitInspector(cwd: string, base: string, head: string) {
+	const remaining = await changes(cwd, base, head);
 	const nextPage = new Map<string, number>();
 	async function inspect(query: {
 		operation: "changes" | "diff" | "log" | "blame"; path?: string; context?: number; start?: number; page?: number;
@@ -157,7 +98,6 @@ export async function gitInspector(cwd: string, base: string, head: string, inhe
 				const args = [...diffArgs(head), ...format, base, head, "--", ...filter];
 				const { text, more } = await gitPage(cwd, args, page);
 				if (diff && text) {
-					if (text.includes("\uFFFD") && !manualLimits.includes(encodingLimit)) manualLimits.push(encodingLimit);
 					// Only consecutive pages of the same diff count as complete.
 					const key = JSON.stringify([path, context]);
 					if (page === (nextPage.get(key) ?? 1)) {
@@ -183,7 +123,7 @@ export async function gitInspector(cwd: string, base: string, head: string, inhe
 			default: throw new Error("Unknown Git operation.");
 		}
 	}
-	return { inspect, remaining, manualLimits };
+	return { inspect, remaining };
 }
 
 // Stream past earlier pages rather than buffering a potentially very large patch.

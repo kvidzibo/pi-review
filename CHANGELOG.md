@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep verdicts tied to the pinned commits even if refs move. Let reviewers assess binary, submodule and encoding gaps instead of automatically marking reviews incomplete.
+
 - Add an opt-in **Bash only** setting in `/pi-review` that replaces all reviewer tools with Pi’s Bash tool and accepts findings in a final JSON report.
 
 - Bundle an optional Pi Review Icons font and Kitty mapping for a larger code-review bubble in the existing footer row.
@@ -18,8 +20,6 @@
 - Show remaining paths after each diff and require a separate reason for any skipped diffs, even when other coverage limits are reported.
 
 - Start reviews with the worktree path and pinned range instead of sending a patch up front. The read-only `git` tool lists changes, pages through diffs and provides commit subjects and line attribution. Remove the 384 KiB patch cutoff and check for missed diffs before accepting a complete review.
-
-- Keep Git notices for generated text marked `linguist-generated=true -diff` without reporting a binary coverage limit.
 
 - Replace the reviewer’s `search` tool with `grep` (regex by default, `literal: true` for substrings). Add `find` and `ls` for file discovery at either pinned commit.
 

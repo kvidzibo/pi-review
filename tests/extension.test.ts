@@ -65,7 +65,8 @@ for (const mode of ["on", "only"] as const) test(`codemode ${mode}: review stays
 	assert.equal(declared.has("read"), mode === "on");
 });
 
-test("compact review parameters retain argument shapes and enforce limits before accessing Git", async () => {
+test("compact review parameters retain argument shapes and enforce limits before accessing Git", async t => {
+	isolatedAgentDir(t); // User Bash-only settings would bypass custom inspection validation.
 	const tools: Record<string, any> = {};
 	extension({ registerTool(tool: any) { tools[tool.name] = tool; }, on() {}, registerCommand() {} } as any);
 	const { name, description, parameters, promptSnippet, promptGuidelines } = tools.review;
@@ -346,7 +347,7 @@ function call(name: string, args: object) {
 	return { type: "toolCall", name, id: `call-${name}`, arguments: args };
 }
 
-function featureRepo(t: TestContext) {
+function isolatedAgentDir(t: TestContext) {
 	const cwd = mkdtempSync(join(tmpdir(), "pi-review-loop-"));
 	const old = process.env.PI_CODING_AGENT_DIR;
 	process.env.PI_CODING_AGENT_DIR = cwd;
@@ -354,6 +355,11 @@ function featureRepo(t: TestContext) {
 		if (old) process.env.PI_CODING_AGENT_DIR = old; else delete process.env.PI_CODING_AGENT_DIR;
 		rmSync(cwd, { recursive: true, force: true });
 	});
+	return cwd;
+}
+
+function featureRepo(t: TestContext) {
+	const cwd = isolatedAgentDir(t);
 	const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgSign=false", ...args], { cwd });
 	git("init", "-q", "-b", "main");
 	git("commit", "--allow-empty", "-qm", "initial");
@@ -700,15 +706,15 @@ test("only current task review results reach the terminal once at settlement", a
 	writeFileSync(join(cwd, "icon"), Buffer.from([0, 1, 2, 255]));
 	git("add", "icon"); git("commit", "-qm", "binary");
 	await run(call("finish_review", { summary: "Partial", count: 0, limits: ["Read error"], blocked: false }));
-	await run(finish("Checked text"));
+	await run(finish("Checked icon"));
 	writeFileSync(join(cwd, "code"), "fix\n");
 	git("commit", "-qam", "fix");
 	const fix = await run(finish("Checked fix"));
 	assert.equal(fix.details.scope, "fix");
 	await settle();
-	assert.match(notices[8], /Incomplete.*Checked fix.*Limit: Binary.*Earlier limit \(Round \d+\): Read error/s);
-	assert.equal(notices[8].match(/Binary changes/g)?.length, 1);
-	assert.doesNotMatch(notices[8], /resolution unconfirmed/);
+	assert.equal(fix.details.outcome, "clean");
+	assert.deepEqual(fix.details.limits, []);
+	assert.equal(notices.length, 8); // Issues-only mode: the earlier gap was covered on the same pinned range.
 });
 
 test("diff pages report outstanding paths and other limits cannot hide missing diffs", async t => {
