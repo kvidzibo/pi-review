@@ -116,7 +116,7 @@ test("review renderer adapts to terminal width, expansion and review policy", ()
 	assert.doesNotMatch(wide, /test\/model ·|thinking:/);
 	const details = {
 		status: "running", round: 3, scope: "fix", head: result.head, model: "local-review/gpt-6.3-astra",
-		thinking: "xhigh", count: 0, elapsed: "1m 21s",
+		thinking: "xhigh", count: 0, toolCalls: 12, elapsed: "1m 21s",
 	};
 	const startup = { ...renderContext, args: { cwd: "worktree" }, state: {}, isPartial: true, executionStarted: true };
 	const header = tool.renderCall(startup.args, theme, startup);
@@ -131,10 +131,11 @@ test("review renderer adapts to terminal width, expansion and review policy", ()
 	const live = tool.renderResult({ details, content: [] }, { isPartial: true }, theme, renderContext);
 	const progress = view(live, 80);
 	assert.equal(progress.split("\n").length, 3);
-	assert.match(progress, /╭─ Review · Running · 1m 21s .*Round 3 · fix ─╮/);
+	assert.match(progress, /╭─ Review · Running · 1m 21s · 12 tool calls .*Round 3 · fix ─╮/);
 	assert.match(progress, /bbbbbbbbbb · local-review\/gpt-6.3-astra · thinking: xhigh +0 findings/);
 	assert.doesNotMatch(progress, /Clean|No findings|Re-review|details/);
-	assert.match(view(live, 55), /gpt-6.3-astra +│\s+│ +thinking: xhigh +0 findings/);
+	assert.match(view(live, 55), /12 tool calls\s+Round 3 · fix/);
+	assert.match(view(live, 68), /gpt-6.3-astra +│\s+│ +thinking: xhigh +0 findings/);
 	for (const width of [1, 8, 22, 38, 55, 80, 120]) {
 		for (const line of live.render(width)) assert.ok(visibleWidth(line) <= width);
 	}
@@ -315,16 +316,21 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	const execute = (signal?: AbortSignal) => tools.review.execute("id", { cwd }, signal,
 		(update: typeof updates[number]) => updates.push(update), ctx);
 	const res = await execute();
-	assert.equal(updates.length, 3); // Initial progress, timer tick, logged finding.
+	// The timer and finding refresh don't count as calls. A batch counts per call.
+	assert.deepEqual(updates.map(u => u.content[0].text.match(/\d+ tool calls?/)?.[0]), [
+		"0 tool calls", "0 tool calls", "1 tool call", "2 tool calls", "3 tool calls", "3 tool calls", "4 tool calls",
+	]);
 	assert.match(updates[1].content[0].text, /0 findings · .*s elapsed/);
-	assert.match(updates[2].content[0].text, /1 finding · .*s elapsed/);
+	assert.match(updates[5].content[0].text, /1 finding · .*s elapsed/);
 	const view = (output: unknown, isPartial = false) => tools.review.renderResult(output, { expanded: false, isPartial }, theme, renderContext)
 		.render(80).map(stripTerminalSequences).join("\n");
 	assert.match(view(updates[1], true), /fake\/test · thinking: high +0 findings/);
-	assert.match(view(updates[2], true), /fake\/test · thinking: high +1 finding /);
+	assert.match(view(updates[2], true), / · 1 tool call /);
+	assert.match(view(updates[5], true), /3 tool calls.*\n.*fake\/test · thinking: high +1 finding /);
+	assert.doesNotMatch(view(res), /tool call/);
 	assert.match(view(res), /fake\/test · thinking: high/);
 	t.mock.timers.tick(2000);
-	assert.equal(updates.length, 3);
+	assert.equal(updates.length, 7);
 	assert.equal(res.isError, false, res.details.summary);
 	assert.equal(accounted, 3);
 	assert.deepEqual(levels, ["high", "high", "high"]);
@@ -374,6 +380,7 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	const recovered = await execute();
 	assert.equal(recovered.isError, false, recovered.details.summary);
 	assert.match(view(updates.at(-1), true), /fake\/test · thinking: off/);
+	assert.match(view(updates.at(-1), true), /6 tool calls/);
 	assert.match(view(recovered), /fake\/test · thinking: off/);
 	assert.equal(recovered.details.findings.length, 1);
 	assert.notEqual(recovered.details.sessionId, id);
