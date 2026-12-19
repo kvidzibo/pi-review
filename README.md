@@ -94,9 +94,15 @@ Use a real provider/model available in Pi. Thinking levels: `off`, `minimal`, `l
 
 ## Data and limits
 
-The selected provider receives the patch, requirements, focus, previous findings and requested committed source excerpts. Only review repositories you trust and are authorized to share with that provider.
+The selected provider receives the patch, requirements, focus, previous findings and requested committed source excerpts, commit subjects and line attribution. Only review repositories you trust and are authorized to share with that provider.
 
 At either pinned commit (default head), the reviewer can read files (`read_file`), search text with `grep` (POSIX extended regex by default, or `literal: true` for a substring), find files recursively by glob (`find`) and list a directory (`ls`). `grep`, `find` and `ls` accept a repository-relative path. Both `grep` modes support `ignoreCase: true`. `find` matches basenames unless the glob contains `/`, in which case it matches paths relative to the selected directory. Use simple globs like `*.ts` or `src/**/*.ts` (at most four stars, no braces or extglobs, explicit leading dots).
+
+The reviewer also has a read-only `git` tool for follow-up questions about the supplied patch. The host fixes the range to the current review’s base and head, including in fix-only rounds. Paths are literal and repository-relative. No raw commands, flags or revisions are accepted.
+
+- `diff`: show changes at a path with 0–200 lines of context (default 3).
+- `log`: list commit hashes and subjects in `base..head`, optionally filtered by path.
+- `blame`: show up to 200 lines of a head file from a starting line (default 1). Blank hashes mark history boundaries. Author names and timestamps are omitted.
 
 The reviewer records findings with `log_an_issue` and ends with `finish_review`. It has no shell, write tools, parent tools, extensions or delegation. **Static review only:** the parent owns testing and integration. The extension itself runs local Git commands and is not a sandbox.
 

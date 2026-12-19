@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { Value } from "typebox/value";
-import { commit, defaultTarget, grep, inspectionLimit, listTree, readBlob, worktree } from "../src/git.ts";
+import { commit, defaultTarget, grep, inspectGit, inspectionLimit, listTree, readBlob, worktree } from "../src/git.ts";
 import { history, locked } from "../src/history.ts";
 import { review, type Reviewer } from "../src/review.ts";
 import { defaults, result, type Issue, type Input } from "../src/schema.ts";
@@ -49,6 +49,41 @@ test("review is pinned to commits, not working files, even during changes", asyn
 	assert.equal(r.outcome, "incomplete", r.summary);
 	assert.equal(r.rereview, true);
 	assert.match(r.limits.join(""), /changed/);
+});
+
+test("reviewer Git stays within the pinned range, including when HEAD moves", async t => {
+	const { git, cwd, change } = await fixture(t);
+	const base = change("first\nold\nlast");
+	const updated = change("first\nnew\nlast");
+	writeFileSync(join(cwd, "--stat"), "option-like name\n");
+	git("add", "--", "--stat");
+	git("commit", "-qm", "Add another file");
+	const head = git("rev-parse", "HEAD");
+	change("later commit");
+	writeFileSync(join(cwd, "code"), "dirty\n");
+	git("config", "blame.ignoreRevsFile", "missing");
+	git("config", "blame.coloring", "highlightRecent");
+	const inspect = (query: Parameters<typeof inspectGit>[3]) => inspectGit(cwd, base, head, query);
+
+	const diff = await inspect({ operation: "diff", path: "code", context: 0 });
+	assert.match(diff, /-old\n\+new/);
+	assert.doesNotMatch(diff, /\n first|\n last|later commit|dirty|option-like/);
+	assert.match(await inspect({ operation: "diff", path: "code", context: 1 }), / first\n-old\n\+new\n last/);
+	assert.match(await inspect({ operation: "diff", path: "--stat" }), /\+option-like name/);
+	assert.equal(await inspect({ operation: "diff", path: ":(exclude)code" }), "No changes");
+
+	const log = await inspect({ operation: "log" });
+	assert.match(log, /^[a-f0-9]+ Add another file\n[a-f0-9]+ Change code\n$/);
+	assert.match(await inspect({ operation: "log", path: "code" }), /^[a-f0-9]+ Change code\n$/);
+	assert.equal(await inspect({ operation: "log", path: "*" }), "No commits");
+	const blame = await inspect({ operation: "blame", path: "code", start: 2 });
+	assert.ok(blame.startsWith(updated.slice(0, 7)));
+	assert.match(blame, /^[a-f0-9]+ +2\) new\n +3\) last\n$/);
+	assert.match(await inspect({ operation: "blame", path: "--stat" }), /1\) option-like name/);
+	for (const operation of ["diff", "log", "blame"] as const) {
+		await assert.rejects(inspect({ operation, path: "../code" }));
+		await assert.rejects(inspect({ operation, path: "/code" }));
+	}
 });
 
 test("discovery and grep inspect only the requested committed tree", async t => {

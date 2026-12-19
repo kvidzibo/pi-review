@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Give the reviewer a read-only `git` tool for path diffs, commit subjects and line attribution within the pinned review range.
+
 - Keep Git notices for generated text marked `linguist-generated=true -diff` without reporting a binary coverage limit.
 
 - Replace the reviewer’s `search` tool with `grep` (regex by default, `literal: true` for substrings). Add `find` and `ls` for file discovery at either pinned commit.

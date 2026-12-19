@@ -462,7 +462,7 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	assert.match(stripTerminalSequences(notices[1]), /\[review history\].*R1-F1.*pi --session/s);
 	const expanded = tools.review.renderResult(res, { expanded: true }, theme, renderContext);
 	assert.ok(expanded.render(100).join("").includes(`pi --session ${id}`));
-	assert.deepEqual(transcripts[0].tools?.map(t => t.name), ["read_file", "grep", "find", "ls", "log_an_issue", "finish_review"]);
+	assert.deepEqual(transcripts[0].tools?.map(t => t.name), ["read_file", "grep", "find", "ls", "git", "log_an_issue", "finish_review"]);
 	assert.deepEqual(res.details.limits, []);
 	assert.match(JSON.stringify(transcripts[1].messages.at(-1)), /code:1:feature text/);
 	const component = tools.review.renderResult(res, { expanded: false }, theme, renderContext);
@@ -507,6 +507,19 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	assert.deepEqual(discovery.map(m => m.role === "toolResult" && m.isError), [false, false, false, true]);
 	assert.deepEqual(discovery.slice(0, 3).map(m => m.role === "toolResult" && m.content[0].type === "text" && m.content[0].text),
 		["Empty directory", "code", "code:1:feature text\n"]);
+	answers.push([call("git", { operation: "diff", path: "code", context: 0 }), call("git", { operation: "log" }),
+		call("git", { operation: "blame", path: "code" })],
+		[call("git", { operation: "push" }), call("git", { operation: "log", args: ["--all"] }),
+			call("git", { operation: "diff" }), call("git", { operation: "blame", path: "code", start: 0 }),
+			call("git", { operation: "diff", path: "code", context: 201 })],
+		[call("finish_review", { count: 0, summary: "Inspected history", limits: [] })]);
+	assert.equal((await execute()).isError, false);
+	const inspected = transcripts.at(-2)!.messages.slice(-3);
+	assert.deepEqual(inspected.map(m => m.role === "toolResult" && m.isError), [false, false, false]);
+	assert.match(JSON.stringify(inspected[0]), /\+feature text/);
+	assert.match(JSON.stringify(inspected[1]), /add code/);
+	assert.match(JSON.stringify(inspected[2]), /1\) feature text/);
+	assert.ok(transcripts.at(-1)!.messages.slice(-5).every(m => m.role === "toolResult" && m.isError));
 	for (const bad of [[], [call("bash", {})], [finish]]) {
 		const before = transcripts.length;
 		answers.push(...Array.from({ length: bad.length ? 6 : 1 }, () => bad));

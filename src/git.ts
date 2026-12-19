@@ -94,12 +94,13 @@ async function generatedText(cwd: string, base: string, head: string, paths: str
 	}
 }
 
+const diffArgs = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=none", "--submodule=short"];
+
 export async function patch(cwd: string, base: string, head: string) {
-	const args = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=none", "--submodule=short"];
-	const diff = await git(cwd, [...args, "--patch", base, head, "--"]);
+	const diff = await git(cwd, [...diffArgs, "--patch", base, head, "--"]);
 	if (!diff) throw new Error("No committed changes in the selected range.");
 	if (Buffer.byteLength(diff) > 384 * 1024) throw new Error("Diff exceeds 384 KiB. No partial diff was sent.");
-	const paths = binaryPaths(await git(cwd, [...args, "--numstat", "-z", base, head, "--"]));
+	const paths = binaryPaths(await git(cwd, [...diffArgs, "--numstat", "-z", base, head, "--"]));
 	const limits: string[] = [];
 	if (paths.length && !await generatedText(cwd, base, head, paths)) limits.push("Binary changes cannot be reviewed as text.");
 	if (/^[+-]Subproject commit /m.test(diff)) limits.push("Submodule contents not inspected.");
@@ -114,6 +115,31 @@ function relativePath(path: string) {
 }
 function scope(path = ".") {
 	return path === "." || path === "./" ? "" : relativePath(path.replace(/^\.\//, "").replace(/\/$/, ""));
+}
+
+// Only the host supplies revisions and flags. Paths are literal, even when they look like Git options or pathspecs.
+export async function inspectGit(cwd: string, base: string, head: string, query: {
+	operation: "diff" | "log" | "blame"; path?: string; context?: number; start?: number;
+}) {
+	const range = `${base}..${head}`;
+	const path = query.path && relativePath(query.path);
+	switch (query.operation) {
+		case "diff":
+			if (!path) throw new Error("Diff requires a path.");
+			return await git(cwd, ["--literal-pathspecs", ...diffArgs, "--patch", `--unified=${query.context ?? 3}`, base, head, "--", path]) || "No changes";
+		case "log":
+			return await git(cwd, ["--literal-pathspecs", "log", "--no-patch", "--no-ext-diff", "--no-textconv", "--no-show-signature",
+				"--no-notes", "--no-decorate", "--no-color", "--no-follow", "--format=%h %s", range, "--", ...(path ? [path] : [])]) || "No commits";
+		case "blame": {
+			if (!path) throw new Error("Blame requires a path.");
+			// Hide authors and boundary hashes; don't let local ignore lists rewrite attribution.
+			const output = await git(cwd, ["--literal-pathspecs", "-c", "blame.showRoot=false", "-c", "blame.coloring=none",
+				"blame", "-s", "-b", "--no-textconv", "--no-ignore-revs-file", "-L", `${query.start ?? 1},+200`, range, "--", path]);
+			if (output.includes("\0")) throw new Error("Not a text file.");
+			return output;
+		}
+		default: throw new Error("Unknown Git operation.");
+	}
 }
 
 export async function readBlob(cwd: string, sha: string, path: string, start: number) {

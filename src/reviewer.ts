@@ -1,7 +1,7 @@
 import { clampThinkingLevel, StringEnum, validateToolCall, type AssistantMessage, type Context, type Message, type Tool } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { grep, inspectionLimit, listTree, readBlob } from "./git.ts";
+import { grep, inspectGit, inspectionLimit, listTree, readBlob } from "./git.ts";
 import { issue, text, type Settings } from "./schema.ts";
 import type { Reviewer } from "./review.ts";
 
@@ -26,6 +26,10 @@ const tools: Tool[] = [
 		parameters: Type.Object({ pattern: text(256), path, side }, strict) },
 	{ name: "ls", description: "List immediate committed entries, directories end in /. Default repository root, head.",
 		parameters: Type.Object({ path, side }, strict) },
+	{ name: "git", description: "Inspect the pinned review range. diff: path required, optional context lines (default 3). log: commit subjects, optional path. blame: path required, up to 200 head lines from start (default 1); blank hashes mark boundaries.",
+		parameters: Type.Object({ operation: StringEnum(["diff", "log", "blame"] as const), path,
+			context: Type.Optional(Type.Integer({ minimum: 0, maximum: 200 })),
+			start: Type.Optional(Type.Integer({ minimum: 1, maximum: 2147483647 })) }, strict) },
 	{ name: "log_an_issue", description: "Record a confirmed defect. Only include retryId when correcting that specific rejected finding.",
 		parameters: Type.Object({ ...issue.properties, retryId: Type.Optional(Type.Integer({ minimum: 1 })) }, strict) },
 	{ name: "finish_review", description: "Complete the review. Call alone. Supply an empty limits list for complete static inspection.",
@@ -89,6 +93,11 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 				let args;
 				try {
 					args = validateToolCall(tools, call);
+					if (call.name === "git") {
+						if (args.operation !== "log" && !args.path) throw new Error("Supply a repository-relative path for diff or blame.");
+						if (args.context !== undefined && args.operation !== "diff") throw new Error("Only diff accepts context.");
+						if (args.start !== undefined && args.operation !== "blame") throw new Error("Only blame accepts start.");
+					}
 					if (call.name === "finish_review") {
 						if (calls.length !== 1) throw new Error("Call finish_review alone.");
 						if (pending.size) throw new Error(`Correct log_an_issue for each pending retryId before finishing: ${[...pending].join(", ")}`);
@@ -133,6 +142,7 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 							case "grep": output = await grep(cwd, sha, args); break;
 							case "find": output = await listTree(cwd, sha, args.path, args.pattern); break;
 							case "ls": output = await listTree(cwd, sha, args.path); break;
+							case "git": output = await inspectGit(cwd, run.base, run.head, args); break;
 							default: throw new Error("Unknown tool.");
 						}
 						if (output.length > inspectionLimit) output = output.slice(0, inspectionLimit) + "\n[Truncated. Narrow path or pattern, or request later lines.]";
