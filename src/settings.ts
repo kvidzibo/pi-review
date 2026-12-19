@@ -174,7 +174,7 @@ async function showSummary(ctx: ExtensionContext) {
 
 	await ctx.ui.custom<void>((tui, theme, keys, done) => {
 		const card = reviewCard({ ...run, report: reportPath(dir) }, theme, {
-			expanded: true, outputPad: 0, key: "", durationMs: run.durationMs,
+			expanded: true, saved: true, outputPad: 1, key: "", durationMs: run.durationMs,
 		});
 		const back = `${keys.getKeys("tui.select.cancel").join("/")} to go back`;
 		let top = 0;
