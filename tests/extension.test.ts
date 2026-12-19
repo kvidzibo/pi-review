@@ -195,12 +195,15 @@ test("review renderer adapts to terminal width, expansion and review policy", ()
 	assert.match(view(started), /worktree/);
 	const live: Component = tool.renderResult({ details, content: [] }, { isPartial: true }, theme, renderContext);
 	const progress = view(live, 80);
-	assert.match(progress, /\[review\] ● Running · Round 3 · fix · 1m 21s/);
-	assert.match(progress, /bbbbbbbbbb · local-review\/gpt-6.3-astra · thinking: xhigh\s+12 tool calls · 0 findings/);
+	for (const width of [80, 160]) {
+		assert.match(view(live, width), /\[review\] ● Running · Round 3 · fix · 1m 21s · 12 tool calls · 0 findings/);
+	}
+	assert.match(progress, /bbbbbbbbbb · local-review\/gpt-6.3-astra · thinking: xhigh/);
 	assert.ok(live.render(80).every(line => line.includes(theme.getBgAnsi("toolPendingBg"))));
 	assert.doesNotMatch(progress, /Clean|No findings|Re-review|details/);
-	assert.match(view(live, 55), /gpt-6.3-astra\s+thinking: xhigh +12 tool calls · 0 findings/);
-	assert.match(view(live, 68), /thinking: xhigh *\n +12 tool calls · 0 findings/);
+	assert.match(view(live, 55), /Round 3 · fix *\n +1m 21s · 12 tool calls · 0 findings\s+bbbbbbbbbb/);
+	assert.match(view(live, 55), /gpt-6.3-astra\s+thinking: xhigh/);
+	assert.match(view(live, 26), /1m 21s · 12 tool calls *\n +0 findings/);
 	for (const width of [1, 8, 22, 38, 55, 80, 120]) {
 		for (const line of live.render(width)) assert.ok(visibleWidth(line) <= width);
 	}
@@ -413,9 +416,9 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	assert.match(updates[5].content[0].text, /1 finding · .*s elapsed/);
 	const view = (output: unknown, isPartial = false) => tools.review.renderResult(output, { expanded: false, isPartial }, theme, renderContext)
 		.render(80).map(stripTerminalSequences).join("\n");
-	assert.match(view(updates[1], true), /fake\/test · thinking: high +0 tool calls · 0 findings/);
-	assert.match(view(updates[2], true), / +1 tool call · /);
-	assert.match(view(updates[5], true), /fake\/test · thinking: high +3 tool calls · 1 finding /);
+	assert.match(view(updates[1], true), /Running .*s · 0 tool calls · 0 findings/);
+	assert.match(view(updates[2], true), /Running .*s · 1 tool call · 0 findings/);
+	assert.match(view(updates[5], true), /Running .*s · 3 tool calls · 1 finding /);
 	assert.doesNotMatch(view(res), /tool call/);
 	assert.match(view(res), /fake\/test · thinking: high/);
 	t.mock.timers.tick(2000);

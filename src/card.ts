@@ -117,22 +117,34 @@ export function reviewCard(r: CardResult | Progress, theme: Theme, options: Card
 			else if (gap >= 2) lines.push(left + " ".repeat(gap) + right);
 			else lines.push(left, right);
 		}
+		const dot = muted(" · ");
+		function fields(parts: string[], right = "") {
+			let line = parts[0];
+			for (const part of parts.slice(1)) {
+				if (visibleWidth(line + dot + part) <= width) line += dot + part;
+				else { lines.push(line); line = part; }
+			}
+			row(line, right);
+		}
 		const status = r.status === "running" ? theme.style("● Running", { fg: "accent", bold: true }) : verdict(r, theme);
-		const elapsed = r.status === "running" ? plain(r.elapsed) : durationMs === undefined ? "" : duration(durationMs);
 		const title = label(theme, options.saved ? "review summary" : "review") + " " + status;
-		const round = `Round ${r.round} · ${r.scope}` + (elapsed ? ` · ${elapsed}` : "");
-		lines.push(title + muted((visibleWidth(title) + 3 + round.length <= width ? " · " : "\n") + round));
+		const round = `Round ${r.round} · ${r.scope}`;
+		if (r.status === "running") {
+			const stats = [muted(plain(r.elapsed)), theme.fg("text", toolCallCount(r.toolCalls)),
+				theme.fg(r.count ? "warning" : "muted", findingCount(r.count))];
+			const progress = stats.join(dot);
+			if (visibleWidth(progress) <= width) fields([title, muted(round), progress]);
+			else {
+				fields([title, muted(round)]);
+				fields(stats);
+			}
+		} else {
+			fields([title, muted(round + (durationMs === undefined ? "" : ` · ${duration(durationMs)}`))]);
+		}
 
 		const metadata = [plain(r.head.slice(0, 10)), plain(r.model)];
 		if (r.thinking) metadata.push(`thinking: ${plain(r.thinking)}`);
-		let field = metadata[0];
-		for (const part of metadata.slice(1)) {
-			if (visibleWidth(field + " · " + part) <= width) field += " · " + part;
-			else { lines.push(muted(field)); field = part; }
-		}
-		const stats = r.status === "running" ? theme.fg("text", toolCallCount(r.toolCalls)) + muted(" · ")
-			+ theme.fg(r.count ? "warning" : "muted", findingCount(r.count)) : r.outcome === "clean" ? muted("No findings") : "";
-		row(muted(field), stats);
+		fields(metadata.map(muted), r.status !== "running" && r.outcome === "clean" ? muted("No findings") : "");
 		if (cwd) lines.push(muted(plain(cwd)));
 		if (r.status === "running") return lines;
 
