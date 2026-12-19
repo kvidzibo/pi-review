@@ -4,4 +4,4 @@
 
 - Add independent, committed-diff reviews with read-only Git inspection.
 - Record structured findings, resolutions, rerun policy, and private per-worktree reports.
-- Add review, review_resolve and /review commands.
+- Add the `review` and `review_resolve` tools, `/review` for reviews, and `/pi-review` for settings.
