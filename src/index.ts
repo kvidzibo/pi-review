@@ -40,7 +40,7 @@ export default function piReview(pi: ExtensionAPI) {
 		lifetime.signal.throwIfAborted();
 		if (active.has(tree.dir)) throw new Error("Review already in progress in this worktree.");
 		const settings = readSettings(config);
-		const { reviewer, model, thinking } = createReviewer(ctx, settings, message => {
+		const { reviewer, model, thinking } = createReviewer(ctx, settings, tree.sessionCwd, message => {
 			pi.appendUsage({ kind: "review", model: message.model, provider: message.provider, usage: message.usage });
 		});
 		const controller = new AbortController();
@@ -63,6 +63,9 @@ export default function piReview(pi: ExtensionAPI) {
 				current = run;
 				refresh();
 			});
+			// Link back without adding model context. Write the working session last for
+			// --continue; Pi decides ties when the filesystem gives both files the same mtime.
+			if (r.sessionId && !lifetime.signal.aborted) pi.appendEntry("pi-review", { sessionId: r.sessionId });
 			return { r, thinking, durationMs: performance.now() - started, cwd: tree.cwd, run: current };
 		} finally {
 			clearInterval(timer);
@@ -129,8 +132,9 @@ export default function piReview(pi: ExtensionAPI) {
 					await openSettings(ctx, config);
 				} else if (action === "history") {
 					const runs = history((await worktree(ctx.cwd)).dir);
-					const rows = runs.slice().reverse().flatMap(r => [plain(describe(r)), ...r.findings.map(f =>
-						`  ${plain(f.id)} ${plain(f.title)}${f.resolution ? ` — ${plain(f.resolution)}` : ""}`)]);
+					const rows = runs.slice().reverse().flatMap(r => [plain(describe(r)),
+						...(r.sessionId ? [`  pi --session ${r.sessionId}`] : []),
+						...r.findings.map(f => `  ${plain(f.id)} ${plain(f.title)}${f.resolution ? ` — ${plain(f.resolution)}` : ""}`)]);
 					ctx.ui.notify(rows.join("\n") || "No reviews in this worktree.");
 				} else {
 					try {

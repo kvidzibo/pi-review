@@ -1,5 +1,5 @@
 import { clampThinkingLevel, StringEnum, validateToolCall, type AssistantMessage, type Context, type Message, type Tool } from "@earendil-works/pi-ai";
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { SessionManager, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { readBlob, search } from "./git.ts";
 import { issue, text, type Settings } from "./schema.ts";
@@ -23,15 +23,37 @@ const tools: Tool[] = [
 		parameters: Type.Object({ summary: text(), count: Type.Integer({ minimum: 0 }), limits: Type.Array(text(512), { maxItems: 20 }) }, strict) },
 ];
 
-export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "model" | "thinkingLevel">, settings: Settings,
-	account: (message: AssistantMessage) => void) {
+function reviewSession(parent: ExtensionContext["sessionManager"], cwd: string) {
+	const parentSession = parent.getSessionFile();
+	if (!parentSession) return; // Respect --no-session.
+	// A custom session directory follows the parent; default storage follows the reviewed worktree.
+	const dir = parent.getCwd() === cwd ? parent.getSessionDir()
+		: SessionManager.create(parent.getCwd(), parent.getSessionDir()).getCustomSessionDir();
+	return SessionManager.create(cwd, dir, { parentSession });
+}
+
+export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "model" | "thinkingLevel" | "sessionManager">,
+	settings: Settings, sessionCwd: string, account: (message: AssistantMessage) => void) {
 	const slash = settings.model?.indexOf("/") ?? -1;
 	const model = settings.model ? ctx.modelRegistry.find(settings.model.slice(0, slash), settings.model.slice(slash + 1)) : ctx.model;
 	if (!model) throw new Error("No reviewer model available. Check /pi-review.");
 	const thinking = clampThinkingLevel(model, settings.thinking ?? ctx.thinkingLevel ?? "off");
-	const reviewer: Reviewer = async ({ cwd, run, diff, previous, log, signal }) => {
+	const reviewer: Reviewer = async ({ cwd, run, diff, previous, recordSession, log, signal }) => {
+		const session = reviewSession(ctx.sessionManager, sessionCwd);
 		const brief = { scope: run.scope, base: run.base, head: run.head, requirements: run.requirements, focus: run.focus, alreadyFlagged: run.manualLimits, previous };
-		const messages: Message[] = [{ role: "user", timestamp: Date.now(), content: `${JSON.stringify(brief)}\n\nGit patch:\n${diff}` }];
+		const messages: Message[] = [];
+		function append(message: Message) {
+			session?.appendMessage(message);
+			messages.push(message);
+		}
+		if (session) {
+			session.appendSessionInfo(`Review · ${run.head.slice(0, 10)} · Round ${run.round} · ${run.scope}`);
+			session.appendModelChange(model.provider, model.id);
+			session.appendThinkingLevelChange(thinking);
+			session.appendMessage({ role: "system", content: instructions, toolsAdded: tools, timestamp: Date.now() });
+		}
+		append({ role: "user", timestamp: Date.now(), content: `${JSON.stringify(brief)}\n\nGit patch:\n${diff}` });
+		if (session) recordSession(session.getSessionId(), message => session.appendCustomMessageEntry("pi-review", message, true));
 		const context: Context = { systemPrompt: instructions, tools, messages };
 		const reasoning = thinking === "off" ? undefined : thinking;
 		let corrections = 0;
@@ -41,15 +63,19 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 			signal.throwIfAborted();
 			const answer = await ctx.modelRegistry.streamSimple(model, context, { signal, reasoning }).result();
 			account(answer);
+			append(answer);
 			signal.throwIfAborted();
 			if (answer.stopReason !== "stop" && answer.stopReason !== "toolUse") {
 				throw new Error(answer.errorMessage || `Reviewer stopped: ${answer.stopReason}`);
 			}
-			messages.push(answer);
 			const calls = answer.content.filter(part => part.type === "toolCall");
 			if (!calls.length) throw new Error("Reviewer did not call finish_review. Coverage unknown.");
 			for (const call of calls) {
 				signal.throwIfAborted();
+				function result(text: string, isError = false) {
+					append({ role: "toolResult", toolCallId: call.id, toolName: call.name, timestamp: Date.now(), isError,
+						content: [{ type: "text", text }] });
+				}
 				let args;
 				try {
 					args = validateToolCall(tools, call);
@@ -57,7 +83,6 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 						if (calls.length !== 1) throw new Error("Call finish_review alone.");
 						if (pending.size) throw new Error(`Correct log_an_issue for each pending retryId before finishing: ${[...pending].join(", ")}`);
 						if (args.count !== run.findings.length) throw new Error("Count must match confirmed issues logged this run.");
-						return { summary: args.summary, limits: args.limits };
 					}
 					if (call.name === "log_an_issue" && args.retryId !== undefined && !pending.has(args.retryId)) {
 						throw new Error("Unknown retryId.");
@@ -66,7 +91,6 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 						throw new Error("Use a repository-relative file with line, or omit both.");
 					}
 				} catch (error) {
-					if (++corrections > 5) throw new Error("Reviewer exceeded the tool correction limit.");
 					let instruction = "Correct the rejected call: ";
 					if (call.name === "log_an_issue") {
 						// Validation coerces numeric strings, but a rejected call still has its raw arguments.
@@ -76,9 +100,13 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 						pending.add(retryId);
 						instruction = `Resubmit this finding with retryId: ${retryId}. Correct the error: `;
 					}
-					messages.push({ role: "toolResult", toolCallId: call.id, toolName: call.name, timestamp: Date.now(), isError: true,
-						content: [{ type: "text", text: instruction + String(error).split("Received arguments:")[0].slice(0, 800) }] });
+					result(instruction + String(error).split("Received arguments:")[0].slice(0, 800), true);
+					if (++corrections > 5) throw new Error("Reviewer exceeded the tool correction limit.");
 					continue;
+				}
+				if (call.name === "finish_review") {
+					result("Review submitted.");
+					return { summary: args.summary, limits: args.limits };
 				}
 				let output: string;
 				let isError = false;
@@ -97,8 +125,7 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 						output = "Read failed. Check path, revision side or result size; disclose material gaps.";
 					}
 				}
-				messages.push({ role: "toolResult", toolCallId: call.id, toolName: call.name, timestamp: Date.now(), isError,
-					content: [{ type: "text", text: output }] });
+				result(output, isError);
 			}
 		}
 		throw new Error("Reviewer reached the 60-turn limit.");

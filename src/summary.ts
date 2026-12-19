@@ -18,7 +18,7 @@ function roundNotice(r: Result, durationMs: number) {
 
 // Only link the immediate /review result. Another cycle can replace comment.md before settlement.
 export function reviewNotice(r: Result, durationMs: number) {
-	return roundNotice(r, durationMs) + "\n" + plain(r.report);
+	return roundNotice(r, durationMs) + "\n" + plain(r.report) + (r.sessionId ? `\npi --session ${r.sessionId}` : "");
 }
 
 export interface ReviewGroup {

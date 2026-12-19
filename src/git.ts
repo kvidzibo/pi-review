@@ -18,9 +18,11 @@ export async function git(cwd: string, args: string[], allowOne = false) {
 }
 
 export async function worktree(parent: string, path = ".") {
-	const cwd = (await git(resolve(parent, path), ["rev-parse", "--show-toplevel"])).replace(/\n$/, "");
+	// Pi groups sessions by the requested directory, which may be below the Git root.
+	const sessionCwd = resolve(parent, path);
+	const cwd = (await git(sessionCwd, ["rev-parse", "--show-toplevel"])).replace(/\n$/, "");
 	const dir = join((await git(cwd, ["rev-parse", "--absolute-git-dir"])).replace(/\n$/, ""), "pi-review");
-	return { cwd, dir };
+	return { cwd, dir, sessionCwd };
 }
 export async function commit(cwd: string, ref: string) {
 	return (await git(cwd, ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`])).trim();
