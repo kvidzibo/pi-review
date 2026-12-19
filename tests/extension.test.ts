@@ -410,11 +410,14 @@ async function bashSession(t: TestContext) {
 		session.agent.state.messages.push({ ...message, content: [call("review", input)] } as any);
 		return review.execute("call-review", input);
 	};
-	return { cwd, tree, git, session, commands, tools, diff, finish, answers, transcripts, run };
+	const reaches = session.getAllTools().find(tool => tool.name === "review")!.reachesTools!;
+	return { cwd, tree, git, session, commands, tools, diff, finish, answers, transcripts, run, reaches, usage: message.usage, model };
 }
 
 test("custom inspections use Pi's Bash hooks, only on demand and only for one review", async t => {
-	const { session, commands, tools, diff, finish, answers, transcripts, run } = await bashSession(t);
+	const { session, commands, tools, diff, finish, answers, transcripts, run, reaches } = await bashSession(t);
+	assert.deepEqual(reaches({}), []);
+	assert.deepEqual(reaches({ tools }), ["bash"]);
 	answers.push([call("inspect_types", { command: "echo override" }), call("inspect_types", {}), call("denied", {}), call("large", {})],
 		[finish], [diff], [finish], [call("inspect_types", {}), diff], [finish]);
 	const first = await run({ tools });
@@ -449,8 +452,9 @@ test("custom inspections use Pi's Bash hooks, only on demand and only for one re
 });
 
 test("Bash only replaces every tool, retains Pi hooks and validates reports after all diff pages", async t => {
-	const { cwd, tree, git, session, commands, tools, diff, answers, transcripts, run } = await bashSession(t);
+	const { cwd, tree, git, session, commands, tools, diff, answers, transcripts, run, reaches, usage, model } = await bashSession(t);
 	writeFileSync(join(cwd, "review.json"), '{"bashOnly":true}');
+	assert.deepEqual(reaches({}), ["bash"]);
 	writeFileSync(join(tree, "code"), "x".repeat(18000) + "last page\n");
 	git("-C", tree, "commit", "-qam", "long patch");
 	writeFileSync(join(tree, "code"), "uncommitted");
@@ -470,6 +474,13 @@ test("Bash only replaces every tool, retains Pi hooks and validates reports afte
 	const shellResults = context.messages.filter(m => m.role === "toolResult");
 	assert.deepEqual(shellResults.map(m => m.isError), [true, true, true, false]);
 	assert.match(JSON.stringify(shellResults), /Blocked by hook.*live dependency/);
+
+	usage.totalTokens = model.contextWindow - 1000;
+	answers.push([{ type: "text", text: "next" }], report([finding]));
+	const partial = await run({});
+	assert.equal(partial.details.blocked, true);
+	assert.match(partial.details.limits[0], /complete git diff: 1.*context/);
+	assert.equal(partial.details.findings.length, 1);
 
 	session.setActiveToolsByName(["review"]);
 	await assert.rejects(run({}), /requires an enabled Bash tool/);

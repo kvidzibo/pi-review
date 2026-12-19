@@ -96,7 +96,7 @@ export default function piReview(pi: ExtensionAPI) {
 	pi.registerTool<typeof reviewArgs.parameters, CardResult | Progress | undefined, { header?: Text }>({
 		name: "review", label: "Review", parameters: reviewArgs.parameters, outputSchema: result,
 		exposure: "model-only", executionMode: "sequential",
-		reachesTools: () => ["bash"],
+		reachesTools: input => (Array.isArray(input.tools) && input.tools.length) || readSettings(config).bashOnly ? ["bash"] : [],
 		description: "Review commits against base (previous target or default branch).",
 		promptSnippet: "Independent static Git review.",
 		promptGuidelines: [
