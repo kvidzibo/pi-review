@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add an opt-in **Bash only** setting in `/pi-review` that replaces all reviewer tools with Pi’s Bash tool and accepts findings in a final JSON report.
+
 - Bundle an optional Pi Review Icons font and Kitty mapping for a larger code-review bubble in the existing footer row.
 
 - Let the parent supply fixed, no-argument Bash inspections for a single `review` call. The reviewer can request live evidence without changing the pinned Git review range.

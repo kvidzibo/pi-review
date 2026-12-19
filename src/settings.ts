@@ -11,7 +11,7 @@ import { defaults, settingsSchema, summaryModes, thinkingLevels, type Settings }
 export function parseSettings(raw: string): Settings {
 	const obj = JSON.parse(raw);
 	if (!obj || typeof obj !== "object" || Array.isArray(obj) || !Value.Check(settingsSchema, { ...defaults, ...obj })) {
-		throw new Error("Invalid review.json. Expected optional model (provider/id), thinking, fullRounds (1–100), mediumLimit (0–100), taskSummary (compact, detailed, issues, off), statusIcon (boolean).");
+		throw new Error("Invalid review.json. Expected optional model (provider/id), thinking, fullRounds (1–100), mediumLimit (0–100), taskSummary (compact, detailed, issues, off), statusIcon (boolean), bashOnly (boolean).");
 	}
 	return { ...defaults, ...obj };
 }
@@ -60,6 +60,7 @@ function menu(ctx: ExtensionContext, settings: Settings, selected: string) {
 		row("mediumLimit", "Medium finding limit", String(mediumLimit), `Require another review for ${mediumLimit + 1}+ medium findings or any high or critical finding.`),
 		row("summary", "Review summary", "latest", "View the latest saved review in this worktree without running another review."),
 		row("taskSummary", "After task", summaryLabels[settings.taskSummary], "Show a terminal-only recap of review rounds after Pi finishes. Issues include limits and failed reviews."),
+		row("bashOnly", "Bash only", settings.bashOnly ? "On" : "Off", "Give the reviewer only Pi’s Bash tool. No sandbox. Requires the review tool, not /review."),
 		row("json", "Edit raw JSON", "review.json", "Open the global review settings in Pi’s editor."),
 		row("reset", "Restore defaults", "confirm…", "Reset all review settings for every project."),
 	];
@@ -221,12 +222,20 @@ async function change(ctx: ExtensionContext, key: string, settings: Settings, ra
 		const taskSummary = choice && summaryModes[options.indexOf(choice)];
 		return taskSummary && taskSummary !== settings.taskSummary ? { ...settings, taskSummary } : undefined;
 	}
+	if (key === "bashOnly") {
+		if (!settings.bashOnly) {
+			const choice = await ctx.ui.select("Enable Bash only for all projects?\nThe reviewer can modify files, read secrets and use the network. Manual /review cannot run in this mode.",
+				["Keep off", "Enable Bash only"]);
+			if (choice !== "Enable Bash only") return;
+		}
+		return { ...settings, bashOnly: !settings.bashOnly };
+	}
 	if (key === "json") {
 		const edited = await ctx.ui.editor("Review settings · review.json", raw);
 		return edited === undefined ? undefined : parseSettings(edited);
 	}
 	if (key === "reset") {
-		const summary = `Use session settings, ${defaults.fullRounds} full rounds, a limit of ${defaults.mediumLimit} medium findings and compact task summaries.`;
+		const summary = `Use session settings, turn off Bash only, and use ${defaults.fullRounds} full rounds, a limit of ${defaults.mediumLimit} medium findings and compact task summaries.`;
 		const choice = await ctx.ui.select(`Restore review defaults for all projects?\n${summary}`, ["Keep current settings", "Restore defaults"]);
 		return choice === "Restore defaults" ? defaults : undefined;
 	}

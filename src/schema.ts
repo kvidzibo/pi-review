@@ -85,10 +85,11 @@ export const summaryModes = ["compact", "detailed", "issues", "off"] as const;
 export const settingsSchema = Type.Object({
 	taskSummary: StringEnum(summaryModes),
 	statusIcon: Type.Optional(Type.Boolean()),
+	bashOnly: Type.Optional(Type.Boolean()),
 	model: Type.Optional(Type.String({ pattern: "^[^/\\s]+/\\S+$" })),
 	thinking: Type.Optional(StringEnum(thinkingLevels)),
 	fullRounds: Type.Integer({ minimum: 1, maximum: 100 }),
 	mediumLimit: Type.Integer({ minimum: 0, maximum: 100 }),
 }, strict);
 export type Settings = Static<typeof settingsSchema>;
-export const defaults: Settings = { fullRounds: 9, mediumLimit: 2, taskSummary: "compact" };
+export const defaults: Settings = { fullRounds: 9, mediumLimit: 2, taskSummary: "compact", bashOnly: false };

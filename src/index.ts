@@ -37,12 +37,13 @@ export default function piReview(pi: ExtensionAPI) {
 	});
 
 	async function start(ctx: ExtensionContext, args: Input, signal: AbortSignal | undefined,
-		update: (line: string, details?: Progress) => void, custom?: ReturnType<typeof customInspections>) {
+		update: (line: string, details?: Progress) => void, settings = readSettings(config), custom?: ReturnType<typeof customInspections>) {
+		// Slash commands lack executeTool. Never bypass Pi's Bash permissions with a local shell.
+		if (settings.bashOnly && !custom) throw new Error("Bash only requires Pi’s review tool. Ask Pi to call review or turn off Bash only in /pi-review.");
 		const started = performance.now();
 		const tree = await worktree(ctx.cwd, args.cwd);
 		lifetime.signal.throwIfAborted();
 		if (active.has(tree.dir)) throw new Error("Review already in progress in this worktree.");
-		const settings = readSettings(config);
 		let toolCalls = 0;
 		const { reviewer, model, thinking } = createReviewer(ctx, settings, tree.sessionCwd, message => {
 			pi.appendUsage({ kind: "review", model: message.model, provider: message.provider, usage: message.usage });
@@ -95,7 +96,7 @@ export default function piReview(pi: ExtensionAPI) {
 	pi.registerTool<typeof reviewArgs.parameters, CardResult | Progress | undefined, { header?: Text }>({
 		name: "review", label: "Review", parameters: reviewArgs.parameters, outputSchema: result,
 		exposure: "model-only", executionMode: "sequential",
-		reachesTools: input => Array.isArray(input.tools) && input.tools.length ? ["bash"] : [],
+		reachesTools: input => (Array.isArray(input.tools) && input.tools.length) || readSettings(config).bashOnly ? ["bash"] : [],
 		description: "Review commits against base (previous target or default branch).",
 		promptSnippet: "Independent static Git review.",
 		promptGuidelines: [
@@ -104,8 +105,9 @@ export default function piReview(pi: ExtensionAPI) {
 		],
 		async execute(_id, args, signal, update, ctx) {
 			reviewArgs.validate(args);
+			const settings = readSettings(config);
 			const { r, thinking, durationMs, cwd, run } = await start(ctx, args, signal,
-				(line, details) => update?.({ content: [{ type: "text", text: line }], details }), customInspections(ctx, args.tools));
+				(line, details) => update?.({ content: [{ type: "text", text: line }], details }), settings, customInspections(ctx, args.tools, settings.bashOnly));
 			if (ctx.mode === "tui" && run && !lifetime.signal.aborted) {
 				const key = `${cwd}:${run.cycle}`;
 				const group = pending.get(key) ?? { cwd, target: run.target, rounds: [] };
@@ -180,7 +182,7 @@ export default function piReview(pi: ExtensionAPI) {
 						ctx.ui.notify(failed && ctx.mode === "tui" ? "\n" + message : message, failed ? "error" : "info");
 					} finally { if (textStatus) ctx.ui.setStatus(statusKey, undefined); }
 				}
-			} catch (error) { ctx.ui.notify(plain(String(error)), "error"); }
+			} catch (error) { ctx.ui.notify(plain(error instanceof Error ? error.message : String(error)), "error"); }
 		},
 	});
 }
