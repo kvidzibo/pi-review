@@ -301,7 +301,7 @@ test("only current task review results reach the terminal once at settlement", a
 	const issue = call("log_an_issue", { title: "Expiry\ncheck", severity: "high", evidence: "No timeout" });
 	const finish = (summary: string, count = 0, limits: string[] = []) => call("finish_review", { count, summary, limits });
 	const run = async (...calls: typeof answers) => {
-		answers.push(...calls);
+		if (calls.length) answers.push(call("git", { operation: "diff" }), ...calls);
 		return tools.review.execute("id", {}, undefined, undefined, ctx);
 	};
 	const mode = (taskSummary: string) => writeFileSync(join(cwd, "review.json"), JSON.stringify({ taskSummary }));
@@ -346,7 +346,7 @@ test("only current task review results reach the terminal once at settlement", a
 	await settle();
 	assert.equal(notices.length, 3);
 
-	answers.push(finish("Manual"));
+	answers.push(call("git", { operation: "diff" }), finish("Manual"));
 	await commands.review.handler("", ctx);
 	await settle();
 	assert.equal(notices.length, 4);
@@ -383,7 +383,7 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 		registerCommand(name: string, command: any) { commands[name] = command; }, appendUsage() { accounted++; },
 		appendEntry(type: string, data: unknown) { ctx.sessionManager.appendCustomEntry(type, data); } } as any);
 	const answers = [
-		[call("read_file", { path: "code" }), call("grep", { pattern: "FEATURE", literal: true, ignoreCase: true, path: "code" })],
+		[call("git", { operation: "diff" }), call("grep", { pattern: "FEATURE", literal: true, ignoreCase: true, path: "code" })],
 		[call("log_an_issue", { severity: "high", title: "Fault 界", evidence: "observed" })],
 		[call("finish_review", { count: 1, summary: "Read code", limits: [] })],
 	];
@@ -445,6 +445,12 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	assert.equal(messages[0].role, "system");
 	assert.equal(messages[0].content, transcripts[0].systemPrompt);
 	assert.deepEqual(messages[0].toolsAdded, transcripts[0].tools);
+	const brief = transcripts[0].messages[0];
+	assert.equal(brief.role, "user");
+	assert.equal(typeof brief.content, "string");
+	assert.equal(JSON.parse(brief.content as string).cwd, cwd);
+	assert.doesNotMatch(brief.content as string, /feature text|diff --git|Git patch:/);
+	assert.match(JSON.stringify(transcripts[1].messages), /diff --git a\/code/);
 	assert.deepEqual(messages.slice(1, -2), transcripts[2].messages);
 	assert.deepEqual(messages.slice(-2).map(m => m.role), ["assistant", "toolResult"]);
 	assert.doesNotMatch(JSON.stringify(messages), /Private parent context/);
@@ -462,7 +468,7 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	assert.match(stripTerminalSequences(notices[1]), /\[review history\].*R1-F1.*pi --session/s);
 	const expanded = tools.review.renderResult(res, { expanded: true }, theme, renderContext);
 	assert.ok(expanded.render(100).join("").includes(`pi --session ${id}`));
-	assert.deepEqual(transcripts[0].tools?.map(t => t.name), ["read_file", "grep", "find", "ls", "log_an_issue", "finish_review"]);
+	assert.deepEqual(transcripts[0].tools?.map(t => t.name), ["read_file", "grep", "find", "ls", "git", "log_an_issue", "finish_review"]);
 	assert.deepEqual(res.details.limits, []);
 	assert.match(JSON.stringify(transcripts[1].messages.at(-1)), /code:1:feature text/);
 	const component = tools.review.renderResult(res, { expanded: false }, theme, renderContext);
@@ -472,11 +478,11 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	const valid = { title: "Issue", evidence: "Observed", severity: "high" };
 	answers.push([call("bash", {})], [call("read_file", { path: "code", start: 0 })],
 		[call("log_an_issue", { ...valid, title: "x".repeat(181) })],
-		[call("log_an_issue", { ...valid, line: 1, retryId: "1" })], [call("log_an_issue", { ...valid, retryId: "1" })], [finish]);
+		[call("log_an_issue", { ...valid, line: 1, retryId: "1" })], [call("git", { operation: "diff" }), call("log_an_issue", { ...valid, retryId: "1" })], [finish]);
 	const recovered = await execute();
 	assert.equal(recovered.isError, false, recovered.details.summary);
 	assert.match(view(updates.at(-1), true), /fake\/test · thinking: off/);
-	assert.match(view(updates.at(-1), true), /6 tool calls/);
+	assert.match(view(updates.at(-1), true), /7 tool calls/);
 	assert.match(view(recovered), /fake\/test · thinking: off/);
 	assert.equal(recovered.details.findings.length, 1);
 	assert.notEqual(recovered.details.sessionId, id);
@@ -486,7 +492,7 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	for (const response of transcripts.slice(4, 8)) assert.equal((response.messages.at(-1) as any).isError, true);
 	// Neither another valid finding nor a correction of only one rejection clears the others.
 	const critical = { ...valid, severity: "critical", title: "Critical A", line: 1 };
-	answers.push([call("log_an_issue", critical)],
+	answers.push([call("git", { operation: "diff" }), call("log_an_issue", critical)],
 		[call("log_an_issue", { ...valid, severity: "low", title: "Unrelated B" })], [finish],
 		[call("log_an_issue", { ...valid, title: "Rejected C", line: 3 })],
 		[call("log_an_issue", { ...critical, file: "code", retryId: 1 })],
@@ -499,7 +505,7 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	assert.match(JSON.stringify(transcripts.at(-5)?.messages.at(-1)), /pending retryId before finishing: 1/);
 	assert.match(JSON.stringify(transcripts.at(-2)?.messages.at(-1)), /pending retryId before finishing: 2/);
 	assert.ok(Value.Check(tools.review.outputSchema, retried.structuredContent));
-	answers.push([call("ls", { side: "base" }), call("find", { pattern: "co?e" }),
+	answers.push([call("git", { operation: "diff" }), call("ls", { side: "base" }), call("find", { pattern: "co?e" }),
 		call("grep", { pattern: "^FEATURE", path: "code", ignoreCase: true }), call("grep", { pattern: "[" })],
 		[call("finish_review", { count: 0, summary: "Inspected files", limits: [] })]);
 	assert.equal((await execute()).isError, false);
@@ -507,6 +513,23 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	assert.deepEqual(discovery.map(m => m.role === "toolResult" && m.isError), [false, false, false, true]);
 	assert.deepEqual(discovery.slice(0, 3).map(m => m.role === "toolResult" && m.content[0].type === "text" && m.content[0].text),
 		["Empty directory", "code", "code:1:feature text\n"]);
+	answers.push([call("git", { operation: "diff", path: "code", context: 0 }), call("git", { operation: "log" }),
+		call("git", { operation: "blame", path: "code" })],
+		[call("git", { operation: "push" }), call("git", { operation: "log", args: ["--all"] }),
+			call("git", { operation: "blame" }), call("git", { operation: "blame", path: "code", start: 0 }),
+			call("git", { operation: "diff", path: "code", context: 201 })],
+		[call("finish_review", { count: 0, summary: "Inspected history", limits: [] })]);
+	assert.equal((await execute()).isError, false);
+	const inspected = transcripts.at(-2)!.messages.slice(-3);
+	assert.deepEqual(inspected.map(m => m.role === "toolResult" && m.isError), [false, false, false]);
+	assert.match(JSON.stringify(inspected[0]), /\+feature text/);
+	assert.match(JSON.stringify(inspected[1]), /add code/);
+	assert.match(JSON.stringify(inspected[2]), /1\) feature text/);
+	assert.ok(transcripts.at(-1)!.messages.slice(-5).every(m => m.role === "toolResult" && m.isError));
+	const empty = call("finish_review", { count: 0, summary: "Checked code", limits: [] });
+	answers.push([call("git", { operation: "changes" })], [empty], [call("git", { operation: "diff" })], [empty]);
+	assert.equal((await execute()).details.outcome, "clean");
+	assert.match(JSON.stringify(transcripts.at(-2)!.messages.at(-1)), /Missing complete git diff/);
 	for (const bad of [[], [call("bash", {})], [finish]]) {
 		const before = transcripts.length;
 		answers.push(...Array.from({ length: bad.length ? 6 : 1 }, () => bad));

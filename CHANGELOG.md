@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Start reviews with the worktree path and pinned range instead of sending a patch up front. The read-only `git` tool lists changes, pages through diffs and provides commit subjects and line attribution. Remove the 384 KiB patch cutoff and check for missed diffs before accepting a complete review.
+
 - Keep Git notices for generated text marked `linguist-generated=true -diff` without reporting a binary coverage limit.
 
 - Replace the reviewer’s `search` tool with `grep` (regex by default, `literal: true` for substrings). Add `find` and `ls` for file discovery at either pinned commit.

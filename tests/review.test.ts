@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { Value } from "typebox/value";
-import { commit, defaultTarget, grep, inspectionLimit, listTree, readBlob, worktree } from "../src/git.ts";
+import { commit, defaultTarget, gitInspector, grep, inspectionLimit, listTree, readBlob, worktree } from "../src/git.ts";
 import { history, locked } from "../src/history.ts";
 import { review, type Reviewer } from "../src/review.ts";
 import { defaults, result, type Issue, type Input } from "../src/schema.ts";
@@ -34,7 +34,8 @@ const issue: Issue = { severity: "high", title: "Broken <img> @user", evidence: 
 test("review is pinned to commits, not working files, even during changes", async t => {
 	const { run, base, head, cwd, change } = await fixture(t);
 	writeFileSync(join(cwd, "code"), "dirty");
-	const r = await run(async ({ diff, run }) => {
+	const r = await run(async ({ inspection, run }) => {
+		const diff = await inspection.inspect({ operation: "diff" });
 		assert.match(diff, /\+feature text/);
 		assert.doesNotMatch(diff, /dirty/);
 		assert.equal(run.base, base);
@@ -49,6 +50,44 @@ test("review is pinned to commits, not working files, even during changes", asyn
 	assert.equal(r.outcome, "incomplete", r.summary);
 	assert.equal(r.rereview, true);
 	assert.match(r.limits.join(""), /changed/);
+});
+
+test("reviewer Git stays within the pinned range, including when HEAD moves", async t => {
+	const { git, cwd, change } = await fixture(t);
+	const base = change("first\nold\nlast");
+	const updated = change("first\nnew\nlast");
+	writeFileSync(join(cwd, "--stat"), "option-like name\n");
+	git("add", "--", "--stat");
+	git("commit", "-qm", "Add another file");
+	const head = git("rev-parse", "HEAD");
+	change("later commit");
+	writeFileSync(join(cwd, "code"), "dirty\n");
+	writeFileSync(join(cwd, ".gitattributes"), "code -diff\n");
+	git("config", "blame.ignoreRevsFile", "missing");
+	git("config", "blame.coloring", "highlightRecent");
+	const { inspect, remaining } = await gitInspector(cwd, base, head);
+	assert.equal(await inspect({ operation: "changes" }), "A\t--stat\nM\tcode\n");
+
+	const diff = await inspect({ operation: "diff", path: "code", context: 0 });
+	assert.match(diff, /-old\n\+new/);
+	assert.doesNotMatch(diff, /\n first|\n last|later commit|dirty|option-like/);
+	assert.match(await inspect({ operation: "diff", path: "code", context: 1 }), / first\n-old\n\+new\n last/);
+	assert.match(await inspect({ operation: "diff", path: "--stat" }), /\+option-like name/);
+	assert.equal(await inspect({ operation: "diff", path: ":(exclude)code" }), "No changes");
+	assert.equal(remaining.size, 0);
+
+	const log = await inspect({ operation: "log" });
+	assert.match(log, /^[a-f0-9]+ Add another file\n[a-f0-9]+ Change code\n$/);
+	assert.match(await inspect({ operation: "log", path: "code" }), /^[a-f0-9]+ Change code\n$/);
+	assert.equal(await inspect({ operation: "log", path: "*" }), "No commits");
+	const blame = await inspect({ operation: "blame", path: "code", start: 2 });
+	assert.ok(blame.startsWith(updated.slice(0, 7)));
+	assert.match(blame, /^[a-f0-9]+ +2\) new\n +3\) last\n$/);
+	assert.match(await inspect({ operation: "blame", path: "--stat" }), /1\) option-like name/);
+	for (const operation of ["changes", "diff", "log", "blame"] as const) {
+		await assert.rejects(inspect({ operation, path: "../code" }));
+		await assert.rejects(inspect({ operation, path: "/code" }));
+	}
 });
 
 test("discovery and grep inspect only the requested committed tree", async t => {
@@ -222,7 +261,8 @@ test("generated text stays compact without a binary limit, even alongside normal
 	// Neither the worktree attributes nor uncommitted bytes determine the exemption.
 	writeFileSync(join(cwd, ".gitattributes"), "*.profile -diff\n");
 	writeFileSync(join(cwd, "checksum.profile"), "dirty\0data");
-	const result = await run(async ({ diff }) => {
+	const result = await run(async ({ inspection }) => {
+		const diff = await inspection.inspect({ operation: "diff" });
 		assert.match(diff, /Binary files .*old\.profile/);
 		assert.match(diff, /Binary files .*checksum\.profile/);
 		assert.match(diff, /Binary files .*new output\.profile/);
@@ -301,12 +341,43 @@ test("snapshot reads cover each 200-line boundary", async t => {
 	assert.match(await readBlob(cwd, sha, "code", 201), /201: line201\n[\s\S]*400: line400$/);
 });
 
-test("ambiguous defaults, empty patches and oversized patches fail before calling reviewer", async t => {
-	const { git, run, cwd, change } = await fixture(t);
+test("ambiguous defaults and empty patches fail before calling reviewer", async t => {
+	const { git, run, cwd } = await fixture(t);
 	git("branch", "master", "main");
 	await assert.rejects(defaultTarget(cwd), /unambiguous/);
 	await assert.rejects(commit(cwd, "--help"));
 	await assert.rejects(run(async () => done, { base: "HEAD" }), /No committed/);
-	change("x".repeat(400000));
-	await assert.rejects(run(async () => done, { base: "main" }), /384 KiB/);
+});
+
+test("large patches are requested in pages; skipping a page cannot complete a diff", async t => {
+	const { run, change } = await fixture(t);
+	change("x".repeat(400000) + "end");
+	const result = await run(async ({ inspection: { inspect, remaining } }) => {
+		const diff = (page: number) => inspect({ operation: "diff", page });
+		assert.match(await diff(1), /Continue with page 2/);
+		assert.match(await diff(26), /end\n$/);
+		assert.deepEqual([...remaining], ["code"]);
+		for (let page = 2; page <= 26; page++) await diff(page);
+		assert.equal(remaining.size, 0);
+		return done;
+	});
+	assert.equal(result.outcome, "clean");
+});
+
+test("on-demand diffs track rename sides and preserve submodule and encoding limits", async t => {
+	const { cwd, git, run, head } = await fixture(t);
+	git("mv", "code", "renamed");
+	writeFileSync(join(cwd, "odd"), Buffer.from([0xff, 10]));
+	git("add", "odd");
+	git("update-index", "--add", "--cacheinfo", `160000,${head},module`);
+	git("commit", "-qm", "Move code and add module");
+	const result = await run(async ({ inspection: { inspect, remaining } }) => {
+		assert.match(await inspect({ operation: "changes" }), /R100\tcode\trenamed/);
+		await inspect({ operation: "diff", path: "renamed" });
+		assert.deepEqual([...remaining].sort(), ["code", "module", "odd"]);
+		await inspect({ operation: "diff" });
+		assert.equal(remaining.size, 0);
+		return done;
+	}, { base: head });
+	assert.deepEqual(result.limits, ["Submodule contents not inspected.", "Diff may contain non-UTF-8 data."]);
 });
