@@ -8,7 +8,7 @@ export interface Assignment {
 	diff: string;
 	previous: Run["findings"];
 	signal: AbortSignal;
-	recordSession: (id: string) => void;
+	recordSession: (id: string, onFailure: (message: string) => void) => void;
 	log: (finding: Issue) => void;
 }
 export type Reviewer = (task: Assignment) => Promise<{ summary: string; limits: string[] }>;
@@ -57,9 +57,11 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 		writeReport(dir, runs);
 		progress?.(run);
 		let rangeChanged = false;
+		let recordFailure: ((message: string) => void) | undefined;
 		try {
 			const report = await reviewer({ cwd, run, diff, signal, previous: prior.flatMap(r => r.findings),
-				recordSession(id) {
+				recordSession(id, onFailure) {
+					recordFailure = onFailure;
 					run.sessionId = id;
 					save(dir, runs);
 				},
@@ -81,6 +83,8 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 		} catch (error) {
 			run.status = signal.aborted ? "cancelled" : "failed";
 			run.summary = signal.aborted ? "Review cancelled." : `Review failed: ${error instanceof Error ? error.message : String(error)}`;
+			try { recordFailure?.(run.summary); }
+			catch { run.limits.push("Could not save the final error in the review session."); }
 		}
 		run.durationMs = Date.now() - start;
 		const repeatedGap = Boolean(!rangeChanged && continuing && last.head === head && last.partial && last.status === "completed" &&

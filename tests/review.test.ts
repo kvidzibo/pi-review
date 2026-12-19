@@ -135,7 +135,9 @@ test("severity thresholds and round 10 fix diff; partial reruns never skip chang
 test("failed, cancelled and concurrent runs cannot report clean or drop logged findings", async t => {
 	const { tree, run } = await fixture(t);
 	const control = new AbortController();
-	const r = await run(async ({ log }) => {
+	const errors: string[] = [];
+	const r = await run(async ({ log, recordSession }) => {
+		recordSession("test-session", message => errors.push(message));
 		log(issue);
 		await assert.rejects(locked(tree.dir, async () => {}), /already active/);
 		assert.equal(history(tree.dir)[0].findings.length, 1);
@@ -143,6 +145,7 @@ test("failed, cancelled and concurrent runs cannot report clean or drop logged f
 		return done;
 	}, {}, control.signal);
 	assert.equal(r.status, "cancelled", r.summary);
+	assert.deepEqual(errors, [r.summary]); // Cancellation after the reviewer returned a valid report.
 	assert.equal(r.findings.length, 1);
 	assert.equal(r.rereview, true);
 	const failed = await run(async () => { throw new Error("offline"); });
