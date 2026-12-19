@@ -17,7 +17,8 @@ const tools: Tool[] = [
 		parameters: Type.Object({ path: text(1024), start: Type.Optional(Type.Integer({ minimum: 1 })), side }, strict) },
 	{ name: "search", description: "Search committed text by literal substring, default head. Narrow broad queries.",
 		parameters: Type.Object({ query: text(256), side }, strict) },
-	{ name: "log_an_issue", description: "Record a confirmed issue. Use a repository-relative file and positive line when applicable.", parameters: issue },
+	{ name: "log_an_issue", description: "Record a confirmed defect. Only include retryId when correcting that specific rejected finding.",
+		parameters: Type.Object({ ...issue.properties, retryId: Type.Optional(Type.Integer({ minimum: 1 })) }, strict) },
 	{ name: "finish_review", description: "Complete the review. Call alone. Supply an empty limits list for full coverage.",
 		parameters: Type.Object({ summary: text(), count: Type.Integer({ minimum: 0 }), limits: Type.Array(text(512), { maxItems: 20 }) }, strict) },
 ];
@@ -34,7 +35,8 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 		const context: Context = { systemPrompt: instructions, tools, messages };
 		const reasoning = thinking === "off" ? undefined : thinking;
 		let corrections = 0;
-		let unrecorded = 0;
+		const pending = new Set<number>();
+		let nextRetry = 1;
 		for (let turn = 0; turn < 60; turn++) {
 			signal.throwIfAborted();
 			const answer = await ctx.modelRegistry.streamSimple(model, context, { signal, reasoning }).result();
@@ -46,7 +48,6 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 			messages.push(answer);
 			const calls = answer.content.filter(part => part.type === "toolCall");
 			if (!calls.length) throw new Error("Reviewer did not call finish_review. Coverage unknown.");
-			let rejected = 0;
 			for (const call of calls) {
 				signal.throwIfAborted();
 				let args;
@@ -54,25 +55,35 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 					args = validateToolCall(tools, call);
 					if (call.name === "finish_review") {
 						if (calls.length !== 1) throw new Error("Call finish_review alone.");
-						if (unrecorded) throw new Error("Correct rejected log_an_issue calls before finishing.");
+						if (pending.size) throw new Error(`Correct log_an_issue for each pending retryId before finishing: ${[...pending].join(", ")}`);
 						if (args.count !== run.findings.length) throw new Error("Count must match confirmed issues logged this run.");
 						return { summary: args.summary, limits: args.limits };
+					}
+					if (call.name === "log_an_issue" && args.retryId !== undefined && !pending.has(args.retryId)) {
+						throw new Error("Unknown retryId.");
 					}
 					if (call.name === "log_an_issue" && ((args.line && !args.file) || args.file?.split("/").some((s: string) => !s || s === ".." || s === "."))) {
 						throw new Error("Use a repository-relative file with line, or omit both.");
 					}
 				} catch (error) {
 					if (++corrections > 5) throw new Error("Reviewer exceeded the tool correction limit.");
-					if (call.name === "log_an_issue") rejected++;
+					let instruction = "Correct the rejected call: ";
+					if (call.name === "log_an_issue") {
+						const id = call.arguments?.retryId;
+						const retryId = typeof id === "number" && pending.has(id) ? id : nextRetry++;
+						pending.add(retryId);
+						instruction = `Resubmit this finding with retryId: ${retryId}. Correct the error: `;
+					}
 					messages.push({ role: "toolResult", toolCallId: call.id, toolName: call.name, timestamp: Date.now(), isError: true,
-						content: [{ type: "text", text: "Correct the rejected call: " + String(error).split("Received arguments:")[0].slice(0, 800) }] });
+						content: [{ type: "text", text: instruction + String(error).split("Received arguments:")[0].slice(0, 800) }] });
 					continue;
 				}
 				let output: string;
 				let isError = false;
 				if (call.name === "log_an_issue") {
-					log(args);
-					if (unrecorded) unrecorded--;
+					const { retryId, ...finding } = args;
+					log(finding);
+					if (retryId !== undefined) pending.delete(retryId);
 					output = `Logged #${run.findings.length}`;
 				} else {
 					const sha = args.side === "base" ? run.base : run.head;
@@ -87,8 +98,6 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 				messages.push({ role: "toolResult", toolCallId: call.id, toolName: call.name, timestamp: Date.now(), isError,
 					content: [{ type: "text", text: output }] });
 			}
-			// A successful sibling call cannot correct an error the reviewer hasn't seen yet.
-			unrecorded = Math.max(unrecorded, rejected);
 		}
 		throw new Error("Reviewer reached the 60-turn limit.");
 	};

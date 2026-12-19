@@ -165,6 +165,16 @@ test("repeated coverage gaps stop recommending retries and never advance the bas
 	assert.equal((await run(async () => done)).round, 1);
 });
 
+test("a new range overrides repeated coverage gaps", async t => {
+	const { run, change } = await fixture(t);
+	const report = { ...done, limits: ["Missing context"] };
+	await run(async () => report, passed);
+	const moved = await run(async () => { change("new head"); return report; }, passed);
+	assert.equal(moved.rereview, true);
+	assert.match(moved.limits.join(""), /changed during review/);
+	assert.doesNotMatch(moved.limits.join(""), /before another attempt/);
+});
+
 test("snapshot reads cover each 200-line boundary", async t => {
 	const { cwd, change } = await fixture(t);
 	const sha = change(Array.from({ length: 401 }, (_, i) => "line" + (i + 1)).join("\n"));

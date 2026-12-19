@@ -94,12 +94,27 @@ test("registered tools execute a fresh read-only model loop and reject false com
 	const valid = { title: "Issue", evidence: "Observed", severity: "high" };
 	answers.push([call("bash", {})], [call("read_file", { path: "code", start: 0 })],
 		[call("log_an_issue", { ...valid, title: "x".repeat(181) })],
-		[call("log_an_issue", { ...valid, line: 1 })], [call("log_an_issue", valid)], [finish]);
+		[call("log_an_issue", { ...valid, line: 1, retryId: 1 })], [call("log_an_issue", { ...valid, retryId: 1 })], [finish]);
 	const recovered = await execute();
 	assert.equal(recovered.isError, false, recovered.details.summary);
 	assert.equal(recovered.details.findings.length, 1);
 	assert.equal(levels.at(-1), undefined);
 	for (const response of transcripts.slice(4, 8)) assert.equal((response.messages.at(-1) as any).isError, true);
+	// Neither another valid finding nor a correction of only one rejection clears the others.
+	const critical = { ...valid, severity: "critical", title: "Critical A", line: 1 };
+	answers.push([call("log_an_issue", critical)],
+		[call("log_an_issue", { ...valid, severity: "low", title: "Unrelated B" })], [finish],
+		[call("log_an_issue", { ...valid, title: "Rejected C", line: 3 })],
+		[call("log_an_issue", { ...critical, file: "code", retryId: 1 })],
+		[call("finish_review", { count: 2, summary: "still missing C", limits: [] })],
+		[call("log_an_issue", { ...valid, title: "Rejected C", file: "code", line: 3, retryId: 2 })],
+		[call("finish_review", { count: 3, summary: "all recorded", limits: [] })]);
+	const retried = await execute();
+	assert.equal(retried.details.summary, "all recorded");
+	assert.deepEqual(retried.details.findings.map((f: any) => f.severity), ["low", "critical", "high"]);
+	assert.match(JSON.stringify(transcripts.at(-5)?.messages.at(-1)), /pending retryId before finishing: 1/);
+	assert.match(JSON.stringify(transcripts.at(-2)?.messages.at(-1)), /pending retryId before finishing: 2/);
+	assert.ok(Value.Check(tools.review.outputSchema, retried.structuredContent));
 	for (const bad of [[], [call("bash", {})], [finish]]) {
 		const before = transcripts.length;
 		answers.push(...Array.from({ length: bad.length ? 6 : 1 }, () => bad));

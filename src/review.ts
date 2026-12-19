@@ -58,6 +58,7 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 		save(dir, runs);
 		writeReport(dir, runs);
 		progress?.(run);
+		let rangeChanged = false;
 		try {
 			const report = await reviewer({ cwd, run, diff, signal, previous: prior.flatMap(r => r.findings),
 				log(item) {
@@ -69,7 +70,8 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 			signal.throwIfAborted();
 			run.summary = report.summary;
 			run.limits.push(...report.limits);
-			if (await commit(cwd, "HEAD") !== head || await branch(cwd) !== name || await commit(cwd, target) !== tip) {
+			rangeChanged = await commit(cwd, "HEAD") !== head || await branch(cwd) !== name || await commit(cwd, target) !== tip;
+			if (rangeChanged) {
 				run.limits.push("Target or HEAD changed during review. Review the new range.");
 			}
 			signal.throwIfAborted();
@@ -79,7 +81,7 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 			run.summary = signal.aborted ? "Review cancelled." : `Review failed: ${error instanceof Error ? error.message : String(error)}`;
 		}
 		run.durationMs = Date.now() - start;
-		const repeatedGap = Boolean(continuing && last.head === head && last.partial && last.status === "completed" &&
+		const repeatedGap = Boolean(!rangeChanged && continuing && last.head === head && last.partial && last.status === "completed" &&
 			run.status === "completed" && run.limits.length);
 		decide(run, settings, repeatedGap);
 		save(dir, runs);
