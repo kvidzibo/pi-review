@@ -1,6 +1,8 @@
 import { join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
+import { Container, Text } from "@earendil-works/pi-tui";
+import { Value } from "typebox/value";
+import { reviewCard } from "./card.ts";
 import { worktree } from "./git.ts";
 import { describe, history, plain } from "./history.ts";
 import { resolveFindings, review } from "./review.ts";
@@ -9,18 +11,17 @@ import { input, resolveInput, result, type Input, type Result } from "./schema.t
 import { openSettings, readSettings } from "./settings.ts";
 export { parseSettings } from "./settings.ts";
 
-function card(r: Result, expanded: boolean) {
+function reviewNotice(r: Result) {
 	const lines = [`Round ${r.round} · ${r.scope} · ${r.head.slice(0, 10)} · ${plain(r.model)}`,
 		`${r.status} · ${r.outcome} · ${r.findings.length} findings${r.rereview ? " · re-review required" : ""}`];
-	for (const f of r.findings.slice(0, expanded ? undefined : 4)) {
+	for (const f of r.findings) {
 		const location = f.file ? ` ${plain(f.file)}${f.line ? `:${f.line}` : ""}` : "";
 		lines.push(`${f.id} ${f.severity.toUpperCase()}${location}  ${plain(f.title)}`);
-		if (expanded) lines.push(plain(f.evidence));
+		lines.push(plain(f.evidence));
 	}
-	if (!expanded && r.findings.length > 4) lines.push(`… ${r.findings.length - 4} more`);
-	if (expanded || r.status !== "completed") lines.push(plain(r.summary));
+	lines.push(plain(r.summary));
 	for (const limit of r.limits) lines.push(`Limit: ${plain(limit)}`);
-	if (expanded) lines.push(plain(r.report));
+	lines.push(plain(r.report));
 	return lines.join("\n");
 }
 
@@ -56,14 +57,21 @@ export default function piReview(pi: ExtensionAPI) {
 			const r = await start(ctx, args, signal, line => update?.({ content: [{ type: "text", text: line }], details: undefined }));
 			return { content: [{ type: "text", text: JSON.stringify(r) }], details: r, structuredContent: r, isError: r.status !== "completed" };
 		},
-		renderCall(args, theme) {
-			return new Text(theme.fg("toolTitle", theme.bold("Review")) + (typeof args.cwd === "string" ? `  ${plain(args.cwd)}` : ""), 0, 0);
+		renderShell: "self",
+		renderCall(args, theme, context) {
+			if (!context.isPartial) return new Container();
+			const cwd = typeof args.cwd === "string" ? `  ${plain(args.cwd)}` : "";
+			return new Text(theme.style("Review", { fg: "toolTitle", bold: true }) + cwd, context.outputPad, 0);
 		},
-		renderResult(output, { expanded }, theme) {
-			const r = output.details as Result | undefined;
+		renderResult(output, { expanded, isPartial }, theme, context) {
+			const cwd = typeof context.args?.cwd === "string" ? context.args.cwd : undefined;
+			if (!isPartial && Value.Check(result, output.details)) {
+				return reviewCard(output.details, theme, { expanded, cwd, outputPad: context.outputPad, key: context.keyText("app.tools.expand") });
+			}
 			const first = output.content[0];
-			if (!r?.head) return new Text(first?.type === "text" ? plain(first.text) : "", 0, 0);
-			return new Text(theme.fg(r.outcome === "clean" ? "success" : r.status === "completed" ? "warning" : "error", card(r, expanded)), 0, 0);
+			const message = first?.type === "text" ? plain(first.text) : "";
+			const title = isPartial ? "" : `Review${cwd ? `  ${plain(cwd)}` : ""}\n`;
+			return new Text(theme.fg(context.isError ? "error" : "toolOutput", title + message), context.outputPad, 0);
 		},
 	});
 	pi.registerTool({
@@ -96,7 +104,7 @@ export default function piReview(pi: ExtensionAPI) {
 				} else {
 					try {
 						const r = await start(ctx, { base: action || undefined }, undefined, line => ctx.ui.setStatus("pi-review", line));
-						ctx.ui.notify(card(r, true), r.status !== "completed" ? "error" : "info");
+						ctx.ui.notify(reviewNotice(r), r.status !== "completed" ? "error" : "info");
 					} finally { ctx.ui.setStatus("pi-review", undefined); }
 				}
 			} catch (error) { ctx.ui.notify(plain(String(error)), "error"); }
