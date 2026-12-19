@@ -27,6 +27,8 @@ The reviewer sees the **committed diff only**. Staged, unstaged and untracked fi
 
 ## Review tool
 
+Pi calls `review` directly so its card stays visible even in codemode’s `only` mode. Codemode scripts can’t call `tools.review()`.
+
 `review` accepts optional `cwd`, `base`, `requirements` and `focus`. For example:
 
 ```json
