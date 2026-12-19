@@ -401,8 +401,8 @@ async function bashSession(t: TestContext) {
 	return { cwd, tree, git, session, commands, answers, transcripts, run, reaches, usage: message.usage, model };
 }
 
-test("Bash only replaces every tool, retains Pi hooks and validates reports after all diff pages", async t => {
-	const { cwd, tree, git, session, commands, answers, transcripts, run, reaches, usage, model } = await bashSession(t);
+test("Bash only lets the reviewer fetch pinned changes without injected diffs and retains Pi hooks", async t => {
+	const { cwd, tree, git, session, commands, answers, transcripts, run, reaches } = await bashSession(t);
 	assert.deepEqual(reaches({}), []);
 	writeFileSync(join(cwd, "review.json"), '{"bashOnly":true}');
 	assert.deepEqual(reaches({}), ["bash"]);
@@ -411,50 +411,75 @@ test("Bash only replaces every tool, retains Pi hooks and validates reports afte
 	writeFileSync(join(tree, "code"), "uncommitted");
 	const finding = { severity: "high", title: "Broken", evidence: "Missing type", file: "code", line: 1 };
 	const report = (findings: object[]) => [{ type: "text" as const, text: JSON.stringify({ summary: "Checked types", limits: [], findings }) }];
-	answers.push(report([]), [call("git", { operation: "diff" }), call("bash", { command: "echo forbidden" }),
+	const base = git("rev-parse", "main").toString().trim();
+	const head = git("-C", tree, "rev-parse", "HEAD").toString().trim();
+	answers.push([call("bash", { command: `git diff --name-only ${base} ${head}` })],
+		[call("bash", { command: `git diff ${base} ${head} -- code | tail -c 100` })],
+		[call("git", { operation: "diff" }), call("bash", { command: "echo forbidden" }),
 		call("bash", { command: "head types.d.ts" }), call("bash", { command: "printf '%20000s' x; exit 7" })],
 		report([finding, { ...finding, file: "../code" }]), report([finding]));
 	const bash = await run();
 	assert.equal(bash.details.outcome, "changes_required", bash.details.summary);
 	assert.deepEqual(bash.details.findings, [{ ...finding, id: "R1-F1" }]);
-	assert.deepEqual(commands.map(c => c.timeout), [15, 15, 15]);
+	assert.deepEqual(commands.map(c => c.timeout), [15, 15, 15, 15, 15]);
 	const context = transcripts.at(-2)!;
 	assert.deepEqual(context.tools?.map(tool => tool.name), ["bash"]);
 	assert.doesNotMatch(context.systemPrompt!, /finish_review|log_an_issue|No shell/);
-	assert.match(JSON.stringify(context.messages), /diff --git a\/code.*last page/);
+	assert.match(context.systemPrompt!, /git diff/);
+	assert.equal(transcripts[0].messages.length, 1);
+	const users = context.messages.filter(m => m.role === "user");
+	assert.equal(users.length, 1);
+	assert.deepEqual(JSON.parse(String(users[0].content)), { cwd: tree, target: "main", scope: "full", base, head, requirements: "", previous: [] });
 	assert.doesNotMatch(JSON.stringify(context.messages), /uncommitted/);
 	const shellResults = context.messages.filter(m => m.role === "toolResult");
-	assert.deepEqual(shellResults.map(m => m.isError), [true, true, false, true]);
-	assert.match(JSON.stringify(shellResults[3]), /Truncated.*code 7/);
-	assert.ok(JSON.stringify(shellResults[3]).length < 17000);
+	assert.deepEqual(shellResults.map(m => m.isError), [false, false, true, true, false, true]);
+	assert.match(JSON.stringify(shellResults[0]), /code/);
+	assert.match(JSON.stringify(shellResults[1]), /last page/);
+	assert.match(JSON.stringify(shellResults[5]), /Truncated.*code 7/);
+	assert.ok(JSON.stringify(shellResults[5]).length < 17000);
 	assert.match(JSON.stringify(shellResults), /Blocked by hook.*live dependency/);
-
-	usage.totalTokens = model.contextWindow - 1000;
-	answers.push([{ type: "text", text: "next" }], report([finding]));
-	const partial = await run();
-	assert.equal(partial.details.blocked, true);
-	assert.match(partial.details.limits[0], /complete git diff: 1.*context/);
-	assert.equal(partial.details.findings.length, 1);
 
 	session.setActiveToolsByName(["review"]);
 	await assert.rejects(run(), /requires an enabled Bash tool/);
 });
 
-test("Bash-only partial reports still get correction turns when the diff exceeds the turn limit", async t => {
-	const { cwd, tree, git, answers, run, transcripts } = await bashSession(t);
+test("Bash only cannot report clean without a successful command and can disclose a blocker", async t => {
+	const { cwd, answers, run, transcripts } = await bashSession(t);
 	writeFileSync(join(cwd, "review.json"), '{"bashOnly":true}');
-	writeFileSync(join(tree, "code"), "line\n".repeat(200000));
-	git("-C", tree, "commit", "-qam", "large diff");
-	const next = [{ type: "text" as const, text: "next" }];
-	const report = { summary: "Checked code", findings: [], limits: [] };
-	// The first partial submission and its first four corrections are invalid.
-	answers.push(...Array(59).fill(next), [{ type: "text", text: JSON.stringify(report) }]);
+	const report = (limits: string[]) => [{ type: "text" as const, text: JSON.stringify({
+		summary: "Could not inspect changes", findings: [], limits, blocked: !!limits.length,
+	}) }];
+	answers.push([call("bash", { command: "echo forbidden" })], report([]), report(["Blocked by hook"]));
 	const result = await run();
 	assert.equal(result.details.outcome, "incomplete", result.details.summary);
 	assert.equal(result.details.blocked, true);
-	assert.match(result.details.limits[0], /turn limit/);
-	assert.match(JSON.stringify(transcripts[54].messages.at(-1)), /turn limit/);
+	assert.deepEqual(result.details.limits, ["Blocked by hook"]);
+	assert.match(JSON.stringify(transcripts[2].messages.at(-1)), /bash/i);
+});
+
+test("Bash only preserves partial findings and correction turns at the context and turn limits", async t => {
+	const { cwd, answers, run, transcripts, commands, usage, model } = await bashSession(t);
+	writeFileSync(join(cwd, "review.json"), '{"bashOnly":true}');
+	const finding = { severity: "low", title: "Broken", evidence: "Missing type" };
+	const report = [{ type: "text" as const, text: JSON.stringify({ summary: "Checked types", findings: [finding], limits: [] }) }];
+	const inspect = [call("bash", { command: "git diff --stat main HEAD" })];
+	answers.push(inspect, ...Array(53).fill([call("bash", { command: "echo forbidden" })]),
+		...Array(5).fill([{ type: "text", text: "invalid" }]), report);
+	const partial = await run();
+	assert.equal(partial.details.blocked, true);
+	assert.match(partial.details.limits[0], /turn limit/);
+	assert.equal(partial.details.findings.length, 1);
+	assert.equal(commands.length, 53);
+	assert.match(JSON.stringify(transcripts[54].messages.at(-1)), /Submit the JSON report/);
 	assert.match(JSON.stringify(transcripts[59].messages.at(-1)), /valid review JSON/);
+
+	usage.totalTokens = model.contextWindow - 1000;
+	answers.push(inspect, report);
+	const limited = await run();
+	assert.equal(limited.details.blocked, true);
+	assert.match(limited.details.limits[0], /context limit/);
+	assert.equal(commands.length, 53);
+	assert.doesNotMatch(JSON.stringify(transcripts.at(-1)!.messages), /diff --git/);
 });
 
 test("clickable status follows live tool and command reviews, including retries and cycle resets", async t => {
