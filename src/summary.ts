@@ -1,5 +1,5 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { sliceByColumn, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
+import { sliceByColumn, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
 import { duration, findingCount, findingRows, label, nextStep, panel, verdict, verdictLabel } from "./card.ts";
 import { plain, reviewAction } from "./history.ts";
 import type { Result, Run, Settings } from "./schema.ts";
@@ -109,60 +109,67 @@ function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof e
 	const attempts = groups.flatMap(group => group.rounds);
 	const muted = (s: string) => theme.fg("muted", s);
 	const warning = (s: string) => theme.fg("warning", s);
-	const lines = [label(theme, "review summary") + " " + verdict(last, theme) + muted(` · ${plain(last.head.slice(0, 10))} · ${last.scope}`),
-		muted(`${plain(cwd)} vs ${plain(target)}`)];
-	if (attempts.length > 1) {
-		const total = attempts.reduce((sum, a) => sum + a.durationMs, 0);
-		lines.push(muted(`${attempts.length} reviews · ${duration(total)} · ${findingCount(last.findings.length)} on latest`));
-	}
+	const title = label(theme, "review summary") + " " + verdict(last, theme);
+	const path = muted(`${plain(cwd)} vs ${plain(target)}`);
+	const total = attempts.reduce((sum, a) => sum + a.durationMs, 0);
+	const stats = `${attempts.length} review${attempts.length === 1 ? "" : "s"} · ${duration(total)}`;
+	// IDs are per attempt. A smaller count alone doesn't establish which issues disappeared.
+	const earlier = last.outcome === "clean" && last.scope === "full" ? rounds.flatMap(({ r }) => r.findings) : [];
 	if (detailed) {
+		const accent = (s: string) => theme.style(s, { fg: "accent", bold: true });
+		const gap = width - visibleWidth(title) - visibleWidth(stats);
+		const lines = gap >= 2 ? [title + " ".repeat(gap) + muted(stats)] : [title, muted(stats)];
+		lines.push(path);
+		const action = reviewAction(last);
+		if (action) lines.push("", accent("Next") + "  " + warning(action));
 		for (const group of groups.toReversed()) {
 			for (const [i, { r, durationMs }] of [...group.rounds.entries()].reverse()) {
 				const retry = group.rounds[i - 1]?.r.round === r.round ? " (retry)" : "";
-				const title = r === last ? muted("Latest") : verdict(r, theme);
-				lines.push("", title + muted(` · ${range(r)} · Round ${r.round}${retry} · ${r.scope} · ${plain(r.model)} · ${duration(durationMs)}`),
-					theme.fg("text", plain(r.summary)), ...findingRows(r.findings, theme, width, true));
-				for (const limit of r.limits) lines.push(warning(`Limit: ${plain(limit)}`));
-				if (r !== last || attempts.length === 1 || reviewAction(r)) {
-					lines.push(muted(findingCount(r.findings.length)) + (r === last ? nextStep(r, theme) : ""));
-				}
+				const heading = accent(`${r === last ? "Latest" : "Earlier"} · Round ${r.round}${retry}`);
+				const count = muted(findingCount(r.findings.length));
+				const rule = width - visibleWidth(heading) - visibleWidth(count) - 2;
+				lines.push("");
+				if (rule >= 3) lines.push(heading + muted(` ${"─".repeat(rule)} `) + count);
+				else lines.push(heading, count);
+				if (r !== last) lines.push(verdict(r, theme));
+				lines.push(muted(`${range(r)} · ${r.scope} · ${plain(r.model)} · ${duration(durationMs)}`), "", theme.fg("text", plain(r.summary)));
+				for (const limit of r.limits) lines.push("", warning("Coverage limit"), warning(plain(limit)));
+				if (r === last && earlier.length) lines.push(muted(`Not reported again: ${earlier.map(f => plain(f.id)).join(", ")}`));
+				if (r.findings.length) lines.push("", ...findingRows(r.findings, theme, width, true));
 				if (r === last && limits.length) lines.push("", warning("Earlier coverage gaps · resolution unconfirmed (see limits below)"));
 			}
 		}
-	} else {
-		lines.push("", theme.fg("text", preview(last.summary, width)));
-		if (last.findings.length) lines.push("", ...findingRows(last.findings.slice(0, 3), theme, width));
-		if (last.findings.length > 3) lines.push(muted(`… ${last.findings.length - 3} more`));
-		if (last.limits.length) lines.push(theme.fg("warning", preview(`Limit: ${last.limits[0]}`, width)));
-		if (last.limits.length > 1) lines.push(muted(`… ${last.limits.length - 1} more coverage limits`));
+		return lines;
 	}
-	// IDs are per attempt. A smaller count alone doesn't establish which issues disappeared.
-	if (last.outcome === "clean" && last.scope === "full") {
-		const earlier = rounds.flatMap(({ r }) => r.findings);
-		if (earlier.length) {
-			const shown = detailed ? earlier : earlier.slice(-3);
-			lines.push("", muted("Not reported again"));
-			for (const f of shown) lines.push(muted(plain(f.id)) + "  " + theme.fg("text", plain(f.title)));
-			if (earlier.length > shown.length) lines.push(muted(`… ${earlier.length - shown.length} more`));
+
+	const lines = [title + muted(` · ${plain(last.head.slice(0, 10))} · ${last.scope}`), path];
+	if (attempts.length > 1) lines.push(muted(`${stats} · ${findingCount(last.findings.length)} on latest`));
+	lines.push("", theme.fg("text", preview(last.summary, width)));
+	if (last.findings.length) lines.push("", ...findingRows(last.findings.slice(0, 3), theme, width));
+	if (last.findings.length > 3) lines.push(muted(`… ${last.findings.length - 3} more`));
+	if (last.limits.length) lines.push(warning(preview(`Limit: ${last.limits[0]}`, width)));
+	if (last.limits.length > 1) lines.push(muted(`… ${last.limits.length - 1} more coverage limits`));
+	if (earlier.length) {
+		const shown = earlier.slice(-3);
+		lines.push("", muted("Not reported again"));
+		for (const f of shown) lines.push(muted(plain(f.id)) + "  " + theme.fg("text", plain(f.title)));
+		if (earlier.length > shown.length) lines.push(muted(`… ${earlier.length - shown.length} more`));
+	}
+	lines.push("");
+	for (const group of groups) {
+		const { r: end } = group.rounds.at(-1)!;
+		lines.push(muted(timeline(group, groups.length > 1)) + (end === last ? nextStep(last, theme) : ""));
+		if (end !== last && (end.findings.length || end.status !== "completed")) {
+			lines.push(muted(preview(end.summary, width)), ...findingRows(end.findings.slice(0, 3), theme, width));
 		}
 	}
-	if (!detailed) {
-		lines.push("");
-		for (const group of groups) {
-			const { r: end } = group.rounds.at(-1)!;
-			lines.push(muted(timeline(group, groups.length > 1)) + (end === last ? nextStep(last, theme) : ""));
-			if (end !== last && (end.findings.length || end.status !== "completed")) {
-				lines.push(muted(preview(end.summary, width)), ...findingRows(end.findings.slice(0, 3), theme, width));
-			}
-		}
-		for (const { r } of rounds.slice(0, -1)) {
-			if (rechecked.has(r)) lines.push(muted(preview(`Earlier limit (Round ${r.round}): ${r.limits[0]}`, width)));
-		}
-		if (limits.length) {
-			lines.push("", warning("Earlier coverage gaps · resolution unconfirmed"));
-			for (const limit of limits.slice(0, 3)) lines.push(warning(preview(`• ${limit}`, width)));
-			if (limits.length > 3) lines.push(muted(`… ${limits.length - 3} more coverage limits`));
-		}
+	for (const { r } of rounds.slice(0, -1)) {
+		if (rechecked.has(r)) lines.push(muted(preview(`Earlier limit (Round ${r.round}): ${r.limits[0]}`, width)));
+	}
+	if (limits.length) {
+		lines.push("", warning("Earlier coverage gaps · resolution unconfirmed"));
+		for (const limit of limits.slice(0, 3)) lines.push(warning(preview(`• ${limit}`, width)));
+		if (limits.length > 3) lines.push(muted(`… ${limits.length - 3} more coverage limits`));
 	}
 	return lines;
 }

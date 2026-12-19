@@ -58,7 +58,7 @@ The notification adds nothing to model context and doesn't run another review. M
 Choose **After task** in `/pi-review` or set `taskSummary` in `review.json`:
 
 - `compact` (default): latest summary, up to three finding titles, review history and up to three distinct earlier unconfirmed limits. Across cycles, the history shows pinned ranges and groups identical retries. After a clean full review, it highlights findings not reported again within that cycle. This isn't proof of a fix.
-- `detailed`: every attempt's summary, findings, evidence and limits, newest first. The recap omits report links because a later review cycle can overwrite the file.
+- `detailed`: the latest verdict and next step, followed by a section for each attempt, newest first. Each section shows the finding count, commit range, scope, reviewer model, duration, full summary, coverage limits and all findings with evidence. After a clean full review, the latest section lists the IDs of earlier findings not reported again in that cycle. The recap omits report links because a later review cycle can overwrite the file.
 - `issues`: compact summary for worktrees with unconfirmed gaps or any cycle ending with findings, coverage limits, failure or cancellation.
 - `off`: no automatic summary. Inline cards and the saved **Review summary** remain available.
 
