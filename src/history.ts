@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, rmd
 import { join } from "node:path";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
-import { result, legacyValidation, type Run } from "./schema.ts";
+import { result, legacyValidation, type Result, type Run } from "./schema.ts";
 
 const { report: _report, ...fields } = result.properties;
 const historySchema = Type.Object({ version: Type.Literal(1), runs: Type.Array(Type.Object({
@@ -53,8 +53,14 @@ export function plain(str: string) {
 function escape(str: string) {
 	return plain(str).replace(/[&<>`*_{}\[\]()#!|~$@\\]/g, char => `&#${char.codePointAt(0)};`);
 }
+export function reviewAction(r: Omit<Result, "report">) {
+	if (r.blocked) return r.rereview ? "Re-review after fixes and unblocking" : "Blocked · resolve before retrying";
+	if (!r.rereview) return "";
+	return r.outcome === "changes_required" && !r.limits.length ? "Re-review after fixes" : "Re-review required";
+}
 export function describe(run: Run) {
-	return `Round ${run.round} · ${run.scope} · ${run.head.slice(0, 10)} · ${run.status} · ${run.outcome} · ${run.findings.length} findings${run.rereview ? " · re-review required" : ""}`;
+	const action = reviewAction(run);
+	return `Round ${run.round} · ${run.scope} · ${run.head.slice(0, 10)} · ${run.status} · ${run.outcome} · ${run.findings.length} findings${action ? ` · ${action}` : ""}`;
 }
 export function render(runs: Run[]) {
 	return runs.slice().reverse().map(run => {

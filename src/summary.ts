@@ -1,7 +1,7 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { sliceByColumn, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
 import { duration, findingCount, findingRows, label, nextStep, panel, verdict, verdictLabel } from "./card.ts";
-import { plain } from "./history.ts";
+import { plain, reviewAction } from "./history.ts";
 import type { Result, Run, Settings } from "./schema.ts";
 
 // Pi's transient notifications accept text, not components, and reserve a column on each side.
@@ -12,8 +12,9 @@ export function notice(card: Component) {
 
 // Plain-text /review for non-TUI clients. Only immediate results can safely link comment.md.
 export function reviewNotice(r: Result, durationMs: number) {
+	const action = reviewAction(r);
 	const lines = [`Round ${r.round} · ${r.scope} · ${r.head.slice(0, 10)} · ${plain(r.model)} · ${duration(durationMs)}`,
-		`${r.status} · ${r.outcome} · ${findingCount(r.findings.length)}${r.rereview ? " · re-review required" : ""}`];
+		`${r.status} · ${r.outcome} · ${findingCount(r.findings.length)}${action ? ` · ${action}` : ""}`];
 	for (const f of r.findings) {
 		const location = f.file ? ` ${plain(f.file)}${f.line ? `:${f.line}` : ""}` : "";
 		lines.push(`${f.id} ${f.severity.toUpperCase()}${location}  ${plain(f.title)}`);
@@ -37,7 +38,8 @@ export function historyNotice(runs: Run[], theme: Theme) {
 		const lines = [label(theme, "review history")];
 		for (const r of runs) {
 			lines.push("", verdict(r, theme) + theme.fg("muted", ` · Round ${r.round} · ${r.scope} · ${plain(r.head.slice(0, 10))} · ${findingCount(r.findings.length)}`));
-			if (r.rereview) lines.push(theme.fg("warning", "Re-review required"));
+			const action = reviewAction(r);
+			if (action) lines.push(theme.fg("warning", action));
 			lines.push(...findingRows(r.findings, theme, width));
 			if (r.sessionId) lines.push(theme.fg("muted", `pi --session ${plain(r.sessionId)}`));
 		}
@@ -55,17 +57,63 @@ function preview(text: string, width: number) {
 	return rows.join("\n");
 }
 
-function recap({ cwd, target, rounds }: ReviewGroup, detailed: boolean, theme: Theme, width: number) {
+function range(r: Result) {
+	return `${plain(r.base.slice(0, 10))}…${plain(r.head.slice(0, 10))}`;
+}
+
+// A later review of another range or cycle says nothing about these gaps.
+function earlierGaps(groups: ReviewGroup[]) {
+	const last = groups.at(-1)!.rounds.at(-1)!.r;
+	const gaps = new Set<Result>();
+	for (const { rounds } of groups) {
+		const covered = new Set<string>();
+		for (const { r } of rounds.toReversed()) {
+			const key = `${r.base}:${r.head}`;
+			if (r.status === "completed" && !r.limits.length) covered.add(key);
+			if (r !== last && r.limits.length && !covered.has(key)) gaps.add(r);
+		}
+	}
+	return gaps;
+}
+
+function timeline({ rounds }: ReviewGroup, multipleCycles: boolean) {
+	const { r: end } = rounds.at(-1)!;
+	if (multipleCycles && rounds.every(({ r }) => r.round === end.round && r.head === end.head && r.base === end.base &&
+		r.status === end.status && r.outcome === end.outcome && !r.findings.length)) {
+		return `${range(end)}  ${verdictLabel(end)}${rounds.length > 1 ? ` (${rounds.length} attempts)` : ""}`;
+	}
+	return rounds.map(({ r }, i) => {
+		const retry = rounds[i - 1]?.r.round === r.round ? " (retry)" : "";
+		const status = r.outcome === "changes_required" ? findingCount(r.findings.length) : verdictLabel(r);
+		return `${multipleCycles ? range(r) + "  " : ""}Round ${r.round}${retry}: ${status}`;
+	}).join(multipleCycles ? "\n" : " → ");
+}
+
+function recap(groups: ReviewGroup[], gaps: Set<Result>, detailed: boolean, theme: Theme, width: number) {
+	const { cwd, target, rounds } = groups.at(-1)!;
 	const { r: last } = rounds.at(-1)!;
+	const attempts = groups.flatMap(group => group.rounds);
 	const muted = (s: string) => theme.fg("muted", s);
+	const warning = (s: string) => theme.fg("warning", s);
 	const lines = [label(theme, "review summary") + " " + verdict(last, theme) + muted(` · ${plain(last.head.slice(0, 10))} · ${last.scope}`),
 		muted(`${plain(cwd)} vs ${plain(target)}`)];
+	if (attempts.length > 1) {
+		const total = attempts.reduce((sum, a) => sum + a.durationMs, 0);
+		lines.push(muted(`${attempts.length} reviews · ${duration(total)} · ${findingCount(last.findings.length)} on latest`));
+	}
 	if (detailed) {
-		for (const { r, durationMs } of rounds) {
-			lines.push("", verdict(r, theme) + muted(` · Round ${r.round} · ${r.scope} · ${plain(r.head.slice(0, 10))} · ${plain(r.model)} · ${duration(durationMs)}`),
-				theme.fg("text", plain(r.summary)), ...findingRows(r.findings, theme, width, true));
-			for (const limit of r.limits) lines.push(theme.fg("warning", `Limit: ${plain(limit)}`));
-			lines.push(muted(findingCount(r.findings.length)) + nextStep(r, theme));
+		for (const group of groups.toReversed()) {
+			for (const [i, { r, durationMs }] of [...group.rounds.entries()].reverse()) {
+				const retry = group.rounds[i - 1]?.r.round === r.round ? " (retry)" : "";
+				const title = r === last ? muted("Latest") : verdict(r, theme);
+				lines.push("", title + muted(` · ${range(r)} · Round ${r.round}${retry} · ${r.scope} · ${plain(r.model)} · ${duration(durationMs)}`),
+					theme.fg("text", plain(r.summary)), ...findingRows(r.findings, theme, width, true));
+				for (const limit of r.limits) lines.push(warning(`Limit: ${plain(limit)}`));
+				if (r !== last || attempts.length === 1 || reviewAction(r)) {
+					lines.push(muted(findingCount(r.findings.length)) + (r === last ? nextStep(r, theme) : ""));
+				}
+				if (r === last && gaps.size) lines.push("", warning("Earlier coverage gaps · resolution unconfirmed (see limits below)"));
+			}
 		}
 	} else {
 		lines.push("", theme.fg("text", preview(last.summary, width)));
@@ -85,16 +133,22 @@ function recap({ cwd, target, rounds }: ReviewGroup, detailed: boolean, theme: T
 		}
 	}
 	if (!detailed) {
-		const history = rounds.map(({ r }, i) => {
-			const retry = rounds[i - 1]?.r.round === r.round ? " (retry)" : "";
-			const status = r.outcome === "changes_required" ? findingCount(r.findings.length) : verdictLabel(r);
-			return `Round ${r.round}${retry}: ${status}`;
-		}).join(" → ");
-		lines.push("", muted(history) + nextStep(last, theme));
-		for (const { r } of rounds.slice(0, -1)) {
-			if (r.outcome === "incomplete" && r.limits.length) {
-				lines.push(muted(preview(`Earlier limit (Round ${r.round}): ${r.limits[0]}`, width)));
+		lines.push("");
+		for (const group of groups) {
+			const { r: end } = group.rounds.at(-1)!;
+			lines.push(muted(timeline(group, groups.length > 1)) + (end === last ? nextStep(last, theme) : ""));
+			if (end !== last && (end.findings.length || end.status !== "completed")) {
+				lines.push(muted(preview(end.summary, width)), ...findingRows(end.findings.slice(0, 3), theme, width));
 			}
+		}
+		for (const { r } of rounds.slice(0, -1)) {
+			if (!gaps.has(r) && r.limits.length) lines.push(muted(preview(`Earlier limit (Round ${r.round}): ${r.limits[0]}`, width)));
+		}
+		if (gaps.size) {
+			const limits = [...new Set([...gaps].flatMap(r => r.limits))];
+			lines.push("", warning("Earlier coverage gaps · resolution unconfirmed"));
+			for (const limit of limits.slice(0, 3)) lines.push(warning(preview(`• ${limit}`, width)));
+			if (limits.length > 3) lines.push(muted(`… ${limits.length - 3} more coverage limits`));
 		}
 	}
 	return lines;
@@ -102,8 +156,17 @@ function recap({ cwd, target, rounds }: ReviewGroup, detailed: boolean, theme: T
 
 export function taskSummary(groups: ReviewGroup[], mode: Settings["taskSummary"], theme: Theme) {
 	if (mode === "off") return "";
-	return groups
-		.filter(group => mode !== "issues" || group.rounds.at(-1)!.r.outcome !== "clean")
-		.map(group => notice(panel(theme, "summary", 1, width => recap(group, mode === "detailed", theme, width))))
-		.join("\n\n");
+	const trees = new Map<string, ReviewGroup[]>();
+	for (const group of groups) {
+		const cycles = trees.get(group.cwd) ?? [];
+		cycles.push(group);
+		trees.set(group.cwd, cycles);
+	}
+	const cards = [];
+	for (const cycles of trees.values()) {
+		const gaps = earlierGaps(cycles);
+		if (mode === "issues" && !gaps.size && cycles.every(group => group.rounds.at(-1)!.r.outcome === "clean")) continue;
+		cards.push(notice(panel(theme, "summary", 1, width => recap(cycles, gaps, mode === "detailed", theme, width))));
+	}
+	return cards.join("\n\n");
 }

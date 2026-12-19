@@ -313,12 +313,36 @@ test("manual limits do not cause paid retries or disappear from fix-only reviews
 	assert.match(fix.limits.join(""), /Binary/);
 });
 
+test("blocked gaps need intervention immediately, without advancing rounds or suppressing serious findings", async t => {
+	const { run, tree, change } = await fixture(t);
+	const blocked = { ...done, limits: ["Dependency not committed"], blocked: true };
+	const first = await run(async () => blocked);
+	assert.equal(first.blocked, true);
+	assert.equal(first.rereview, false);
+	assert.equal(first.outcome, "incomplete");
+	assert.equal(history(tree.dir)[0].blocked, true);
+	assert.match(readFileSync(first.report, "utf8"), /Blocked · resolve before retrying/);
+	change("new change");
+	const significant = await run(async ({ log }) => { log(issue); return blocked; });
+	assert.equal(significant.round, 1);
+	assert.equal(significant.outcome, "changes_required");
+	assert.equal(significant.rereview, true);
+	assert.equal(significant.blocked, true);
+	assert.match(readFileSync(first.report, "utf8"), /Re-review after fixes and unblocking/);
+	change("unblocked");
+	const complete = await run(async () => done);
+	assert.equal(complete.round, 1);
+	assert.equal(complete.outcome, "clean");
+	assert.equal(complete.blocked, undefined);
+});
+
 test("repeated coverage gaps stop recommending retries and never advance the baseline", async t => {
 	const { run } = await fixture(t);
 	const gap = async () => ({ ...done, limits: ["Missing context"] });
 	assert.equal((await run(gap)).rereview, true);
 	const second = await run(gap);
 	assert.equal(second.rereview, false);
+	assert.equal(second.blocked, true);
 	assert.equal(second.outcome, "incomplete");
 	assert.equal((await run(async () => done)).round, 1);
 });

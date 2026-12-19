@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Combine review cycles into one task recap per worktree. Lead with the latest verdict and show earlier unconfirmed coverage gaps separately.
+- Flag missing sources and other blockers on the first review instead of requesting an unchanged retry. Transient gaps remain retryable.
+
 - Show remaining paths after each diff and require a separate reason for any skipped diffs, even when other coverage limits are reported.
 
 - Start reviews with the worktree path and pinned range instead of sending a patch up front. The read-only `git` tool lists changes, pages through diffs and provides commit subjects and line attribution. Remove the 384 KiB patch cutoff and check for missed diffs before accepting a complete review.

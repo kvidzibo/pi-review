@@ -39,7 +39,7 @@ export const result = Type.Object({
 	round: Type.Integer(), scope: StringEnum(["full", "fix"] as const),
 	status: StringEnum(["completed", "failed", "cancelled"] as const),
 	outcome: StringEnum(["clean", "changes_required", "incomplete", "failed"] as const),
-	rereview: Type.Boolean(), base: Type.String(), head: Type.String(),
+	rereview: Type.Boolean(), blocked: Type.Optional(Type.Boolean()), base: Type.String(), head: Type.String(),
 	sessionId: Type.Optional(Type.String({ pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]*$" })),
 	model: Type.String(), summary: Type.String(), findings: Type.Array(finding), limits: Type.Array(Type.String()), report: Type.String(),
 }, strict);
