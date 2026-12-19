@@ -89,7 +89,7 @@ const theme = new Theme({
 	muted: 8, dim: 8, borderMuted: 8, thinkingXhigh: 5,
 } as any, { selectedBg: 4, toolPendingBg: 0 } as any, "truecolor");
 const renderContext = {
-	args: {}, outputPad: 1, isPartial: false, durationMs: undefined as number | undefined,
+	args: {}, state: {}, outputPad: 1, isPartial: false, durationMs: undefined as number | undefined,
 	keyText: (id: string) => id === "app.tools.expand" ? "alt+o" : "",
 };
 
@@ -99,6 +99,7 @@ test("review renderer adapts to terminal width, expansion and review policy", ()
 	const tool = tools.review;
 	assert.equal(tool.renderShell, "self");
 	assert.deepEqual(tool.renderCall({}, theme, renderContext).render(80), []);
+
 	const result: Result = {
 		status: "completed", outcome: "changes_required", rereview: true, round: 3, scope: "fix",
 		base: "a".repeat(40), head: "b".repeat(40), model: "test/model", summary: "Summary", report: "comment.md", limits: [],
@@ -112,7 +113,32 @@ test("review renderer adapts to terminal width, expansion and review policy", ()
 	const view = (component: Component, width = 86) => component.render(width).map(stripTerminalSequences).join("\n");
 	const collapsed = card(result);
 	const wide = view(collapsed);
-	assert.doesNotMatch(wide, /test\/model ·/);
+	assert.doesNotMatch(wide, /test\/model ·|thinking:/);
+	const details = {
+		status: "running", round: 3, scope: "fix", head: result.head, model: "local-review/gpt-6.3-astra",
+		thinking: "xhigh", count: 0, elapsed: "1m 21s",
+	};
+	const startup = { ...renderContext, args: { cwd: "worktree" }, state: {}, isPartial: true, executionStarted: true };
+	const header = tool.renderCall(startup.args, theme, startup);
+	assert.equal(header.render(80).length, 1);
+	assert.match(view(header), /Review +worktree/);
+	const pending = { content: [{ type: "text", text: "Starting review · 1s elapsed" }] };
+	assert.match(view(tool.renderResult(pending, startup, theme, startup)), /Starting review/);
+	assert.match(view(header), /Review +worktree/);
+	const started = tool.renderResult({ details, content: [] }, startup, theme, startup);
+	assert.deepEqual(header.render(80), []);
+	assert.match(view(started), /worktree/);
+	const live = tool.renderResult({ details, content: [] }, { isPartial: true }, theme, renderContext);
+	const progress = view(live, 80);
+	assert.equal(progress.split("\n").length, 3);
+	assert.match(progress, /╭─ Review · Running · 1m 21s .*Round 3 · fix ─╮/);
+	assert.match(progress, /bbbbbbbbbb · local-review\/gpt-6.3-astra · thinking: xhigh +0 findings/);
+	assert.doesNotMatch(progress, /Clean|No findings|Re-review|details/);
+	assert.match(view(live, 55), /gpt-6.3-astra +│\s+│ +thinking: xhigh +0 findings/);
+	for (const width of [1, 8, 22, 38, 55, 80, 120]) {
+		for (const line of live.render(width)) assert.ok(visibleWidth(line) <= width);
+	}
+	assert.equal(view(live, 80), progress);
 	for (const [durationMs, expected] of [[372, "372ms"], [9500, "9s"], [81400, "1m 21s"], [3723000, "1h 2m 3s"]] as const) {
 		assert.ok(view(card(result, false, { ...renderContext, durationMs })).includes(`test/model · ${expected}`));
 	}
@@ -180,7 +206,7 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	];
 	const transcripts: Context[] = [];
 	const levels: (string | undefined)[] = [];
-	const updates: string[] = [];
+	const updates: { content: { text: string }[]; details: unknown }[] = [];
 	t.mock.timers.enable({ apis: ["setInterval"] });
 	const ctx = { cwd, mode: "tui", thinkingLevel: "high", model: { provider: "fake", id: "test", reasoning: true }, modelRegistry: {
 		streamSimple(_model: unknown, context: Context, options: { reasoning?: string }) {
@@ -191,11 +217,16 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 		},
 	} };
 	const execute = () => tools.review.execute("id", {}, undefined,
-		(update: { content: { text: string }[] }) => updates.push(update.content[0].text), ctx);
+		(update: typeof updates[number]) => updates.push(update), ctx);
 	const res = await execute();
 	assert.equal(updates.length, 3); // Initial progress, timer tick, logged finding.
-	assert.match(updates[1], /0 findings · .*s elapsed/);
-	assert.match(updates[2], /1 finding · .*s elapsed/);
+	assert.match(updates[1].content[0].text, /0 findings · .*s elapsed/);
+	assert.match(updates[2].content[0].text, /1 finding · .*s elapsed/);
+	const view = (output: unknown, isPartial = false) => tools.review.renderResult(output, { expanded: false, isPartial }, theme, renderContext)
+		.render(80).map(stripTerminalSequences).join("\n");
+	assert.match(view(updates[1], true), /fake\/test · thinking: high +0 findings/);
+	assert.match(view(updates[2], true), /fake\/test · thinking: high +1 finding /);
+	assert.match(view(res), /fake\/test · thinking: high/);
 	t.mock.timers.tick(2000);
 	assert.equal(updates.length, 3);
 	assert.equal(res.isError, false, res.details.summary);
@@ -217,6 +248,8 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 		[call("log_an_issue", { ...valid, line: 1, retryId: "1" })], [call("log_an_issue", { ...valid, retryId: "1" })], [finish]);
 	const recovered = await execute();
 	assert.equal(recovered.isError, false, recovered.details.summary);
+	assert.match(view(updates.at(-1), true), /fake\/test · thinking: off/);
+	assert.match(view(recovered), /fake\/test · thinking: off/);
 	assert.equal(recovered.details.findings.length, 1);
 	assert.match(JSON.stringify(transcripts[7].messages.at(-1)), /Resubmit this finding with retryId: 1\./);
 	assert.equal(levels.at(-1), undefined);

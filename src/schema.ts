@@ -43,6 +43,17 @@ export const result = Type.Object({
 	model: Type.String(), summary: Type.String(), findings: Type.Array(finding), limits: Type.Array(Type.String()), report: Type.String(),
 }, strict);
 export type Result = Static<typeof result>;
+
+// Pi persists tool details separately from the model-facing review result.
+// Older sessions have no thinking level; don't infer one from current settings.
+export const cardResult = Type.Object({ ...result.properties, thinking: Type.Optional(Type.String()) }, strict);
+export type CardResult = Static<typeof cardResult>;
+export const progress = Type.Object({
+	status: Type.Literal("running"), round: result.properties.round, scope: result.properties.scope,
+	head: Type.String(), model: Type.String(), thinking: Type.String(), count: Type.Integer(), elapsed: Type.String(),
+}, strict);
+export type Progress = Static<typeof progress>;
+
 // Older history entries may contain parent checks. Never carry them into new reviews.
 export const legacyValidation = Type.Array(Type.Object({
 	check: text(256), result: StringEnum(["passed", "failed", "inconclusive"] as const), details: Type.Optional(Type.String({ maxLength: 4096 })),

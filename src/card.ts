@@ -1,7 +1,7 @@
 import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
 import { plain } from "./history.ts";
-import type { Issue, Result } from "./schema.ts";
+import type { CardResult, Issue, Progress, Result } from "./schema.ts";
 
 const severityColors: Record<Issue["severity"], ThemeColor> = {
 	critical: "error", high: "error", medium: "warning", low: "accent",
@@ -29,7 +29,7 @@ export function duration(ms: number, live = false) {
 
 interface CardOptions { expanded: boolean; outputPad: number; key: string; cwd?: string; durationMs?: number }
 
-export function reviewCard(r: Result, theme: Theme, options: CardOptions): Component {
+export function reviewCard(r: CardResult | Progress, theme: Theme, options: CardOptions): Component {
 	let cached: { width: number; lines: string[] } | undefined;
 	return {
 		invalidate() { cached = undefined; },
@@ -40,14 +40,17 @@ export function reviewCard(r: Result, theme: Theme, options: CardOptions): Compo
 	};
 }
 
-function layout(r: Result, theme: Theme, { expanded, outputPad, key, cwd, durationMs }: CardOptions, width: number) {
+function layout(r: CardResult | Progress, theme: Theme, { expanded, outputPad, key, cwd, durationMs }: CardOptions, width: number) {
 	if (width < 1) return [];
 	const pad = " ".repeat(Math.min(outputPad, Math.floor((width - 1) / 2)));
 	const available = width - pad.length * 2;
 	const border = (s: string) => theme.fg("borderMuted", s);
 	const dim = (s: string) => theme.fg("dim", s);
 	const muted = (s: string) => theme.fg("muted", s);
-	const title = theme.style("Review", { fg: "toolTitle", bold: true }) + dim(" · ") + verdict(r, theme);
+	const status = r.status === "running"
+		? theme.style("Running", { fg: "accent", bold: true }) + dim(" · ") + theme.fg("toolTitle", plain(r.elapsed))
+		: verdict(r, theme);
+	const title = theme.style("Review", { fg: "toolTitle", bold: true }) + dim(" · ") + status;
 	const round = muted(`Round ${r.round} · ${r.scope}`);
 	const rule = available - visibleWidth(title) - visibleWidth(round) - 8;
 	// When the header no longer fits, use the full text width instead of clipping the verdict.
@@ -68,12 +71,32 @@ function layout(r: Result, theme: Theme, { expanded, outputPad, key, cwd, durati
 		}
 	}
 
+	function finish() {
+		if (framed) lines.push(border(`╰${"─".repeat(available - 2)}╯`));
+		return lines.map(line => pad + line + pad);
+	}
+
 	if (framed) lines.push(border("╭─ ") + title + border(` ${"─".repeat(rule)} `) + round + border(" ─╮"));
 	else row(title, round);
 	const metadata = [theme.fg("accent", plain(r.head.slice(0, 10))), muted(plain(r.model))];
+	if (r.thinking) metadata.push(muted(`thinking: ${plain(r.thinking)}`));
 	if (durationMs !== undefined) metadata.push(muted(duration(durationMs)));
-	row(metadata.join(dim(" · ")), r.outcome === "clean" ? muted("No findings") : "");
+	const count = r.status === "running" ? theme.fg(r.count ? "warning" : "muted", findingCount(r.count))
+		: r.outcome === "clean" ? muted("No findings") : "";
+	// Break between fields, not at the separator or inside the thinking label.
+	let left = metadata[0];
+	for (let i = 1; i < metadata.length; i++) {
+		const joined = left + dim(" · ") + metadata[i];
+		const reserve = count && i === metadata.length - 1 ? visibleWidth(count) + 2 : 0;
+		if (visibleWidth(joined) + reserve <= inner) left = joined;
+		else {
+			row(left);
+			left = metadata[i];
+		}
+	}
+	row(left, count);
 	if (cwd) row(muted(plain(cwd)));
+	if (r.status === "running") return finish();
 	if (r.findings.length) row("");
 	for (const f of r.findings.slice(0, expanded ? undefined : 4)) {
 		const label = f.severity.toUpperCase();
@@ -102,6 +125,5 @@ function layout(r: Result, theme: Theme, { expanded, outputPad, key, cwd, durati
 	if (expanded || r.status !== "completed") row(muted(plain(r.summary)));
 	for (const limit of r.limits) row(theme.fg("warning", `Limit: ${plain(limit)}`));
 	if (expanded) row(dim(plain(r.report)));
-	if (framed) lines.push(border(`╰${"─".repeat(available - 2)}╯`));
-	return lines.map(line => pad + line + pad);
+	return finish();
 }
