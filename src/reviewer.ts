@@ -69,7 +69,9 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 					if (++corrections > 5) throw new Error("Reviewer exceeded the tool correction limit.");
 					let instruction = "Correct the rejected call: ";
 					if (call.name === "log_an_issue") {
-						const id = call.arguments?.retryId;
+						// Validation coerces numeric strings, but a rejected call still has its raw arguments.
+						const raw = call.arguments?.retryId;
+						const id = typeof raw === "string" ? Number(raw) : raw;
 						const retryId = typeof id === "number" && pending.has(id) ? id : nextRetry++;
 						pending.add(retryId);
 						instruction = `Resubmit this finding with retryId: ${retryId}. Correct the error: `;

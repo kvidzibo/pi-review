@@ -94,10 +94,11 @@ test("registered tools execute a fresh read-only model loop and reject false com
 	const valid = { title: "Issue", evidence: "Observed", severity: "high" };
 	answers.push([call("bash", {})], [call("read_file", { path: "code", start: 0 })],
 		[call("log_an_issue", { ...valid, title: "x".repeat(181) })],
-		[call("log_an_issue", { ...valid, line: 1, retryId: 1 })], [call("log_an_issue", { ...valid, retryId: 1 })], [finish]);
+		[call("log_an_issue", { ...valid, line: 1, retryId: "1" })], [call("log_an_issue", { ...valid, retryId: "1" })], [finish]);
 	const recovered = await execute();
 	assert.equal(recovered.isError, false, recovered.details.summary);
 	assert.equal(recovered.details.findings.length, 1);
+	assert.match(JSON.stringify(transcripts[7].messages.at(-1)), /Resubmit this finding with retryId: 1\./);
 	assert.equal(levels.at(-1), undefined);
 	for (const response of transcripts.slice(4, 8)) assert.equal((response.messages.at(-1) as any).isError, true);
 	// Neither another valid finding nor a correction of only one rejection clears the others.
