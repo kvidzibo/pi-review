@@ -96,7 +96,7 @@ test("review summary reads the latest worktree attempt, scrolls and returns with
 	mkdirSync(tree.dir);
 	const first: Run = {
 		round: 1, scope: "full", cycle: 1, branch: "demo", target: "main", base: "a", tip: "a", mergeBase: "a", head: "b",
-		model: "test/review", thinking: "high", durationMs: 2000, requirements: "", focus: [], partial: false,
+		model: "test/review", thinking: "high", durationMs: 2000, requirements: "", partial: false,
 		status: "completed", outcome: "clean", rereview: false, summary: "Old summary", limits: [], findings: [],
 	};
 	save(tree.dir, [first, { ...first, round: 2, outcome: "changes_required", rereview: true, summary: "Checked sessions",

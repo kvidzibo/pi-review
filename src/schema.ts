@@ -10,19 +10,13 @@ export const input = Type.Object({
 	cwd,
 	base: Type.Optional(Type.String({ pattern: "\\S" })),
 	requirements: Type.Optional(text(16000)),
-	focus: Type.Optional(Type.Array(text(512), { maxItems: 16 })),
-	tools: Type.Optional(Type.Array(Type.Object({
-		name: Type.String({ pattern: "^[a-zA-Z][a-zA-Z0-9_]{0,63}$" }),
-		description: text(512),
-		command: Type.String({ pattern: "^(?=[\\s\\S]*\\S)[^\\x00]+$", maxLength: 4096 }),
-	}, strict), { maxItems: 8 })),
 }, strict);
 export type Input = Static<typeof input>;
 
 // Advertise the call shape once; enforce repetitive string and size limits locally.
 function toolInput<T extends TSchema>(schema: T) {
 	const compact = JSON.stringify(schema, (key, value) =>
-		["pattern", "maxLength", "maxItems"].includes(key) ? undefined : value);
+		["pattern", "maxLength"].includes(key) ? undefined : value);
 	return {
 		parameters: Type.Unsafe<Static<T>>(JSON.parse(compact)),
 		validate(args: Static<T>) {
@@ -71,7 +65,6 @@ export interface Run extends Omit<Result, "report"> {
 	tip: string;
 	cycle: number;
 	requirements: string;
-	focus: string[];
 	validation?: Static<typeof legacyValidation>;
 	mergeBase: string;
 	partial: boolean;

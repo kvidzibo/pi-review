@@ -2,13 +2,13 @@
 
 ## Unreleased
 
+- Remove the `focus` and `tools` arguments from `review`. Use `requirements` for task-specific context. Older reviews remain readable.
+
 - Keep verdicts tied to the pinned commits even if refs move. Let reviewers assess binary, submodule and encoding gaps instead of automatically marking reviews incomplete.
 
 - Add an opt-in **Bash only** setting in `/pi-review` that replaces all reviewer tools with Pi’s Bash tool and accepts findings in a final JSON report.
 
 - Bundle an optional Pi Review Icons font and Kitty mapping for a larger code-review bubble in the existing footer row.
-
-- Let the parent supply fixed, no-argument Bash inspections for a single `review` call. The reviewer can request live evidence without changing the pinned Git review range.
 
 - Show a clickable review status alongside other extensions in Pi’s footer with live progress, the latest result, attempt count and total cycle time. Click in fullscreen mode to inspect findings without starting another review.
 
