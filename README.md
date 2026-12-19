@@ -51,9 +51,9 @@ Call `review` again after committing fixes. Requirements and focus are retained 
 
 ### Review status
 
-Once a review starts in Pi’s terminal, a one-line status appears below the editor, just above the existing footer. Both the tool and `/review` show the current round, elapsed time and finding count here. When the review finishes, the row shows the latest result, number of attempts (including retries) and total recorded review time for that worktree’s current review cycle. A running review takes priority over a finished one. The row resets on session change or reload.
+Once a review starts in Pi’s terminal, its status appears alongside other extensions on the bottom line of Pi’s footer. Both the tool and `/review` show the current round, elapsed time and finding count here. When the review finishes, the row shows the latest result, number of attempts (including retries) and total recorded review time for that worktree’s current review cycle. A running review takes priority over a finished one. The row resets on session change or reload.
 
-In fullscreen mode, click anywhere on the status to see the reviewed worktree, live progress, findings, file locations and evidence. The view follows that attempt through completion. Use ↑/↓ or Page Up/Down to scroll and Esc to close it. Without mouse support, use `/pi-review` → **Review summary** in the reviewed worktree for the latest saved attempt.
+In fullscreen mode with Pi’s built-in footer, click the review status to see the reviewed worktree, live progress, findings, file locations and evidence. The view follows that attempt through completion. Use ↑/↓ or Page Up/Down to scroll and Esc to close it. Custom footers control how they display extension statuses and handle clicks. Without mouse support, use `/pi-review` → **Review summary** in the reviewed worktree for the latest saved attempt.
 
 The default icon is the Nerd Fonts code-review bubble. If your terminal doesn’t support it, set `"statusIcon": false` in `review.json` to use `[review]` starting with the next review.
 

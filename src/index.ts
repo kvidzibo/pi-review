@@ -159,11 +159,12 @@ export default function piReview(pi: ExtensionAPI) {
 						...r.findings.map(f => `  ${plain(f.id)} ${plain(f.title)}${f.resolution ? ` — ${plain(f.resolution)}` : ""}`)]);
 					ctx.ui.notify(rows.join("\n"));
 				} else {
+					const statusKey = ctx.mode === "tui" ? "pi-review-starting" : "pi-review";
 					let textStatus = false;
 					try {
 						const { r, durationMs, thinking } = await start(ctx, { base: action || undefined }, undefined, (line, progress) => {
 							// Keep the text status for Git setup and non-TUI clients only.
-							if (!progress || textStatus) ctx.ui.setStatus("pi-review", progress ? undefined : line);
+							if (!progress || textStatus) ctx.ui.setStatus(statusKey, progress ? undefined : line);
 							textStatus = !progress;
 						});
 						const message = ctx.mode === "tui"
@@ -172,7 +173,7 @@ export default function piReview(pi: ExtensionAPI) {
 						// Pi prefixes errors with "Error: "; start the full-width card on its own line.
 						const failed = r.status !== "completed";
 						ctx.ui.notify(failed && ctx.mode === "tui" ? "\n" + message : message, failed ? "error" : "info");
-					} finally { if (textStatus) ctx.ui.setStatus("pi-review", undefined); }
+					} finally { if (textStatus) ctx.ui.setStatus(statusKey, undefined); }
 				}
 			} catch (error) { ctx.ui.notify(plain(String(error)), "error"); }
 		},

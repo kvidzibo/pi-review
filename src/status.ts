@@ -1,5 +1,5 @@
-import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, visibleWidth } from "@earendil-works/pi-tui";
+import { FooterComponent, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
+import { Container, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { duration, findingCount, verdict, type ReviewDisplay } from "./card.ts";
 import { plain } from "./history.ts";
 import type { Run } from "./schema.ts";
@@ -30,7 +30,9 @@ function statusLine(item: Attempt, theme: Theme) {
 export class ReviewStatus {
 	private active = new Set<Attempt>();
 	private latest?: Attempt;
-	private redraw?: () => void;
+	private mounted = false;
+	private current?: Attempt;
+	private text = "";
 
 	start(ctx: ExtensionContext, cwd: string, prior: Run[], icon: boolean) {
 		const runs = prior.length + 1;
@@ -45,34 +47,65 @@ export class ReviewStatus {
 				this.active.delete(item);
 				this.latest = item;
 			}
-			if (this.redraw) this.redraw();
-			else this.mount(ctx);
+			this.current = [...this.active].at(-1) ?? this.latest;
+			this.publish(ctx);
+			if (!this.mounted) this.mount(ctx);
 		};
 	}
 
+	private publish(ctx: ExtensionContext) {
+		if (!this.current) return;
+		this.text = statusLine(this.current, ctx.ui.theme);
+		ctx.ui.setStatus("pi-review", this.text);
+	}
+
 	private mount(ctx: ExtensionContext) {
-		// Pi's setStatus is text-only. A below-editor widget leaves the user's footer intact.
-		ctx.ui.setWidget("pi-review", (tui, theme) => {
-			this.redraw = () => tui.requestRender();
-			let shown: Attempt | undefined;
-			let cells = 0, open = false;
-			return {
-				invalidate() {},
-				render: width => {
-					shown = [...this.active].at(-1) ?? this.latest;
-					if (!shown || width < 1) return [];
-					const line = truncateToWidth(statusLine(shown, theme), width);
-					cells = visibleWidth(line);
-					return [line];
-				},
-				handleMouse(event) {
-					if (event.type !== "click" || event.button !== "left" || event.x >= cells || !shown || open) return;
-					open = true;
-					void showReview(ctx, shown, true).catch(error => ctx.ui.notify(plain(String(error)), "error"))
-						.finally(() => { open = false; });
-					return { handled: true };
-				},
-			};
+		this.mounted = true;
+		// setStatus owns placement. Pi exposes the TUI through component factories, but
+		// clears the footer before calling setFooter's factory. Capture only Pi's own
+		// footer first; leave custom footers and unknown layouts completely alone.
+		ctx.ui.setWidget("pi-review", tui => {
+			const dock = tui.children.at(-1);
+			const footer = dock instanceof Container && dock.children.length === 1 ? dock.children[0] : undefined;
+			if (footer instanceof FooterComponent) this.enableClicks(ctx, footer);
+			return new Container();
 		}, { placement: "belowEditor" });
+		ctx.ui.setWidget("pi-review", undefined);
+	}
+
+	private enableClicks(ctx: ExtensionContext, footer: FooterComponent) {
+		let shown: Attempt | undefined;
+		let row = -1, line = "", text = "", open = false;
+		ctx.ui.setFooter(() => ({
+			invalidate: () => {
+				footer.invalidate();
+				this.publish(ctx);
+			},
+			render: width => {
+				const lines = footer.render(width);
+				// Hit-test the displayed frame, not a pending timer update or fixed columns.
+				row = lines.length - 1;
+				line = lines[row] ?? "";
+				text = this.text;
+				shown = this.current;
+				return lines;
+			},
+			handleMouse(event) {
+				if (event.type !== "click" || event.button !== "left" || event.y !== row || !shown || open) return;
+				const visible = stripTerminalSequences(line).replace(/\.\.\.$/, "");
+				const status = stripTerminalSequences(text);
+				// The footer may have truncated our status. Only the visible portion is clickable.
+				const full = visible.indexOf(status);
+				const start = full >= 0 ? full : visible.lastIndexOf(status.split(" ", 1)[0]);
+				if (start < 0) return;
+				const part = visible.slice(start, start + status.length);
+				const left = visibleWidth(visible.slice(0, start));
+				if (!status.startsWith(part) || event.x < left || event.x >= left + visibleWidth(part)) return;
+				open = true;
+				void showReview(ctx, shown, true).catch(error => ctx.ui.notify(plain(String(error)), "error"))
+					.finally(() => { open = false; });
+				return { handled: true };
+			},
+		}));
 	}
 }

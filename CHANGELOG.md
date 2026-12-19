@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Show a clickable review status below Pi’s editor with live progress, the latest result, attempt count and total cycle time. Click in fullscreen mode to inspect findings without starting another review.
+- Show a clickable review status alongside other extensions in Pi’s footer with live progress, the latest result, attempt count and total cycle time. Click in fullscreen mode to inspect findings without starting another review.
 
 - Combine review cycles into one task recap per worktree. Lead with the latest verdict and show earlier unconfirmed coverage gaps separately.
 - Flag missing sources and other blockers on the first review instead of requesting an unchanged retry. Transient gaps remain retryable.
