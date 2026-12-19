@@ -96,7 +96,7 @@ Use a real provider/model available in Pi. Thinking levels: `off`, `minimal`, `l
 
 The selected provider receives the patch, requirements, focus, previous findings and requested committed source excerpts. Only review repositories you trust and are authorized to share with that provider.
 
-At either pinned commit (default head), the reviewer can read files (`read_file`), search text literally (`search`) or by POSIX extended regex (`grep`), find files recursively by glob (`find`) and list a directory (`ls`). `grep`, `find` and `ls` accept a repository-relative path. `find` matches basenames unless the glob contains `/`, in which case it matches paths relative to the selected directory. Use simple globs like `*.ts` or `src/**/*.ts` (at most four stars, no braces or extglobs, explicit leading dots).
+At either pinned commit (default head), the reviewer can read files (`read_file`), search text with `grep` (POSIX extended regex by default, or `literal: true` for a substring), find files recursively by glob (`find`) and list a directory (`ls`). `grep`, `find` and `ls` accept a repository-relative path. Both `grep` modes support `ignoreCase: true`. `find` matches basenames unless the glob contains `/`, in which case it matches paths relative to the selected directory. Use simple globs like `*.ts` or `src/**/*.ts` (at most four stars, no braces or extglobs, explicit leading dots).
 
 The reviewer records findings with `log_an_issue` and ends with `finish_review`. It has no shell, write tools, parent tools, extensions or delegation. **Static review only:** the parent owns testing and integration. The extension itself runs local Git commands and is not a sandbox.
 

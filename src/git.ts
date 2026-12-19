@@ -76,12 +76,11 @@ export async function readBlob(cwd: string, sha: string, path: string, start: nu
 	const lines = blob.replace(/\n$/, "").split("\n");
 	return `${lines.length} lines. From line ${start}:\n` + lines.slice(start - 1, start + 199).map((line, i) => `${start + i}: ${line}`).join("\n");
 }
-export async function search(cwd: string, sha: string, query: string | { pattern: string; path?: string; ignoreCase?: boolean }) {
-	const literal = typeof query === "string";
-	const path = literal ? "" : scope(query.path);
+export async function grep(cwd: string, sha: string, query: { pattern: string; path?: string; literal?: boolean; ignoreCase?: boolean }) {
+	const path = scope(query.path);
 	const args = ["--literal-pathspecs", "grep", "--no-color", "--no-column", "--no-textconv", "--no-recurse-submodules", "-n", "-I"];
-	if (!literal && query.ignoreCase) args.push("-i");
-	args.push(literal ? "-F" : "-E", "-e", literal ? query : query.pattern, sha, "--");
+	if (query.ignoreCase) args.push("-i");
+	args.push(query.literal ? "-F" : "-E", "-e", query.pattern, sha, "--");
 	if (path) args.push(path);
 	const output = await git(cwd, args, true);
 	return output.replace(new RegExp(`^${sha}:`, "gm"), "") || "No matches";

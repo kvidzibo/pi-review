@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { Value } from "typebox/value";
-import { commit, defaultTarget, inspectionLimit, listTree, readBlob, search, worktree } from "../src/git.ts";
+import { commit, defaultTarget, grep, inspectionLimit, listTree, readBlob, worktree } from "../src/git.ts";
 import { history, locked } from "../src/history.ts";
 import { review, type Reviewer } from "../src/review.ts";
 import { defaults, result, type Issue, type Input } from "../src/schema.ts";
@@ -41,8 +41,8 @@ test("review is pinned to commits, not working files, even during changes", asyn
 		assert.equal(run.head, head);
 		change("moved");
 		assert.match(await readBlob(cwd, head, "code", 1), /feature text/);
-		assert.match(await search(cwd, head, "feature"), /code:1:feature text/);
-		assert.equal(await search(cwd, head, "moved"), "No matches");
+		assert.match(await grep(cwd, head, { pattern: "feature", literal: true }), /code:1:feature text/);
+		assert.equal(await grep(cwd, head, { pattern: "moved", literal: true }), "No matches");
 		await assert.rejects(readBlob(cwd, head, "../code", 1));
 		return done;
 	});
@@ -51,13 +51,13 @@ test("review is pinned to commits, not working files, even during changes", asyn
 	assert.match(r.limits.join(""), /changed/);
 });
 
-test("discovery and regex search inspect only the requested committed tree", async t => {
+test("discovery and grep inspect only the requested committed tree", async t => {
 	const { git, cwd, head: base } = await fixture(t);
 	mkdirSync(join(cwd, "src", "nested"), { recursive: true });
-	writeFileSync(join(cwd, "src", "one.ts"), "base\nexport const One = 1;\n");
+	writeFileSync(join(cwd, "src", "one.ts"), "[API]\nexport const One = 1;\n");
 	writeFileSync(join(cwd, "src", "nested", "two words.ts"), "export const Two = 2;\n");
 	writeFileSync(join(cwd, "src", "binary"), "export const Binary\0");
-	writeFileSync(join(cwd, "other.ts"), "export const Other = 3;\n");
+	writeFileSync(join(cwd, "other.ts"), "export const Other = 3;\n[API]\n");
 	git("add", ".");
 	git("commit", "-qm", "add sources");
 	const head = git("rev-parse", "HEAD");
@@ -71,16 +71,16 @@ test("discovery and regex search inspect only the requested committed tree", asy
 	assert.equal(await listTree(cwd, head, "src", "*.ts"), "src/nested/two words.ts\nsrc/one.ts");
 	assert.equal(await listTree(cwd, head, undefined, "src/**/*.ts"), "src/nested/two words.ts\nsrc/one.ts");
 	assert.equal(await listTree(cwd, base, undefined, "*.ts"), "No matches");
-	assert.equal(await search(cwd, head, "^export"), "No matches");
-	assert.equal(await search(cwd, head, { pattern: "^export const (One|Two|Other|Binary)", path: "src" }),
+	assert.equal(await grep(cwd, head, { pattern: "[api]", literal: true, ignoreCase: true, path: "src" }), "src/one.ts:1:[API]\n");
+	assert.equal(await grep(cwd, head, { pattern: "^export const (One|Two|Other|Binary)", path: "src" }),
 		"src/nested/two words.ts:1:export const Two = 2;\nsrc/one.ts:2:export const One = 1;\n");
-	assert.equal(await search(cwd, head, { pattern: "^EXPORT", path: "src/one.ts", ignoreCase: true }), "src/one.ts:2:export const One = 1;\n");
-	assert.equal(await search(cwd, head, { pattern: "^export", path: ":(exclude)other.ts" }), "No matches");
-	await assert.rejects(search(cwd, head, { pattern: "[" }));
+	assert.equal(await grep(cwd, head, { pattern: "^EXPORT", path: "src/one.ts", ignoreCase: true }), "src/one.ts:2:export const One = 1;\n");
+	assert.equal(await grep(cwd, head, { pattern: "^export", path: ":(exclude)other.ts" }), "No matches");
+	await assert.rejects(grep(cwd, head, { pattern: "[" }));
 	await assert.rejects(listTree(cwd, head, ".", "*.{ts,js}"), /simple glob/);
 	for (const path of ["/src", "../src", "src/../src"]) {
 		await assert.rejects(listTree(cwd, head, path));
-		await assert.rejects(search(cwd, head, { pattern: "export", path }));
+		await assert.rejects(grep(cwd, head, { pattern: "export", path }));
 	}
 	await assert.rejects(listTree(cwd, head, "code"));
 });

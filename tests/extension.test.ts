@@ -343,7 +343,7 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 		registerCommand(name: string, command: any) { commands[name] = command; }, appendUsage() { accounted++; },
 		appendEntry(type: string, data: unknown) { ctx.sessionManager.appendCustomEntry(type, data); } } as any);
 	const answers = [
-		[call("read_file", { path: "code" }), call("search", { query: "feature" })],
+		[call("read_file", { path: "code" }), call("grep", { pattern: "FEATURE", literal: true, ignoreCase: true, path: "code" })],
 		[call("log_an_issue", { severity: "high", title: "Fault 界", evidence: "observed" })],
 		[call("finish_review", { count: 1, summary: "Read code", limits: [] })],
 	];
@@ -422,7 +422,7 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	assert.match(stripTerminalSequences(notices[1]), /\[review history\].*R1-F1.*pi --session/s);
 	const expanded = tools.review.renderResult(res, { expanded: true }, theme, renderContext);
 	assert.ok(expanded.render(100).join("").includes(`pi --session ${id}`));
-	assert.deepEqual(transcripts[0].tools?.map(t => t.name), ["read_file", "search", "grep", "find", "ls", "log_an_issue", "finish_review"]);
+	assert.deepEqual(transcripts[0].tools?.map(t => t.name), ["read_file", "grep", "find", "ls", "log_an_issue", "finish_review"]);
 	assert.deepEqual(res.details.limits, []);
 	assert.match(JSON.stringify(transcripts[1].messages.at(-1)), /code:1:feature text/);
 	const component = tools.review.renderResult(res, { expanded: false }, theme, renderContext);

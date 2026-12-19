@@ -1,7 +1,7 @@
 import { clampThinkingLevel, StringEnum, validateToolCall, type AssistantMessage, type Context, type Message, type Tool } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { inspectionLimit, listTree, readBlob, search } from "./git.ts";
+import { grep, inspectionLimit, listTree, readBlob } from "./git.ts";
 import { issue, text, type Settings } from "./schema.ts";
 import type { Reviewer } from "./review.ts";
 
@@ -18,10 +18,8 @@ const strict = { additionalProperties: false };
 const tools: Tool[] = [
 	{ name: "read_file", description: "Read up to 200 lines of a committed text file, default head.",
 		parameters: Type.Object({ path: text(1024), start: Type.Optional(Type.Integer({ minimum: 1 })), side }, strict) },
-	{ name: "search", description: "Search committed text by literal substring, default head. Narrow broad queries.",
-		parameters: Type.Object({ query: text(256), side }, strict) },
-	{ name: "grep", description: "Search committed text by POSIX extended regex. Optional repository-relative file or directory path. Default head.",
-		parameters: Type.Object({ pattern: text(256), path, ignoreCase: Type.Optional(Type.Boolean()), side }, strict) },
+	{ name: "grep", description: "Search committed text by POSIX extended regex or literal substring (literal: true). Optional repository-relative file or directory path. Default head.",
+		parameters: Type.Object({ pattern: text(256), path, literal: Type.Optional(Type.Boolean()), ignoreCase: Type.Optional(Type.Boolean()), side }, strict) },
 	{ name: "find", description: "Find committed files recursively by basename glob (*.ts) or path glob (src/**/*.ts) relative to path. Default repository root, head. Match leading dots explicitly. No braces or extglobs; at most four stars.",
 		parameters: Type.Object({ pattern: text(256), path, side }, strict) },
 	{ name: "ls", description: "List immediate committed entries, directories end in /. Default repository root, head.",
@@ -130,8 +128,7 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 					try {
 						switch (call.name) {
 							case "read_file": output = await readBlob(cwd, sha, args.path, args.start ?? 1); break;
-							case "search": output = await search(cwd, sha, args.query); break;
-							case "grep": output = await search(cwd, sha, args); break;
+							case "grep": output = await grep(cwd, sha, args); break;
 							case "find": output = await listTree(cwd, sha, args.path, args.pattern); break;
 							case "ls": output = await listTree(cwd, sha, args.path); break;
 							default: throw new Error("Unknown tool.");
