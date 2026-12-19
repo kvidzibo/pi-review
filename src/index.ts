@@ -7,7 +7,7 @@ import { worktree } from "./git.ts";
 import { describe, history, plain } from "./history.ts";
 import { review } from "./review.ts";
 import { createReviewer } from "./reviewer.ts";
-import { result, reviewArgs, type Input, type Result } from "./schema.ts";
+import { cardResult, progress, result, reviewArgs, type CardResult, type Input, type Progress, type Result, type Run } from "./schema.ts";
 import { openSettings, readSettings } from "./settings.ts";
 export { parseSettings } from "./settings.ts";
 
@@ -32,7 +32,7 @@ export default function piReview(pi: ExtensionAPI) {
 	const lifetime = new AbortController();
 	pi.on("session_shutdown", () => lifetime.abort());
 
-	async function start(ctx: ExtensionContext, args: Input, signal: AbortSignal | undefined, update: (line: string) => void) {
+	async function start(ctx: ExtensionContext, args: Input, signal: AbortSignal | undefined, update: (line: string, details?: Progress) => void) {
 		const started = performance.now();
 		const tree = await worktree(ctx.cwd, args.cwd);
 		lifetime.signal.throwIfAborted();
@@ -44,42 +44,49 @@ export default function piReview(pi: ExtensionAPI) {
 		const controller = new AbortController();
 		const cancel = AbortSignal.any([lifetime.signal, controller.signal, ...(signal ? [signal] : [])]);
 		active.set(tree.dir, controller);
-		let progress = "Starting review";
+		let current: Run | undefined;
 		const refresh = () => {
-			if (!cancel.aborted) update(`${progress} · ${duration(performance.now() - started, true)} elapsed`);
+			if (cancel.aborted) return;
+			const elapsed = duration(performance.now() - started, true);
+			if (!current) return update(`Starting review · ${elapsed} elapsed`);
+			const { round, scope, head, findings } = current;
+			const count = findings.length;
+			const line = `Reviewing round ${round} · ${scope} · ${head.slice(0, 10)} · ${plain(model)} · ${findingCount(count)}`;
+			if (ctx.mode === "tui") update(`${line} · ${elapsed} elapsed`, { status: "running", round, scope, head, model, thinking, count, elapsed });
+			else update(line);
 		};
 		const timer = ctx.mode === "tui" ? setInterval(refresh, 1000).unref() : undefined;
 		try {
 			const r = await review(tree, args, { ...settings, thinking }, model, cancel, reviewer, run => {
-				progress = `Reviewing round ${run.round} · ${run.scope} · ${run.head.slice(0, 10)} · ${plain(model)} · ${findingCount(run.findings.length)}`;
-				if (timer) refresh(); else update(progress);
+				current = run;
+				refresh();
 			});
-			return { r, durationMs: performance.now() - started };
+			return { r, thinking, durationMs: performance.now() - started };
 		} finally {
 			clearInterval(timer);
 			active.delete(tree.dir);
 		}
 	}
 
-	pi.registerTool({
+	pi.registerTool<typeof reviewArgs.parameters, CardResult | Progress | undefined>({
 		name: "review", label: "Review", parameters: reviewArgs.parameters, outputSchema: result, executionMode: "sequential",
 		description: "Independent static review of commits against base (previous target or default branch).",
 		promptSnippet: "Review a committed Git diff in a fresh context.",
 		promptGuidelines: ["Call review with requirements, not approval requests. Address findings. If rereview, retry after fixes or unblocking. Report unchanged limits/failures; never loop. Non-clean results aren't approval."],
 		async execute(_id, args, signal, update, ctx) {
 			reviewArgs.validate(args);
-			const { r } = await start(ctx, args, signal, line => update?.({ content: [{ type: "text", text: line }], details: undefined }));
-			return { content: [{ type: "text", text: JSON.stringify(r) }], details: r, structuredContent: r, isError: r.status !== "completed" };
+			const { r, thinking } = await start(ctx, args, signal, (line, details) => update?.({ content: [{ type: "text", text: line }], details }));
+			return { content: [{ type: "text", text: JSON.stringify(r) }], details: { ...r, thinking }, structuredContent: r, isError: r.status !== "completed" };
 		},
 		renderShell: "self",
 		renderCall(args, theme, context) {
-			if (!context.isPartial) return new Container();
+			if (!context.isPartial || context.executionStarted) return new Container();
 			const cwd = typeof args.cwd === "string" ? `  ${plain(args.cwd)}` : "";
 			return new Text(theme.style("Review", { fg: "toolTitle", bold: true }) + cwd, context.outputPad, 0);
 		},
 		renderResult(output, { expanded, isPartial }, theme, context) {
 			const cwd = typeof context.args?.cwd === "string" ? context.args.cwd : undefined;
-			if (!isPartial && Value.Check(result, output.details)) {
+			if (Value.Check(isPartial ? progress : cardResult, output.details)) {
 				return reviewCard(output.details, theme, {
 					expanded, cwd, outputPad: context.outputPad, key: context.keyText("app.tools.expand"), durationMs: context.durationMs,
 				});
