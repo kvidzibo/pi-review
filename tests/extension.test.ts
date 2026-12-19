@@ -160,7 +160,9 @@ test("one recap per worktree keeps the latest verdict separate from earlier gaps
 	for (const mode of ["compact", "issues", "detailed"] as const) {
 		const text = stripTerminalSequences(taskSummary(groups, mode, theme));
 		assert.equal(text.match(/\[review summary\]/g)?.length, mode === "issues" ? 1 : 2);
-		assert.match(text, /\[review summary\] ✓ Clean · head3.*4 reviews · 8m 7s · 0 findings on latest.*Reviewed head3/s);
+		if (mode === "detailed") {
+			assert.match(text, /\[review summary\] ✓ Clean\s+4 reviews · 8m 7s.*Latest · Round 1.*0 findings.*base3…head3.*Reviewed head3/s);
+		} else assert.match(text, /\[review summary\] ✓ Clean · head3.*4 reviews · 8m 7s · 0 findings on latest.*Reviewed head3/s);
 		assert.match(text, /Earlier coverage gaps · resolution unconfirmed.*Missing Codemode.*Missing pi-tui/s);
 		assert.doesNotMatch(text, /Re-review required|comment\.md/);
 		if (mode === "detailed") assert.match(text, /Round 1 \(retry\).*Reviewed head1/s);
@@ -179,13 +181,38 @@ test("one recap per worktree keeps the latest verdict separate from earlier gaps
 	const blocked = { ...first, r: { ...first.r, blocked: true, rereview: false } };
 	for (const mode of ["compact", "issues", "detailed"] as const) {
 		const repeated = stripTerminalSequences(taskSummary([{ cwd, target: "main", rounds: [first, blocked] }], mode, theme));
-		assert.match(repeated, /Limit: Missing Codemode.*Blocked/s);
+		if (mode === "detailed") assert.match(repeated, /Next +Blocked.*Latest · Round 1 \(retry\).*Coverage limit\s+Missing Codemode/s);
+		else assert.match(repeated, /Limit: Missing Codemode.*Blocked/s);
 		assert.doesNotMatch(repeated, /Earlier limit|resolution unconfirmed/);
 		assert.equal(repeated.match(/Missing Codemode/g)?.length, mode === "detailed" ? 2 : 1);
 	}
 	const mixed = stripTerminalSequences(taskSummary([{ cwd, target: "main", rounds: [retry, blocked] }], "compact", theme));
 	assert.equal(mixed.match(/Missing Codemode/g)?.length, 1);
 	assert.match(mixed, /resolution unconfirmed\s+• Missing pi-tui/);
+});
+
+test("detailed recap leads with the latest action and keeps every attempt's evidence", () => {
+	const r: Result = {
+		status: "completed", outcome: "changes_required", rereview: true, round: 1, scope: "full",
+		base: "base", head: "first", model: "test/model", report: "comment.md", summary: "First pass", limits: [],
+		findings: Array.from({ length: 5 }, (_, i) => ({
+			id: `R1-F${i + 1}`, severity: "high", title: `Issue ${i + 1}`, evidence: `Evidence ${i + 1}`, file: "code.ts", line: i + 1,
+		})),
+	};
+	const latest = { ...r, round: 2, head: "second", summary: "Checked fixes", findings: [{ ...r.findings[0], id: "R2-F1" }] };
+	const render = (last: Result) => stripTerminalSequences(taskSummary([{ cwd: "/tmp/tree", target: "main",
+		rounds: [{ r, durationMs: 85000 }, { r: last, durationMs: 57000 }],
+	}], "detailed", theme));
+	const text = render(latest);
+	assert.match(text, /Changes required\s+2 reviews · 2m 22s\s+\/tmp\/tree vs main\s+Next +Re-review after fixes/s);
+	assert.match(text, /Latest · Round 2 +─+ +1 finding\s+base…second · full · test\/model · 57s\s+Checked fixes.*R2-F1.*Evidence 1/s);
+	assert.match(text, /R2-F1.*Earlier · Round 1 +─+ +5 findings\s+Changes required.*First pass.*R1-F5.*code.ts:5\s+Evidence 5/s);
+	assert.equal(text.match(/Next/g)?.length, 1);
+	assert.doesNotMatch(text, /Not reported again|comment\.md/);
+	const clean: Result = { ...latest, outcome: "clean", rereview: false, findings: [] };
+	assert.match(render(clean), /Checked fixes\s+Not reported again: R1-F1, R1-F2, R1-F3, R1-F4, R1-F5.*Earlier · Round 1.*Evidence 5/s);
+	assert.doesNotMatch(render(clean), /Next|Re-review/);
+	assert.doesNotMatch(render({ ...clean, scope: "fix" }), /Not reported again/);
 });
 
 test("review renderer adapts to terminal width, expansion and review policy", () => {
@@ -370,7 +397,7 @@ test("only current task review results reach the terminal once at settlement", a
 	await run(finish("Different branch"));
 	await settle();
 	assert.equal(notices[1].match(/\[review summary\]/g)?.length, 1);
-	assert.match(notices[1], /\[review summary\] ✓ Clean.*Different branch.*resolution unconfirmed.*Incomplete.*Round 4.*Limit: Coverage gap.*Round 3.*No timeout/s);
+	assert.match(notices[1], /\[review summary\] ✓ Clean.*Different branch.*resolution unconfirmed.*Earlier · Round 4.*Incomplete.*Coverage limit\s+Coverage gap.*Earlier · Round 3.*No timeout/s);
 	assert.doesNotMatch(notices[1], /Original|Not reported again|comment\.md/);
 
 	mode("issues");

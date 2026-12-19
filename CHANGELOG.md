@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Lead detailed after-task summaries with the latest verdict and next step, then separate each review round with its own finding count, summary, limits and evidence.
+
 - Combine review cycles into one task recap per worktree. Lead with the latest verdict and show earlier unconfirmed coverage gaps separately.
 - Flag missing sources and other blockers on the first review instead of requesting an unchanged retry. Transient gaps remain retryable.
 
