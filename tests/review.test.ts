@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { Value } from "typebox/value";
-import { commit, defaultTarget, readBlob, search, worktree } from "../src/git.ts";
+import { commit, defaultTarget, listTree, readBlob, search, worktree } from "../src/git.ts";
 import { history, locked } from "../src/history.ts";
 import { review, type Reviewer } from "../src/review.ts";
 import { defaults, result, type Issue, type Input } from "../src/schema.ts";
@@ -49,6 +49,40 @@ test("review is pinned to commits, not working files, even during changes", asyn
 	assert.equal(r.outcome, "incomplete", r.summary);
 	assert.equal(r.rereview, true);
 	assert.match(r.limits.join(""), /changed/);
+});
+
+test("discovery and regex search inspect only the requested committed tree", async t => {
+	const { git, cwd, head: base } = await fixture(t);
+	mkdirSync(join(cwd, "src", "nested"), { recursive: true });
+	writeFileSync(join(cwd, "src", "one.ts"), "base\nexport const One = 1;\n");
+	writeFileSync(join(cwd, "src", "nested", "two words.ts"), "export const Two = 2;\n");
+	writeFileSync(join(cwd, "src", "binary"), "export const Binary\0");
+	writeFileSync(join(cwd, "other.ts"), "export const Other = 3;\n");
+	git("add", ".");
+	git("commit", "-qm", "add sources");
+	const head = git("rev-parse", "HEAD");
+	writeFileSync(join(cwd, "src", "one.ts"), "dirty");
+	writeFileSync(join(cwd, "src", "untracked.ts"), "export const Untracked");
+	git("rm", "-q", "src/nested/two words.ts");
+
+	assert.equal(await listTree(cwd, base), "code");
+	assert.equal(await listTree(cwd, head, "."), "code\nother.ts\nsrc/");
+	assert.equal(await listTree(cwd, head, "src/"), "src/binary\nsrc/nested/\nsrc/one.ts");
+	assert.equal(await listTree(cwd, head, "src", "*.ts"), "src/nested/two words.ts\nsrc/one.ts");
+	assert.equal(await listTree(cwd, head, undefined, "src/**/*.ts"), "src/nested/two words.ts\nsrc/one.ts");
+	assert.equal(await listTree(cwd, base, undefined, "*.ts"), "No matches");
+	assert.equal(await search(cwd, head, "^export"), "No matches");
+	assert.equal(await search(cwd, head, { pattern: "^export const (One|Two|Other|Binary)", path: "src" }),
+		"src/nested/two words.ts:1:export const Two = 2;\nsrc/one.ts:2:export const One = 1;\n");
+	assert.equal(await search(cwd, head, { pattern: "^EXPORT", path: "src/one.ts", ignoreCase: true }), "src/one.ts:2:export const One = 1;\n");
+	assert.equal(await search(cwd, head, { pattern: "^export", path: ":(exclude)other.ts" }), "No matches");
+	await assert.rejects(search(cwd, head, { pattern: "[" }));
+	await assert.rejects(listTree(cwd, head, ".", "*.{ts,js}"), /simple glob/);
+	for (const path of ["/src", "../src", "src/../src"]) {
+		await assert.rejects(listTree(cwd, head, path));
+		await assert.rejects(search(cwd, head, { pattern: "export", path }));
+	}
+	await assert.rejects(listTree(cwd, head, "code"));
 });
 
 test("clean reviews need no checks and do not inherit legacy validation", async t => {

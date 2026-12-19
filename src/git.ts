@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { join, resolve } from "node:path";
+import { join, posix, resolve } from "node:path";
 import { promisify } from "node:util";
 
 const exec = promisify(execFile);
@@ -59,13 +59,57 @@ export async function patch(cwd: string, base: string, head: string) {
 }
 
 // Do not consult the filesystem, follow symlinks, or expose arbitrary revisions.
-export async function readBlob(cwd: string, sha: string, path: string, start: number) {
+function relativePath(path: string) {
 	if (path.split("/").some(part => !part || part === "." || part === "..")) throw new Error("Expected a repository-relative path.");
+	return path;
+}
+function scope(path = ".") {
+	return path === "." || path === "./" ? "" : relativePath(path.replace(/^\.\//, "").replace(/\/$/, ""));
+}
+
+export async function readBlob(cwd: string, sha: string, path: string, start: number) {
+	relativePath(path);
 	const blob = await git(cwd, ["cat-file", "blob", `${sha}:${path}`]);
 	if (blob.includes("\0")) throw new Error("Not a text file.");
 	const lines = blob.replace(/\n$/, "").split("\n");
 	return `${lines.length} lines. From line ${start}:\n` + lines.slice(start - 1, start + 199).map((line, i) => `${start + i}: ${line}`).join("\n");
 }
-export async function search(cwd: string, sha: string, query: string) {
-	return (await git(cwd, ["grep", "--no-textconv", "-n", "-I", "-F", "-e", query, sha, "--"], true)).replaceAll(`${sha}:`, "") || "No matches";
+export async function search(cwd: string, sha: string, query: string | { pattern: string; path?: string; ignoreCase?: boolean }) {
+	const literal = typeof query === "string";
+	const path = literal ? "" : scope(query.path);
+	const args = ["--literal-pathspecs", "grep", "--no-color", "--no-column", "--no-textconv", "--no-recurse-submodules", "-n", "-I"];
+	if (!literal && query.ignoreCase) args.push("-i");
+	args.push(literal ? "-F" : "-E", "-e", literal ? query : query.pattern, sha, "--");
+	if (path) args.push(path);
+	const output = await git(cwd, args, true);
+	return output.replace(new RegExp(`^${sha}:`, "gm"), "") || "No matches";
+}
+
+// A trailing slash asks ls-tree for the directory's children, without resolving a gitlink as a revision.
+export async function listTree(cwd: string, sha: string, path?: string, pattern?: string) {
+	const dir = scope(path);
+	const prefix = dir ? dir + "/" : "";
+	const recursive = pattern !== undefined;
+	// Matching runs on the host thread. Avoid brace expansion, extglobs and excessive backtracking.
+	if (recursive && (/{|[?*+@!]\(/.test(pattern) || pattern.split("*").length > 5)) {
+		throw new Error("Use a simple glob with at most four stars.");
+	}
+	const args = ["--literal-pathspecs", "ls-tree", "-z"];
+	if (recursive) args.push("-r", "--name-only");
+	const output = await git(cwd, [...args, sha, "--", ...(prefix ? [prefix] : [])]);
+	if (!output && dir) throw new Error("Directory not found.");
+	const entries: string[] = [];
+	for (const record of output.split("\0")) {
+		if (!record) continue;
+		let name = record;
+		if (recursive) {
+			const target = pattern.includes("/") ? name.slice(prefix.length) : posix.basename(name);
+			if (!posix.matchesGlob(target, pattern)) continue;
+		} else {
+			name = record.slice(record.indexOf("\t") + 1);
+			if (record.startsWith("040000 ")) name += "/";
+		}
+		entries.push(/[\x00-\x1f\x7f]/.test(name) ? JSON.stringify(name) : name);
+	}
+	return entries.join("\n") || (recursive ? "No matches" : "Empty directory");
 }
