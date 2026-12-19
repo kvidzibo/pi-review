@@ -1,11 +1,11 @@
-import { ancestor, branch, commit, defaultTarget, git, patch } from "./git.ts";
+import { ancestor, branch, commit, defaultTarget, git, gitInspector } from "./git.ts";
 import { locked, save, writeReport } from "./history.ts";
 import type { Input, Issue, Result, Run, Settings } from "./schema.ts";
 
 export interface Assignment {
 	cwd: string;
 	run: Run;
-	diff: string;
+	inspection: Awaited<ReturnType<typeof gitInspector>>;
 	previous: Run["findings"];
 	signal: AbortSignal;
 	recordSession: (id: string, onFailure: (message: string) => void) => void;
@@ -42,14 +42,13 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 		const previous = completed.at(-1);
 		const small = previous && round > settings.fullRounds && previous.head !== head;
 		const base = small ? previous.head : mergeBase;
-		const { diff, limits } = await patch(cwd, base, head);
-		const manualLimits = [...new Set([...(small ? previous.manualLimits ?? [] : []), ...limits])];
+		const inspection = await gitInspector(cwd, base, head, small ? previous.manualLimits : undefined);
 		signal.throwIfAborted();
 		const run: Run = {
 			branch: name, target, tip, mergeBase, base, head, round, cycle, scope: small ? "fix" : "full", model, thinking: settings.thinking ?? "off",
 			requirements: input.requirements ?? last?.requirements ?? "", focus: input.focus ?? last?.focus ?? [],
 			status: "failed", outcome: "failed", rereview: true, summary: "Review interrupted before completion.", durationMs: 0,
-			findings: [], limits: [], manualLimits, partial: true,
+			findings: [], limits: [], manualLimits: inspection.manualLimits, partial: true,
 		};
 		const start = Date.now();
 		runs.push(run);
@@ -59,7 +58,7 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 		let rangeChanged = false;
 		let recordFailure: ((message: string) => void) | undefined;
 		try {
-			const report = await reviewer({ cwd, run, diff, signal, previous: prior.flatMap(r => r.findings),
+			const report = await reviewer({ cwd, run, inspection, signal, previous: prior.flatMap(r => r.findings),
 				recordSession(id, onFailure) {
 					recordFailure = onFailure;
 					run.sessionId = id;

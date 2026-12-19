@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Give the reviewer a read-only `git` tool for path diffs, commit subjects and line attribution within the pinned review range.
+- Start reviews with the worktree path and pinned range instead of sending a patch up front. The read-only `git` tool lists changes, pages through diffs and provides commit subjects and line attribution. Remove the 384 KiB patch cutoff and check for missed diffs before accepting a complete review.
 
 - Keep Git notices for generated text marked `linguist-generated=true -diff` without reporting a binary coverage limit.
 

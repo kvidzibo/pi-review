@@ -23,7 +23,7 @@ Commit the change on a feature branch. Run `/review main` in that worktree, or a
 - `/pi-review` (also `/review settings`) opens the menu. Choose **Review summary** to read the latest saved attempt in this worktree without starting a review. Scroll with the arrow keys or Page Up/Down and press Escape to return. Settings apply across projects via `review.json` in Pi's agent directory.
 - `/review stop` cancels the current review in this Pi session. A tool call also respects Pi cancellation.
 
-The reviewer sees the **committed diff only**. Staged, unstaged and untracked files are not included. A `clean` review means no findings or coverage limits, not that tests passed. Run tests separately.
+The reviewer starts with the worktree path and pinned review range, then uses read-only tools to discover and inspect changes. No patch is sent up front. Staged, unstaged and untracked files are not included. A `clean` review means no findings or coverage limits, not that tests passed. Run tests separately.
 
 ## Review tool
 
@@ -39,7 +39,7 @@ Pi calls `review` directly so its card stays visible even in codemode’s `only`
 }
 ```
 
-`cwd` may be absolute or relative to Pi. Use one worktree per task. If the target is omitted, pi-review reuses the last target on the same branch, then looks for a single remote's symbolic HEAD or a unique main/master branch. Specify the target if detection fails. The full patch runs from the merge base to HEAD. Empty patches are rejected.
+`cwd` may be absolute or relative to Pi. Use one worktree per task. If the target is omitted, pi-review reuses the last target on the same branch, then looks for a single remote's symbolic HEAD or a unique main/master branch. Specify the target if detection fails. A full review compares the merge base to HEAD (like `git diff main...HEAD` for target `main`). Empty ranges are rejected.
 
 The result includes the pinned `base` and `head` SHAs, `round`, `scope`, `model`, `status`, `outcome`, `rereview`, `summary`, `limits`, `findings` and a local `report` path. Each finding has a stable attempt-based ID, severity, title, evidence and optional file/line. Inspect the evidence before acting. A review is not permission to merge or publish.
 
@@ -64,7 +64,7 @@ Choose **After task** in `/pi-review` or set `taskSummary` in `review.json`:
 
 Each attempt that reaches the reviewer gets a separate native Pi session named `Review · <commit> · Round <n> · <scope>`. From the directory where you ran the review (the tool's `cwd` if specified), use `/resume` or copy the `pi --session <id>` command from `/review history`, the command result or the expanded review card. If you use a custom session directory, use the same directory when reopening. The tool result and worktree history include the saved `sessionId`; the generated report does not.
 
-Pi saves the review prompt, patch, model replies and usage, tool calls, results and validation errors as the review runs. Failed and cancelled attempts keep their partial transcript. These files can contain sensitive source code; they use Pi's normal session storage and permissions. With `--no-session`, no reviewer transcript is saved; worktree history and reports are still written.
+Pi saves the review prompt, model replies and usage, tool calls, requested diffs and other results, and validation errors as the review runs. Failed and cancelled attempts keep their partial transcript. These files can contain sensitive source code; they use Pi's normal session storage and permissions. With `--no-session`, no reviewer transcript is saved; worktree history and reports are still written.
 
 Pi chooses the most recently written session for `--continue`. After a review, pi-review records a link in the working session without adding to its model context. This normally keeps the working conversation most recent. Pi can still select the transcript if file timestamps tie, there is no saved conversation yet, the review runs in a different directory, or Pi exits mid-review. Use `/resume` to choose the exact session.
 
@@ -94,13 +94,14 @@ Use a real provider/model available in Pi. Thinking levels: `off`, `minimal`, `l
 
 ## Data and limits
 
-The selected provider receives the patch, requirements, focus, previous findings and requested committed source excerpts, commit subjects and line attribution. Only review repositories you trust and are authorized to share with that provider.
+The selected provider receives the absolute worktree path, target, pinned commit IDs, review scope, requirements, focus, prior findings and known exclusions. It also receives requested Git results and committed source excerpts. Only review repositories you trust and are authorized to share with that provider.
 
 At either pinned commit (default head), the reviewer can read files (`read_file`), search text with `grep` (POSIX extended regex by default, or `literal: true` for a substring), find files recursively by glob (`find`) and list a directory (`ls`). `grep`, `find` and `ls` accept a repository-relative path. Both `grep` modes support `ignoreCase: true`. `find` matches basenames unless the glob contains `/`, in which case it matches paths relative to the selected directory. Use simple globs like `*.ts` or `src/**/*.ts` (at most four stars, no braces or extglobs, explicit leading dots).
 
-The reviewer also has a read-only `git` tool for follow-up questions about the supplied patch. The host fixes the range to the current review’s base and head, including in fix-only rounds. Paths are literal and repository-relative. No raw commands, flags or revisions are accepted.
+The reviewer uses a read-only `git` tool. The host fixes the range to the current review’s base and head, including in fix-only rounds. Paths are literal and repository-relative. No raw commands, flags or revisions are accepted.
 
-- `diff`: show changes at a path with 0–200 lines of context (default 3).
+- `changes`: list changed paths and their status, optionally filtered by path.
+- `diff`: show the patch for the whole range or a path with 0–200 lines of context (default 3).
 - `log`: list commit hashes and subjects in `base..head`, optionally filtered by path.
 - `blame`: show up to 200 lines of a head file from a starting line (default 1). Blank hashes mark history boundaries. Author names and timestamps are omitted.
 
@@ -108,7 +109,9 @@ The reviewer records findings with `log_an_issue` and ends with `finish_review`.
 
 Git reports files marked `-diff` as binary, even for text. For generated text explicitly marked `linguist-generated=true -diff`, pi-review keeps the file notices without counting them as coverage limits. It checks the attributes and contents at each commit where the file exists. If it cannot verify the text (for example, Git lacks `check-attr --source` or a blob exceeds 4 MiB), the limit remains.
 
-Patches over 384 KiB are refused rather than silently truncated. Binary, submodule and potentially misdecoded changes require manual inspection. They prevent a clean result but do not force paid retries or stop completed text reviews from advancing. These limits carry forward during fix-only rounds. The reviewer can correct up to five rejected tool calls per pass. A model context overflow, missing completion call or 60-turn limit fails the pass. Reads and searches have size limits. Results are model judgments, not proof of full coverage.
+`changes` and `diff` return numbered pages. The reviewer must request every changed path’s complete diff, either together or separately, or report a coverage gap. A path-specific review of a rename must cover both paths. The host checks delivery, not comprehension. There is no fixed patch-size cutoff, but Git metadata, tool outputs and model context are still bounded.
+
+Binary, submodule and potentially misdecoded changes require manual inspection. They prevent a clean result but do not force paid retries or stop completed text reviews from advancing. These limits carry forward during fix-only rounds. The reviewer can correct up to five rejected tool calls per pass. A model context overflow, missing completion call or 60-turn limit fails the pass. Reads and searches have size limits. Results are model judgments, not proof of full coverage.
 
 `$(git rev-parse --absolute-git-dir)/pi-review/` contains private `history.json` and the current cycle's generated `comment.md`. Confirmed findings are checkpointed before the next request. Inspect the final report for sensitive content before sharing. Nothing is posted automatically. The `.lock` directory excludes concurrent writers, including across Pi sessions. After a crash, verify no review is running before manually removing a stale lock. History is authoritative; a report after a crash or write failure may be stale.
 
