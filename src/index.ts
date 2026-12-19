@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Container, Text } from "@earendil-works/pi-tui";
 import { Value } from "typebox/value";
-import { duration, findingCount, reviewCard } from "./card.ts";
+import { duration, findingCount, reviewCard, toolCallCount } from "./card.ts";
 import { worktree } from "./git.ts";
 import { describe, history, plain } from "./history.ts";
 import { review } from "./review.ts";
@@ -40,8 +40,12 @@ export default function piReview(pi: ExtensionAPI) {
 		lifetime.signal.throwIfAborted();
 		if (active.has(tree.dir)) throw new Error("Review already in progress in this worktree.");
 		const settings = readSettings(config);
+		let toolCalls = 0;
 		const { reviewer, model, thinking } = createReviewer(ctx, settings, tree.sessionCwd, message => {
 			pi.appendUsage({ kind: "review", model: message.model, provider: message.provider, usage: message.usage });
+		}, () => {
+			toolCalls++;
+			refresh();
 		});
 		const controller = new AbortController();
 		const cancel = AbortSignal.any([lifetime.signal, controller.signal, ...(signal ? [signal] : [])]);
@@ -53,9 +57,12 @@ export default function piReview(pi: ExtensionAPI) {
 			if (!current) return update(`Starting review · ${elapsed} elapsed`);
 			const { round, scope, head, findings } = current;
 			const count = findings.length;
-			const line = `Reviewing round ${round} · ${scope} · ${head.slice(0, 10)} · ${plain(model)} · ${findingCount(count)}`;
-			if (ctx.mode === "tui") update(`${line} · ${elapsed} elapsed`, { status: "running", round, scope, head, model, thinking, count, elapsed });
-			else update(line);
+			const line = `Reviewing round ${round} · ${scope} · ${toolCallCount(toolCalls)} · ${findingCount(count)}`;
+			const target = `${head.slice(0, 10)} · ${plain(model)}`;
+			if (ctx.mode === "tui") update(`${line} · ${elapsed} elapsed · ${target}`, {
+				status: "running", round, scope, head, model, thinking, count, toolCalls, elapsed,
+			});
+			else update(`${line} · ${target}`);
 		};
 		const timer = ctx.mode === "tui" ? setInterval(refresh, 1000).unref() : undefined;
 		try {

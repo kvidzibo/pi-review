@@ -33,7 +33,7 @@ function reviewSession(parent: ExtensionContext["sessionManager"], cwd: string) 
 }
 
 export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "model" | "thinkingLevel" | "sessionManager">,
-	settings: Settings, sessionCwd: string, account: (message: AssistantMessage) => void) {
+	settings: Settings, sessionCwd: string, account: (message: AssistantMessage) => void, onToolCall: () => void) {
 	const slash = settings.model?.indexOf("/") ?? -1;
 	const model = settings.model ? ctx.modelRegistry.find(settings.model.slice(0, slash), settings.model.slice(slash + 1)) : ctx.model;
 	if (!model) throw new Error("No reviewer model available. Check /pi-review.");
@@ -72,6 +72,7 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 			if (!calls.length) throw new Error("Reviewer did not call finish_review. Coverage unknown.");
 			for (const call of calls) {
 				signal.throwIfAborted();
+				onToolCall();
 				function result(text: string, isError = false) {
 					append({ role: "toolResult", toolCallId: call.id, toolName: call.name, timestamp: Date.now(), isError,
 						content: [{ type: "text", text }] });

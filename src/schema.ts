@@ -51,7 +51,7 @@ export const cardResult = Type.Object({ ...result.properties, thinking: Type.Opt
 export type CardResult = Static<typeof cardResult>;
 export const progress = Type.Object({
 	status: Type.Literal("running"), round: result.properties.round, scope: result.properties.scope,
-	head: Type.String(), model: Type.String(), thinking: Type.String(), count: Type.Integer(), elapsed: Type.String(),
+	head: Type.String(), model: Type.String(), thinking: Type.String(), count: Type.Integer(), toolCalls: Type.Integer(), elapsed: Type.String(),
 }, strict);
 export type Progress = Static<typeof progress>;
 

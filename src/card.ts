@@ -23,6 +23,10 @@ export function findingCount(n: number) {
 	return `${n} finding${n === 1 ? "" : "s"}`;
 }
 
+export function toolCallCount(n: number) {
+	return `${n} tool call${n === 1 ? "" : "s"}`;
+}
+
 export function duration(ms: number, live = false) {
 	if (!live && ms < 1000) return `${Math.round(ms)}ms`;
 	const seconds = Math.floor(ms / 1000);
@@ -53,6 +57,7 @@ function layout(r: CardResult | Progress, theme: Theme, { expanded, outputPad, k
 	const muted = (s: string) => theme.fg("muted", s);
 	const status = r.status === "running"
 		? theme.style("Running", { fg: "accent", bold: true }) + dim(" · ") + theme.fg("toolTitle", plain(r.elapsed))
+			+ dim(" · ") + muted(toolCallCount(r.toolCalls))
 		: verdict(r, theme);
 	const title = theme.style("Review", { fg: "toolTitle", bold: true }) + dim(" · ") + status;
 	const round = muted(`Round ${r.round} · ${r.scope}`);
