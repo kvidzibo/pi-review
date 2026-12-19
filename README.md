@@ -51,7 +51,7 @@ Call `review` again after committing fixes. Requirements and focus are retained 
 
 ### After Pi finishes
 
-When Pi uses the review tool, a terminal notification shows one card per worktree once Pi finishes retries and queued follow-ups. The headline is the **latest review's verdict**, not approval of every range in the task. For multiple attempts, the card shows their count, total review time and the latest finding count. Earlier coverage gaps remain visible as unconfirmed unless a later review covers the same pinned base and head without limits in the same cycle.
+When Pi uses the review tool, a terminal notification shows one card per worktree once Pi finishes retries and queued follow-ups. The headline is the **latest review's verdict**, not approval of every range in the task. For multiple attempts, the card shows their count, total review time and the latest finding count. Earlier reviewer gaps remain unconfirmed unless a later review covers the same pinned base and head without reviewer gaps in the same cycle. Static exclusions such as binary files don't prevent a complete text review. Limits repeated on the latest range and inherited static exclusions appear as current limits, not new warnings.
 
 The notification adds nothing to model context and doesn't run another review. Manual `/review` commands don't trigger a second notification.
 

@@ -93,7 +93,7 @@ export default function piReview(pi: ExtensionAPI) {
 			if (ctx.mode === "tui" && run && !lifetime.signal.aborted) {
 				const key = `${cwd}:${run.cycle}`;
 				const group = pending.get(key) ?? { cwd, target: run.target, rounds: [] };
-				group.rounds.push({ r, durationMs });
+				group.rounds.push({ r, durationMs, manualLimits: run.manualLimits });
 				pending.set(key, group);
 			}
 			return { content: [{ type: "text", text: JSON.stringify(r) }], details: { ...r, thinking }, structuredContent: r, isError: r.status !== "completed" };

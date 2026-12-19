@@ -419,6 +419,20 @@ test("only current task review results reach the terminal once at settlement", a
 	await run(finish("Checked the API contract"));
 	await settle();
 	assert.match(notices[7], /Round (\d+): Incomplete → Round \1 \(retry\): ✓ Clean\s+Earlier limit \(Round \1\): Missing dependency sources/);
+
+	writeFileSync(join(cwd, "review.json"), JSON.stringify({ fullRounds: 1, taskSummary: "issues" }));
+	writeFileSync(join(cwd, "icon"), Buffer.from([0, 1, 2, 255]));
+	git("add", "icon"); git("commit", "-qm", "binary");
+	await run(call("finish_review", { summary: "Partial", count: 0, limits: ["Read error"], blocked: false }));
+	await run(finish("Checked text"));
+	writeFileSync(join(cwd, "code"), "fix\n");
+	git("commit", "-qam", "fix");
+	const fix = await run(finish("Checked fix"));
+	assert.equal(fix.details.scope, "fix");
+	await settle();
+	assert.match(notices[8], /Incomplete.*Checked fix.*Limit: Binary.*Earlier limit \(Round \d+\): Read error/s);
+	assert.equal(notices[8].match(/Binary changes/g)?.length, 1);
+	assert.doesNotMatch(notices[8], /resolution unconfirmed/);
 });
 
 test("diff pages report outstanding paths and other limits cannot hide missing diffs", async t => {

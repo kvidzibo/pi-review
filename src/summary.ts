@@ -30,7 +30,7 @@ export function reviewNotice(r: Result, durationMs: number) {
 export interface ReviewGroup {
 	cwd: string;
 	target: string;
-	rounds: { r: Result; durationMs: number }[];
+	rounds: { r: Result; durationMs: number; manualLimits?: string[] }[];
 }
 
 export function historyNotice(runs: Run[], theme: Theme) {
@@ -63,21 +63,26 @@ function range(r: Result) {
 
 // A later review of another range or cycle says nothing about these gaps.
 function earlierGaps(groups: ReviewGroup[]) {
-	const last = groups.at(-1)!.rounds.at(-1)!.r;
+	const { r: last, manualLimits: currentManual = [] } = groups.at(-1)!.rounds.at(-1)!;
 	const rechecked = new Set<Result>();
 	const unconfirmed = new Set<string>();
 	for (const { rounds } of groups) {
 		const covered = new Set<string>();
-		for (const { r } of rounds.toReversed()) {
+		for (const { r, manualLimits = [] } of rounds.toReversed()) {
 			const key = `${r.base}:${r.head}`;
-			if (r.status === "completed" && !r.limits.length) covered.add(key);
-			if (r === last || !r.limits.length) continue;
+			// decide() appends static exclusions after reviewer limits. They don't prevent a complete text pass.
+			const reviewerLimits = r.limits.slice(0, r.limits.length - manualLimits.length);
+			if (r.status === "completed" && !reviewerLimits.length) covered.add(key);
+			if (r === last) continue;
+			// Fix-only rounds inherit these exclusions even when the pinned range changes.
+			for (const limit of manualLimits) if (!currentManual.includes(limit)) unconfirmed.add(limit);
+			if (!reviewerLimits.length) continue;
 			if (covered.has(key)) {
 				rechecked.add(r);
 				continue;
 			}
 			// A repeated limit on this exact range is confirmed current, not an unknown earlier gap.
-			for (const limit of r.limits) {
+			for (const limit of reviewerLimits) {
 				if (r.base !== last.base || r.head !== last.head || !last.limits.includes(limit)) unconfirmed.add(limit);
 			}
 		}
