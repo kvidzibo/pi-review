@@ -11,6 +11,11 @@ export const input = Type.Object({
 	base: Type.Optional(Type.String({ pattern: "\\S" })),
 	requirements: Type.Optional(text(16000)),
 	focus: Type.Optional(Type.Array(text(512), { maxItems: 16 })),
+	tools: Type.Optional(Type.Array(Type.Object({
+		name: Type.String({ pattern: "^[a-zA-Z][a-zA-Z0-9_]{0,63}$" }),
+		description: text(512),
+		command: Type.String({ pattern: "^(?=[\\s\\S]*\\S)[^\\x00]+$", maxLength: 4096 }),
+	}, strict), { maxItems: 8 })),
 }, strict);
 export type Input = Static<typeof input>;
 

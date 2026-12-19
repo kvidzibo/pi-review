@@ -6,7 +6,7 @@ import { duration, findingCount, label, reviewCard, toolCallCount } from "./card
 import { worktree } from "./git.ts";
 import { describe, history, plain } from "./history.ts";
 import { review } from "./review.ts";
-import { createReviewer } from "./reviewer.ts";
+import { createReviewer, customInspections } from "./reviewer.ts";
 import { cardResult, progress, result, reviewArgs, type CardResult, type Input, type Progress, type Run } from "./schema.ts";
 import { openSettings, readSettings } from "./settings.ts";
 import { ReviewStatus } from "./status.ts";
@@ -36,7 +36,8 @@ export default function piReview(pi: ExtensionAPI) {
 		} catch (error) { ctx.ui.notify(plain(String(error)), "error"); }
 	});
 
-	async function start(ctx: ExtensionContext, args: Input, signal: AbortSignal | undefined, update: (line: string, details?: Progress) => void) {
+	async function start(ctx: ExtensionContext, args: Input, signal: AbortSignal | undefined,
+		update: (line: string, details?: Progress) => void, custom?: ReturnType<typeof customInspections>) {
 		const started = performance.now();
 		const tree = await worktree(ctx.cwd, args.cwd);
 		lifetime.signal.throwIfAborted();
@@ -48,7 +49,7 @@ export default function piReview(pi: ExtensionAPI) {
 		}, () => {
 			toolCalls++;
 			refresh();
-		});
+		}, custom);
 		const controller = new AbortController();
 		const cancel = AbortSignal.any([lifetime.signal, controller.signal, ...(signal ? [signal] : [])]);
 		active.set(tree.dir, controller);
@@ -94,13 +95,17 @@ export default function piReview(pi: ExtensionAPI) {
 	pi.registerTool<typeof reviewArgs.parameters, CardResult | Progress | undefined, { header?: Text }>({
 		name: "review", label: "Review", parameters: reviewArgs.parameters, outputSchema: result,
 		exposure: "model-only", executionMode: "sequential",
+		reachesTools: input => Array.isArray(input.tools) && input.tools.length ? ["bash"] : [],
 		description: "Independent static review of commits against base (previous target or default branch).",
 		promptSnippet: "Review a committed Git diff in a fresh context.",
-		promptGuidelines: ["Call review with requirements, not approval requests. Address findings. If blocked, report the gap; don't retry until unblocked. If rereview, retry after fixes or unblocking. Report unchanged limits/failures; never loop. Non-clean results aren't approval."],
+		promptGuidelines: [
+			"Call review with requirements, not approval requests. Address findings. If blocked, report the gap; don't retry until unblocked. If rereview, retry after fixes or unblocking. Report unchanged limits/failures; never loop. Non-clean results aren't approval.",
+			"Optional review tools are fixed, no-argument Bash commands in the live worktree root for this call only. Supply only trusted, read-only inspections; never include secrets or run tests.",
+		],
 		async execute(_id, args, signal, update, ctx) {
 			reviewArgs.validate(args);
 			const { r, thinking, durationMs, cwd, run } = await start(ctx, args, signal,
-				(line, details) => update?.({ content: [{ type: "text", text: line }], details }));
+				(line, details) => update?.({ content: [{ type: "text", text: line }], details }), customInspections(ctx, args.tools));
 			if (ctx.mode === "tui" && run && !lifetime.signal.aborted) {
 				const key = `${cwd}:${run.cycle}`;
 				const group = pending.get(key) ?? { cwd, target: run.target, rounds: [] };

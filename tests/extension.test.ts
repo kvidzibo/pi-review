@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, FooterComponent, initTheme, SessionManager, SettingsManager, Theme } from "@earendil-works/pi-coding-agent";
+import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, FooterComponent, initTheme, isToolCallEventType, SessionManager, SettingsManager, Theme } from "@earendil-works/pi-coding-agent";
 import { backgroundAnsi, Container, getKeybindings, parseColor, stripTerminalSequences, visibleWidth, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { duration, reviewCard } from "../src/card.ts";
 import { history } from "../src/history.ts";
@@ -69,7 +69,7 @@ test("compact review parameters retain argument shapes and enforce limits before
 	const tools: Record<string, any> = {};
 	extension({ registerTool(tool: any) { tools[tool.name] = tool; }, on() {}, registerCommand() {} } as any);
 	const { name, description, parameters, promptGuidelines } = tools.review;
-	assert.ok(JSON.stringify({ name, description, parameters }).length < 350);
+	assert.ok(JSON.stringify({ name, description, parameters }).length < 600);
 	assert.doesNotMatch(promptGuidelines.join(" "), /review_resolve|validation/);
 	const parse = (args: ToolCall["arguments"]) => validateToolArguments(tools.review, { type: "toolCall", id: "id", name, arguments: args });
 	const review = { cwd: ".", base: "main", requirements: "spec", focus: ["API"] };
@@ -79,6 +79,17 @@ test("compact review parameters retain argument shapes and enforce limits before
 	await assert.rejects(run({ focus: Array(17).fill("x") }), /focus.*16/);
 	await assert.rejects(run({ requirements: "x".repeat(16001) }), /requirements.*16000/);
 	await assert.rejects(run({ focus: [" "] }), /focus/);
+	const tool = { name: "inspect_types", description: "Read installed types", command: "head types.d.ts" };
+	assert.deepEqual(parse({ tools: [tool] }), { tools: [tool] });
+	assert.throws(() => parse({ tools: [{ ...tool, args: [] }] }), /args/);
+	await assert.rejects(run({ tools: [tool, tool] }), /Duplicate/);
+	for (const name of ["git", "finish_review", "log_an_issue"]) {
+		await assert.rejects(run({ tools: [{ ...tool, name }] }), /reserved/);
+	}
+	await assert.rejects(run({ tools: Array(9).fill(tool) }), /tools.*8/);
+	for (const invalid of [{ name: "x y" }, { name: "a".repeat(65) }, { description: " " }, { command: "\n" }, { command: "a\0b" }]) {
+		await assert.rejects(run({ tools: [{ ...tool, ...invalid }] }), /tools/);
+	}
 });
 
 test("/pi-review and /review settings retain the raw editor in RPC mode", async t => {
@@ -348,6 +359,75 @@ function featureRepo(t: TestContext) {
 	git("add", "code"); git("commit", "-qm", "add code");
 	return { cwd, git };
 }
+
+test("custom inspections use Pi's Bash hooks, only on demand and only for one review", async t => {
+	const { cwd, git } = featureRepo(t);
+	const tree = join(cwd, "reviewer's worktree $HOME");
+	git("worktree", "add", "--detach", "-q", tree);
+	writeFileSync(join(tree, "types.d.ts"), "live dependency");
+	const commands: { command: string; timeout?: number }[] = [];
+	const settingsManager = SettingsManager.inMemory({ packages: [] });
+	const resourceLoader = new DefaultResourceLoader({
+		cwd, agentDir: cwd, settingsManager, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+		extensionFactories: [extension, pi => {
+			pi.on("tool_call", async event => {
+				if (!isToolCallEventType("bash", event)) return;
+				commands.push(event.input);
+				if (event.input.command.includes("forbidden")) return { block: true, reason: "Blocked by hook" };
+			});
+		}],
+	});
+	await resourceLoader.reload();
+	const { session } = await createAgentSession({ cwd, agentDir: cwd, resourceLoader, settingsManager, sessionManager: SessionManager.inMemory(cwd) });
+	t.after(() => session.dispose());
+	await session.bindExtensions({});
+	const registry = session.extensionRunner.getModelRegistry();
+	const model = registry.getAll()[0];
+	session.agent.state.model = model;
+	const review = session.agent.state.tools.find(tool => tool.name === "review")!;
+	const tools = [
+		{ name: "inspect_types", description: "Read installed types", command: "head types.d.ts" },
+		{ name: "denied", description: "Blocked command", command: "echo forbidden" },
+		{ name: "large", description: "Long output", command: "printf '%20000s' x; exit 7" },
+		{ name: "unused", description: "Not needed", command: "echo unused" },
+	];
+	const diff = call("git", { operation: "diff" });
+	const finish = call("finish_review", { summary: "Reviewed types", count: 0, limits: [] });
+	const answers = [
+		[call("inspect_types", { command: "echo override" }), call("inspect_types", {}), call("denied", {}), call("large", {})],
+		[finish], [diff], [finish], [call("inspect_types", {}), diff], [finish],
+	];
+	const transcripts: Context[] = [];
+	const message = { role: "assistant", api: model.api, provider: model.provider, model: model.id, stopReason: "toolUse", timestamp: Date.now(),
+		usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
+	t.mock.method(registry, "streamSimple", (_model: unknown, context: Context) => {
+		transcripts.push(structuredClone(context));
+		return { result: async () => ({ ...message, content: answers.shift() }) };
+	});
+	const run = (args: object) => {
+		const input = { cwd: tree, base: "main", ...args };
+		session.agent.state.messages.push({ ...message, content: [call("review", input)] } as any);
+		return review.execute("call-review", input);
+	};
+	const first = await run({ tools });
+	assert.equal(first.details.outcome, "clean", first.details.summary);
+	assert.deepEqual(commands.map(c => c.timeout), [15, 15, 15]);
+	assert.doesNotMatch(JSON.stringify(transcripts[0]), /head types|echo forbidden/);
+	assert.match(transcripts[0].systemPrompt!, /live environment/);
+	const results = transcripts[1].messages.filter(m => m.role === "toolResult");
+	assert.deepEqual(results.map(m => m.isError), [true, false, true, true]);
+	assert.match(JSON.stringify(results[1]), /live dependency/);
+	assert.match(JSON.stringify(results[2]), /Blocked by hook/);
+	assert.match(JSON.stringify(results[3]), /Truncated.*code 7/);
+	assert.ok(JSON.stringify(results[3]).length < 17000);
+	assert.match(JSON.stringify(transcripts[2].messages.at(-1)), /Missing complete git diff/);
+	assert.equal((await run({})).details.outcome, "clean");
+	assert.equal(commands.length, 3);
+	assert.ok(!transcripts[4].tools?.some(tool => tool.name === "inspect_types"));
+	const runs = history(dirname(first.details.report));
+	assert.equal(runs.length, 2);
+	assert.doesNotMatch(JSON.stringify(runs), /inspect_types|head types/);
+});
 
 test("clickable status follows live tool and command reviews, including retries and cycle resets", async t => {
 	const { cwd, git } = featureRepo(t);

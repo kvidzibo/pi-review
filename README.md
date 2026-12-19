@@ -23,13 +23,13 @@ Commit the change on a feature branch. Run `/review main` in that worktree, or a
 - `/pi-review` (also `/review settings`) opens the menu. Choose **Review summary** to read the latest saved attempt in this worktree without starting a review. Scroll with the arrow keys or Page Up/Down and press Escape to return. Settings apply across projects via `review.json` in Pi's agent directory.
 - `/review stop` cancels the current review in this Pi session. A tool call also respects Pi cancellation.
 
-The reviewer starts with the worktree path and pinned review range, then uses read-only tools to discover and inspect changes. No patch is sent up front. Staged, unstaged and untracked files are not included. A `clean` review means no findings or coverage limits, not that tests passed. Run tests separately.
+The reviewer starts with the worktree path and pinned review range, then uses read-only tools to discover and inspect changes. No patch is sent up front. The built-in tools exclude staged, unstaged and untracked changes. A `clean` review means no findings or coverage limits, not that tests passed. Run tests separately.
 
 ## Review tool
 
 Pi calls `review` directly so its card stays visible even in codemode’s `only` mode. Codemode scripts can’t call `tools.review()`.
 
-`review` accepts optional `cwd`, `base`, `requirements` and `focus`. For example:
+`review` accepts optional `cwd`, `base`, `requirements`, `focus` and `tools`. For example:
 
 ```json
 {
@@ -48,6 +48,29 @@ Pi’s terminal uses borderless cards for live reviews, results, saved summaries
 The `review` card shows the reviewer model and effective thinking level. While running, it shows elapsed time, reviewer tool calls and findings. The call count starts at zero for each review and includes reads, searches, issue logging, retries and the final submission. When finished, it shows the final duration and up to four findings with severity labels and file locations. Expand tool output (default **Ctrl+O**) to see all findings, evidence, the summary and report path. Coverage limits stay visible when collapsed. The `/review` command still shows the full result as a notification.
 
 Call `review` again after committing fixes. Requirements and focus are retained on the same branch. The reviewer independently reassesses previous findings, not earlier verdicts.
+
+### Custom inspections
+
+When committed files alone don't answer a question, the parent can supply up to eight fixed Bash commands for **one** `review` call. For example:
+
+```json
+{
+  "requirements": "Check compatibility with the installed Pi SDK.",
+  "tools": [
+    {
+      "name": "inspect_sdk",
+      "description": "Show the installed SDK declaration for executeTool.",
+      "command": "grep -A 4 'executeTool(name:' node_modules/@earendil-works/pi-coding-agent/dist/core/extensions/types.d.ts"
+    }
+  ]
+}
+```
+
+The reviewer sees the name and description and decides when to call `inspect_sdk()` with no arguments. It cannot change the command. Names must be unique, start with an ASCII letter, use only letters, digits and underscores (64 characters total), and not shadow a built-in tool. Descriptions are limited to 512 characters and commands to 4,096. Supply tools again for a re-review; `/review` never inherits them.
+
+Pi runs each requested command through its `bash` tool from the reviewed worktree root, with normal hooks, cancellation and a 15-second timeout. If Bash is unavailable or blocked, the reviewer receives an error. The reviewer receives up to the last 16,000 characters of Pi's text result. Live output is supplemental evidence, not pinned to either commit, and never counts toward diff coverage.
+
+**Only supply trusted, read-only commands.** Bash can modify files and access credentials or the network; pi-review does not sandbox commands or enforce read-only behavior. Avoid secrets: commands can appear in the parent session and output goes to the reviewer provider and, when enabled, its saved transcript.
 
 ### Review status
 
@@ -116,7 +139,7 @@ The reviewer uses a read-only `git` tool. The host fixes the range to the curren
 - `log`: list commit hashes and subjects in `base..head`, optionally filtered by path.
 - `blame`: show up to 200 lines of a head file from a starting line (default 1). Blank hashes mark history boundaries. Author names and timestamps are omitted.
 
-The reviewer records findings with `log_an_issue` and ends with `finish_review`. It has no shell, write tools, parent tools, extensions or delegation. **Static review only:** the parent owns testing and integration. The extension itself runs local Git commands and is not a sandbox.
+The reviewer records findings with `log_an_issue` and ends with `finish_review`. It cannot write shell commands or directly access parent tools, extensions or delegation. Only explicit [custom inspections](#custom-inspections) can invoke Bash. **Static review only:** the parent owns testing and integration. The extension itself runs local Git commands and is not a sandbox.
 
 Git reports files marked `-diff` as binary, even for text. For generated text explicitly marked `linguist-generated=true -diff`, pi-review keeps the file notices without counting them as coverage limits. It checks the attributes and contents at each commit where the file exists. If it cannot verify the text (for example, Git lacks `check-attr --source` or a blob exceeds 4 MiB), the limit remains.
 
