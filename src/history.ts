@@ -3,12 +3,12 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, rmd
 import { join } from "node:path";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
-import { result, input, type Run } from "./schema.ts";
+import { result, legacyValidation, type Run } from "./schema.ts";
 
 const { report: _report, ...fields } = result.properties;
 const historySchema = Type.Object({ version: Type.Literal(1), runs: Type.Array(Type.Object({
 	...fields, branch: Type.String(), target: Type.String(), tip: Type.String(), cycle: Type.Integer(),
-	requirements: Type.String(), focus: Type.Array(Type.String()), validation: input.properties.validation,
+	requirements: Type.String(), focus: Type.Array(Type.String()), validation: Type.Optional(legacyValidation),
 	mergeBase: Type.String(), partial: Type.Boolean(), manualLimits: Type.Optional(Type.Array(Type.String())), durationMs: Type.Number(), thinking: Type.String(),
 })) });
 export function history(dir: string): Run[] {
@@ -16,7 +16,7 @@ export function history(dir: string): Run[] {
 	if (!existsSync(path)) return [];
 	if (!lstatSync(path).isFile()) throw new Error("Expected a regular history file.");
 	const data = JSON.parse(readFileSync(path, "utf8"));
-	if (!Value.Check(historySchema, data) || data.runs.some(run => !run.validation)) throw new Error("Invalid pi-review history; refusing to overwrite it.");
+	if (!Value.Check(historySchema, data)) throw new Error("Invalid pi-review history; refusing to overwrite it.");
 	return data.runs as Run[];
 }
 
@@ -65,8 +65,9 @@ export function render(runs: Run[]) {
 			lines.push(`**${escape(item.id)} · ${escape(item.severity)}** ${escape(item.title)}${location}`, escape(item.evidence),
 				`Resolution: ${escape(item.resolution ?? "Unresolved")}`);
 		}
-		lines.push("**Parent validation**", ...run.validation.map(v => `${escape(v.check)}: ${v.result} ${escape(v.details ?? "")}`));
-		if (!run.validation.length) lines.push("None recorded.");
+		if (run.validation?.length) {
+			lines.push("**Parent validation**", ...run.validation.map(v => `${escape(v.check)}: ${v.result} ${escape(v.details ?? "")}`));
+		}
 		for (const limit of run.limits) lines.push(`**Limit:** ${escape(limit)}`);
 		return lines.join("\n\n");
 	}).join("\n\n---\n\n") + "\n";

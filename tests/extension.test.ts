@@ -37,21 +37,20 @@ test("compact tool definitions retain argument shapes and enforce limits before 
 	const tools: Record<string, any> = {};
 	extension({ registerTool(tool: any) { tools[tool.name] = tool; }, on() {}, registerCommand() {} } as any);
 	const definitions = Object.values(tools).map(({ name, description, parameters }) => ({ name, description, parameters }));
-	assert.ok(JSON.stringify(definitions).length < 1100); // Previously 1,763 characters.
+	assert.ok(JSON.stringify(definitions).length < 800); // Previously 1,763 characters.
 	function parse(name: string, args: ToolCall["arguments"]) {
 		return validateToolArguments(tools[name], { type: "toolCall", id: "id", name, arguments: args });
 	}
-	const review = { cwd: ".", base: "main", requirements: "spec", focus: ["API"],
-		validation: [{ check: "test", result: "passed", details: "ok" }] };
+	const review = { cwd: ".", base: "main", requirements: "spec", focus: ["API"] };
 	const resolve = { cwd: ".", resolutions: [{ id: "a", fix: "1234567" }] };
 	assert.deepEqual(parse("review", review), review);
 	assert.deepEqual(parse("review_resolve", resolve), resolve);
-	assert.throws(() => parse("review", { validation: [{ check: "test", result: "ok" }] }));
+	assert.throws(() => parse("review", { validation: [{ check: "test", result: "passed" }] }), /validation/);
 	assert.throws(() => parse("review_resolve", { resolutions: [{ fix: "1234567" }] }));
 	const run = (name: string, args: ToolCall["arguments"]) => tools[name].execute("id", parse(name, args));
 	await assert.rejects(run("review", { focus: Array(17).fill("x") }), /focus.*16/);
 	await assert.rejects(run("review", { requirements: "x".repeat(16001) }), /requirements.*16000/);
-	await assert.rejects(run("review", { validation: [{ check: " ", result: "passed" }] }), /check/);
+	await assert.rejects(run("review", { focus: [" "] }), /focus/);
 	await assert.rejects(run("review_resolve", { resolutions: [{ id: "a", dismiss: " " }] }), /dismiss/);
 	await assert.rejects(run("review_resolve", { resolutions: Array(101).fill(resolve.resolutions[0]) }), /resolutions.*100/);
 });
@@ -125,7 +124,7 @@ test("registered tools execute a fresh read-only model loop and reject false com
 			return { result: async () => ({ role: "assistant", content: answers.shift(), stopReason: "toolUse" }) };
 		},
 	} };
-	const execute = () => tools.review.execute("id", { validation: [{ check: "parent only", result: "passed" }] }, undefined, undefined, ctx);
+	const execute = () => tools.review.execute("id", {}, undefined, undefined, ctx);
 	const res = await execute();
 	assert.equal(res.isError, false, res.details.summary);
 	assert.equal(accounted, 3);
@@ -134,7 +133,7 @@ test("registered tools execute a fresh read-only model loop and reject false com
 	assert.ok(Value.Check(tools.review.outputSchema, res.structuredContent));
 	assert.equal(res.details.findings[0].id, "R1-F1");
 	assert.deepEqual(transcripts[0].tools?.map(t => t.name), ["read_file", "search", "log_an_issue", "finish_review"]);
-	assert.doesNotMatch(JSON.stringify(transcripts), /parent only/);
+	assert.deepEqual(res.details.limits, []);
 	assert.match(JSON.stringify(transcripts[1].messages.at(-1)), /code:1:feature text/);
 	const component = tools.review.renderResult(res, { expanded: false }, { fg: (_: string, s: string) => s });
 	for (const width of [22, 80]) assert.ok(component.render(width).every((s: string) => visibleWidth(s) <= width));

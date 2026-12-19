@@ -51,7 +51,7 @@ export default function piReview(pi: ExtensionAPI) {
 		name: "review", label: "Review", parameters: reviewArgs.parameters, outputSchema: result, executionMode: "sequential",
 		description: "Independent static review of commits against base (previous target or default branch).",
 		promptSnippet: "Review a committed Git diff in a fresh context.",
-		promptGuidelines: ["Call review with requirements and completed HEAD validation, not approval requests. Use review_resolve for findings. If rereview, retry after fixes or unblocking. Report unchanged limits/failures; never loop. Non-clean results aren't approval."],
+		promptGuidelines: ["Call review with requirements, not approval requests. Use review_resolve for findings. If rereview, retry after fixes or unblocking. Report unchanged limits/failures; never loop. Non-clean results aren't approval."],
 		async execute(_id, args, signal, update, ctx) {
 			reviewArgs.validate(args);
 			const r = await start(ctx, args, signal, line => update?.({ content: [{ type: "text", text: line }], details: undefined }));

@@ -6,15 +6,11 @@ const StringEnum = <T extends readonly string[]>(values: T) => Type.Unsafe<T[num
 const strict = { additionalProperties: false };
 export const text = (maxLength = 4096) => Type.String({ pattern: "\\S", maxLength });
 const cwd = Type.Optional(Type.String({ pattern: "\\S" }));
-const check = Type.Object({
-	check: text(256), result: StringEnum(["passed", "failed", "inconclusive"] as const), details: Type.Optional(Type.String({ maxLength: 4096 })),
-}, strict);
 export const input = Type.Object({
 	cwd,
 	base: Type.Optional(Type.String({ pattern: "\\S" })),
 	requirements: Type.Optional(text(16000)),
 	focus: Type.Optional(Type.Array(text(512), { maxItems: 16 })),
-	validation: Type.Optional(Type.Array(check, { maxItems: 64 })),
 }, strict);
 export type Input = Static<typeof input>;
 
@@ -55,6 +51,11 @@ export const result = Type.Object({
 	model: Type.String(), summary: Type.String(), findings: Type.Array(finding), limits: Type.Array(Type.String()), report: Type.String(),
 }, strict);
 export type Result = Static<typeof result>;
+// Older history entries may contain parent checks. Never carry them into new reviews.
+export const legacyValidation = Type.Array(Type.Object({
+	check: text(256), result: StringEnum(["passed", "failed", "inconclusive"] as const), details: Type.Optional(Type.String({ maxLength: 4096 })),
+}, strict), { maxItems: 64 });
+
 export interface Run extends Omit<Result, "report"> {
 	branch: string;
 	target: string;
@@ -62,7 +63,7 @@ export interface Run extends Omit<Result, "report"> {
 	cycle: number;
 	requirements: string;
 	focus: string[];
-	validation: NonNullable<Input["validation"]>;
+	validation?: Static<typeof legacyValidation>;
 	mergeBase: string;
 	partial: boolean;
 	manualLimits?: string[];

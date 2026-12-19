@@ -28,7 +28,6 @@ async function fixture(t: TestContext) {
 	const run = (reviewer: Reviewer, input: Input = {}, signal = new AbortController().signal) => review(tree, input, defaults, "fake/test", signal, reviewer);
 	return { cwd, git, tree, change, base, head, run };
 }
-const passed: Input = { validation: [{ check: "npm test", result: "passed" }] };
 const done = { summary: "Assessed patch", limits: [] };
 const issue: Issue = { severity: "high", title: "Broken <img> @user", evidence: "trigger and impact", file: "code", line: 1 };
 
@@ -46,15 +45,37 @@ test("review is pinned to commits, not working files, even during changes", asyn
 		assert.equal(await search(cwd, head, "moved"), "No matches");
 		await assert.rejects(readBlob(cwd, head, "../code", 1));
 		return done;
-	}, passed);
+	});
 	assert.equal(r.outcome, "incomplete", r.summary);
 	assert.equal(r.rereview, true);
 	assert.match(r.limits.join(""), /changed/);
 });
 
-test("findings, atomic dispositions, persisted requirements, validation pin and cycle reset", async t => {
+test("clean reviews need no checks and do not inherit legacy validation", async t => {
+	const { tree, run } = await fixture(t);
+	const first = await run(async () => done);
+	assert.equal(first.outcome, "clean");
+	assert.deepEqual(first.limits, []);
+	assert.doesNotMatch(readFileSync(first.report, "utf8"), /Parent validation/);
+
+	const path = join(tree.dir, "history.json");
+	const old = JSON.parse(readFileSync(path, "utf8"));
+	const checks = [{ check: "npm test", result: "failed" }];
+	Object.assign(old.runs[0], { validation: checks, outcome: "incomplete", limits: ["Parent validation failed."] });
+	writeFileSync(path, JSON.stringify(old));
+	const next = await run(async () => done);
+	assert.equal(next.outcome, "clean");
+	assert.deepEqual(next.limits, []);
+	const runs = history(tree.dir);
+	assert.deepEqual(runs[0].validation, checks);
+	assert.equal(runs[0].outcome, "incomplete");
+	assert.equal("validation" in runs[1], false);
+	assert.match(readFileSync(next.report, "utf8"), /npm test: failed/);
+});
+
+test("findings, atomic dispositions, persisted requirements and cycle reset", async t => {
 	const { tree, run, change, git, base } = await fixture(t);
-	const r = await run(async ({ log }) => { log(issue); log({ ...issue, severity: "low" }); return done; }, { ...passed, requirements: "Save records", focus: ["timeouts"] });
+	const r = await run(async ({ log }) => { log(issue); log({ ...issue, severity: "low" }); return done; }, { requirements: "Save records", focus: ["timeouts"] });
 	assert.equal(r.outcome, "changes_required", r.summary);
 	assert.ok(Value.Check(result, r));
 	assert.equal(r.rereview, true);
@@ -74,10 +95,8 @@ test("findings, atomic dispositions, persisted requirements, validation pin and 
 		return done;
 	});
 	assert.equal(second.round, 2);
-	assert.equal(second.outcome, "incomplete", second.summary);
+	assert.equal(second.outcome, "clean", second.summary);
 	assert.equal(second.rereview, false);
-	assert.equal((await run(async () => done, passed)).outcome, "clean");
-	assert.equal((await run(async () => done)).outcome, "clean");
 	git("branch", "-f", "main", r.head);
 	const reset = await run(async ({ previous }) => { assert.deepEqual(previous, []); return done; });
 	assert.equal(reset.round, 1);
@@ -103,7 +122,7 @@ test("severity thresholds and round 10 fix diff; partial reruns never skip chang
 		last = r.head;
 		change(`fix ${round}`);
 	}
-	const partial = await run(async () => ({ ...done, limits: ["Missing caller"] }), passed);
+	const partial = await run(async () => ({ ...done, limits: ["Missing caller"] }));
 	assert.equal(partial.scope, "fix");
 	assert.equal(partial.round, 10);
 	assert.equal(partial.base, last);
@@ -122,7 +141,7 @@ test("failed, cancelled and concurrent runs cannot report clean or drop logged f
 		assert.equal(history(tree.dir)[0].findings.length, 1);
 		control.abort();
 		return done;
-	}, passed, control.signal);
+	}, {}, control.signal);
 	assert.equal(r.status, "cancelled", r.summary);
 	assert.equal(r.findings.length, 1);
 	assert.equal(r.rereview, true);
@@ -141,7 +160,7 @@ test("manual limits do not cause paid retries or disappear from fix-only reviews
 	writeFileSync(join(cwd, "icon"), Buffer.from([0, 1, 2, 255, 0]));
 	git("add", "icon");
 	git("commit", "-qm", "binary");
-	const check = () => review(tree, passed, { ...defaults, fullRounds: 1 }, "fake/test", new AbortController().signal, async () => done);
+	const check = () => review(tree, {}, { ...defaults, fullRounds: 1 }, "fake/test", new AbortController().signal, async () => done);
 	const full = await check();
 	assert.equal(full.outcome, "incomplete");
 	assert.equal(full.rereview, false);
@@ -158,8 +177,8 @@ test("manual limits do not cause paid retries or disappear from fix-only reviews
 test("repeated coverage gaps stop recommending retries and never advance the baseline", async t => {
 	const { run } = await fixture(t);
 	const gap = async () => ({ ...done, limits: ["Missing context"] });
-	assert.equal((await run(gap, passed)).rereview, true);
-	const second = await run(gap, passed);
+	assert.equal((await run(gap)).rereview, true);
+	const second = await run(gap);
 	assert.equal(second.rereview, false);
 	assert.equal(second.outcome, "incomplete");
 	assert.equal((await run(async () => done)).round, 1);
@@ -168,8 +187,8 @@ test("repeated coverage gaps stop recommending retries and never advance the bas
 test("a new range overrides repeated coverage gaps", async t => {
 	const { run, change } = await fixture(t);
 	const report = { ...done, limits: ["Missing context"] };
-	await run(async () => report, passed);
-	const moved = await run(async () => { change("new head"); return report; }, passed);
+	await run(async () => report);
+	const moved = await run(async () => { change("new head"); return report; });
 	assert.equal(moved.rereview, true);
 	assert.match(moved.limits.join(""), /changed during review/);
 	assert.doesNotMatch(moved.limits.join(""), /before another attempt/);

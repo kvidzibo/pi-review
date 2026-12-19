@@ -16,14 +16,12 @@ export interface Worktree { cwd: string; dir: string }
 function decide(run: Run, settings: Settings, repeatedGap: boolean) {
 	const failed = run.status !== "completed";
 	run.partial = run.limits.length > 0;
-	const validated = run.validation.length > 0 && run.validation.every(v => v.result === "passed");
 	run.rereview = failed || (run.partial && !repeatedGap) || run.findings.some(i => ["critical", "high"].includes(i.severity)) ||
 		run.findings.filter(i => i.severity === "medium").length > settings.mediumLimit;
 	if (repeatedGap) run.limits.push("Coverage is still incomplete on this HEAD. Resolve the blocker manually before another attempt.");
 	// Static coverage exclusions cannot be fixed by retrying the same text review.
 	run.limits.push(...(run.manualLimits ?? []));
-	run.outcome = failed ? "failed" : run.findings.length ? "changes_required" : run.limits.length || !validated ? "incomplete" : "clean";
-	if (!validated) run.limits.push("Parent validation is missing, failed or inconclusive.");
+	run.outcome = failed ? "failed" : run.findings.length ? "changes_required" : run.limits.length ? "incomplete" : "clean";
 }
 
 export async function review({ cwd, dir }: Worktree, input: Input, settings: Settings, model: string,
@@ -49,7 +47,6 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 		const run: Run = {
 			branch: name, target, tip, mergeBase, base, head, round, cycle, scope: small ? "fix" : "full", model, thinking: settings.thinking ?? "off",
 			requirements: input.requirements ?? last?.requirements ?? "", focus: input.focus ?? last?.focus ?? [],
-			validation: input.validation ?? (last?.head === head ? last.validation : []),
 			status: "failed", outcome: "failed", rereview: true, summary: "Review interrupted before completion.", durationMs: 0,
 			findings: [], limits: [], manualLimits, partial: true,
 		};
