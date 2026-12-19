@@ -5,8 +5,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { DefaultResourceLoader, SettingsManager } from "@earendil-works/pi-coding-agent";
-import { visibleWidth } from "@earendil-works/pi-tui";
+import { DefaultResourceLoader, SettingsManager, Theme } from "@earendil-works/pi-coding-agent";
+import { stripTerminalSequences, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import type { Result } from "../src/schema.ts";
 import type { Context } from "@earendil-works/pi-ai";
 import { Value } from "typebox/value";
 import extension, { parseSettings } from "../src/index.ts";
@@ -67,6 +68,74 @@ test("settings are strict, optional, and cannot inject custom tools", () => {
 	}
 });
 
+const theme = new Theme({
+	text: 7, toolTitle: 7, toolOutput: 7, error: 1, success: 2, warning: 3, mdLink: 4, accent: 5,
+	muted: 8, dim: 8, borderMuted: 8, thinkingXhigh: 5,
+} as any, { selectedBg: 4, toolPendingBg: 0 } as any, "truecolor");
+const renderContext = {
+	args: {}, outputPad: 1, isPartial: false, durationMs: undefined as number | undefined,
+	keyText: (id: string) => id === "app.tools.expand" ? "alt+o" : "",
+};
+
+test("review renderer adapts to terminal width, expansion and review policy", () => {
+	const tools: Record<string, any> = {};
+	extension({ registerTool(tool: any) { tools[tool.name] = tool; }, on() {}, registerCommand() {} } as any);
+	const tool = tools.review;
+	assert.equal(tool.renderShell, "self");
+	assert.deepEqual(tool.renderCall({}, theme, renderContext).render(80), []);
+	const result: Result = {
+		status: "completed", outcome: "changes_required", rereview: true, round: 3, scope: "fix",
+		base: "a".repeat(40), head: "b".repeat(40), model: "test/model", summary: "Summary", report: "comment.md", limits: [],
+		findings: Array.from({ length: 5 }, (_, i) => ({
+			id: `R3-F${i + 1}`, severity: i ? "high" : "medium", title: "Session 界 expired", evidence: "Evidence",
+			file: "src/auth.ts", line: 42,
+		})),
+	};
+	const card = (details: Result, expanded = false, context = renderContext): Component =>
+		tool.renderResult({ details, content: [] }, { expanded, isPartial: false }, theme, context);
+	const view = (component: Component, width = 86) => component.render(width).map(stripTerminalSequences).join("\n");
+	const collapsed = card(result);
+	const wide = view(collapsed);
+	assert.doesNotMatch(wide, /test\/model ·/);
+	for (const [durationMs, expected] of [[372, "372ms"], [9500, "9s"], [81400, "1m 21s"], [3723000, "1h 2m 3s"]] as const) {
+		assert.ok(view(card(result, false, { ...renderContext, durationMs })).includes(`test/model · ${expected}`));
+	}
+	assert.match(wide, /╭─ Review · ! Changes required .*Round 3 · fix ─╮/);
+	assert.match(wide, /MEDIUM +R3-F1 +Session 界 expired +src\/auth.ts:42/);
+	assert.match(wide, /… 1 more/);
+	assert.match(wide, /5 findings · Re-review after fixes +alt\+o details/);
+	assert.doesNotMatch(wide, /R3-F5|Evidence|Summary|comment.md/);
+	assert.match(view(collapsed, 56), /expired +│\s+│ +src\/auth.ts:42/);
+	assert.equal(view(collapsed), wide);
+	const expanded = view(card(result, true));
+	for (const text of ["R3-F5", "Evidence", "Summary", "comment.md", "alt+o collapse"]) assert.ok(expanded.includes(text));
+	const clean = view(card({ ...result, outcome: "clean", findings: [], rereview: false }));
+	assert.equal(clean.split("\n").length, 3);
+	assert.match(clean, /✓ Clean/);
+	assert.match(clean, /No findings/);
+	const limited = view(card({ ...result, outcome: "incomplete", findings: [], limits: ["Missing validation"], rereview: false }));
+	assert.match(limited, /! Incomplete/);
+	assert.match(limited, /Limit: Missing validation/);
+	assert.doesNotMatch(limited, /Clean|Re-review/);
+	for (const status of ["failed", "cancelled"] as const) {
+		const text = view(card({ ...result, status, outcome: "failed", findings: [] }));
+		assert.match(text, status === "failed" ? /× Failed/ : /× Cancelled/);
+		assert.match(text, /Re-review required/);
+		assert.match(text, /Summary/);
+	}
+	const long = card({ ...result, rereview: false, findings: [{ ...result.findings[0], evidence: "界".repeat(150), file: "dir/".repeat(50) }] },
+		true, { ...renderContext, args: { cwd: "test\npath\x1b[2J" }, outputPad: 3, keyText: () => "" });
+	assert.match(view(long), /test path \[2J/);
+	assert.doesNotMatch(view(long), /collapse|Re-review/);
+	for (const width of [1, 8, 22, 40, 55, 56, 80, 120]) {
+		for (const line of long.render(width)) assert.ok(visibleWidth(line) <= width, `overflow at ${width}: ${line}`);
+	}
+	const raw = { content: [{ type: "text", text: "Reviewing round 1" }] };
+	assert.match(view(tool.renderResult(raw, { isPartial: true }, theme, renderContext)), /Reviewing round 1/);
+	const failure = { content: [{ type: "text", text: "Empty patch" }] };
+	assert.match(view(tool.renderResult(failure, {}, theme, { ...renderContext, isError: true })), /Review\s+Empty patch/);
+});
+
 function call(name: string, args: object) {
 	return { type: "toolCall", name, id: `call-${name}`, arguments: args };
 }
@@ -95,15 +164,24 @@ test("registered tools execute a fresh read-only model loop and reject false com
 	];
 	const transcripts: Context[] = [];
 	const levels: (string | undefined)[] = [];
-	const ctx = { cwd, thinkingLevel: "high", model: { provider: "fake", id: "test", reasoning: true }, modelRegistry: {
+	const updates: string[] = [];
+	t.mock.timers.enable({ apis: ["setInterval"] });
+	const ctx = { cwd, mode: "tui", thinkingLevel: "high", model: { provider: "fake", id: "test", reasoning: true }, modelRegistry: {
 		streamSimple(_model: unknown, context: Context, options: { reasoning?: string }) {
+			if (!levels.length) t.mock.timers.tick(1000);
 			levels.push(options.reasoning);
 			transcripts.push(structuredClone(context));
 			return { result: async () => ({ role: "assistant", content: answers.shift(), stopReason: "toolUse" }) };
 		},
 	} };
-	const execute = () => tools.review.execute("id", { validation: [{ check: "parent only", result: "passed" }] }, undefined, undefined, ctx);
+	const execute = () => tools.review.execute("id", { validation: [{ check: "parent only", result: "passed" }] }, undefined,
+		(update: { content: { text: string }[] }) => updates.push(update.content[0].text), ctx);
 	const res = await execute();
+	assert.equal(updates.length, 3); // Initial progress, timer tick, logged finding.
+	assert.match(updates[1], /0 findings · .*s elapsed/);
+	assert.match(updates[2], /1 finding · .*s elapsed/);
+	t.mock.timers.tick(2000);
+	assert.equal(updates.length, 3);
 	assert.equal(res.isError, false, res.details.summary);
 	assert.equal(accounted, 3);
 	assert.deepEqual(levels, ["high", "high", "high"]);
@@ -113,7 +191,7 @@ test("registered tools execute a fresh read-only model loop and reject false com
 	assert.deepEqual(transcripts[0].tools?.map(t => t.name), ["read_file", "search", "log_an_issue", "finish_review"]);
 	assert.doesNotMatch(JSON.stringify(transcripts), /parent only/);
 	assert.match(JSON.stringify(transcripts[1].messages.at(-1)), /code:1:feature text/);
-	const component = tools.review.renderResult(res, { expanded: false }, { fg: (_: string, s: string) => s });
+	const component = tools.review.renderResult(res, { expanded: false }, theme, renderContext);
 	for (const width of [22, 80]) assert.ok(component.render(width).every((s: string) => visibleWidth(s) <= width));
 	await tools.review_resolve.execute("id", { resolutions: [{ id: "R1-F1", dismiss: "not applicable" }] }, undefined, undefined, ctx);
 	writeFileSync(join(cwd, "review.json"), '{"thinking":"off"}');

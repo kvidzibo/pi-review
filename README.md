@@ -42,6 +42,8 @@ The reviewer sees the **committed diff only**. Staged, unstaged and untracked fi
 
 The result includes the pinned `base` and `head` SHAs, `round`, `scope`, `model`, `status`, `outcome`, `rereview`, `summary`, `limits`, `findings` and a local `report` path. Each finding has a stable attempt-based ID, severity, title, evidence and optional file/line. Inspect the evidence before acting. A review is not permission to merge or publish.
 
+In Pi’s terminal, the `review` tool shows elapsed time while running, then the final duration and up to four findings with severity labels and file locations. Expand tool output (default **Ctrl+O**) to see all findings, evidence, the summary and report path. Coverage limits stay visible when collapsed. The `/review` command still shows the full result as a notification.
+
 `review_resolve` takes optional `cwd` and a `resolutions` array. Supply exactly one fix SHA (7+ hex digits) or dismissal reason per finding. The fix must follow the reviewed commit and be reachable from HEAD. A disposition is a claim, not verification.
 
 ```json
