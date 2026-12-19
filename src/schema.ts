@@ -1,0 +1,62 @@
+import { StringEnum as enumSchema } from "@earendil-works/pi-ai";
+import { Type, type Static } from "typebox";
+
+const StringEnum = <T extends readonly string[]>(values: T) => Type.Unsafe<T[number]>(enumSchema(values));
+const strict = { additionalProperties: false };
+export const text = (maxLength = 4096) => Type.String({ pattern: "\\S", maxLength });
+const cwd = Type.Optional(Type.String({ pattern: "\\S", description: "Worktree directory, relative to Pi's cwd or absolute." }));
+const check = Type.Object({
+	check: text(256), result: StringEnum(["passed", "failed", "inconclusive"] as const), details: Type.Optional(Type.String({ maxLength: 4096 })),
+}, strict);
+export const input = Type.Object({
+	cwd,
+	base: Type.Optional(Type.String({ pattern: "\\S", description: "Target Git ref or commit. Defaults to the previous target or detected default branch." })),
+	requirements: Type.Optional(text(16000)),
+	focus: Type.Optional(Type.Array(text(512), { maxItems: 16 })),
+	validation: Type.Optional(Type.Array(check, { maxItems: 64, description: "Already completed parent checks on this HEAD. Not sent to the reviewer." })),
+}, strict);
+export type Input = Static<typeof input>;
+
+export const resolveInput = Type.Object({
+	cwd, resolutions: Type.Array(Type.Object({
+		id: text(64), fix: Type.Optional(text(64)), dismiss: Type.Optional(text(4000)),
+	}, strict), { minItems: 1, maxItems: 100 }),
+}, strict);
+export type Resolution = Static<typeof resolveInput>["resolutions"][number];
+
+export const issue = Type.Object({
+	severity: StringEnum(["critical", "high", "medium", "low"] as const),
+	title: text(180), evidence: text(6000), file: Type.Optional(text(1024)), line: Type.Optional(Type.Integer({ minimum: 1 })),
+}, strict);
+export type Issue = Static<typeof issue>;
+const finding = Type.Object({ ...issue.properties, id: text(64), resolution: Type.Optional(text()) }, strict);
+export const result = Type.Object({
+	round: Type.Integer(), scope: StringEnum(["full", "fix"] as const),
+	status: StringEnum(["completed", "failed", "cancelled"] as const),
+	outcome: StringEnum(["clean", "changes_required", "incomplete", "failed"] as const),
+	rereview: Type.Boolean(), base: Type.String(), head: Type.String(),
+	model: Type.String(), summary: Type.String(), findings: Type.Array(finding), limits: Type.Array(Type.String()), report: Type.String(),
+}, strict);
+export type Result = Static<typeof result>;
+export interface Run extends Omit<Result, "report"> {
+	branch: string;
+	target: string;
+	tip: string;
+	cycle: number;
+	requirements: string;
+	focus: string[];
+	validation: NonNullable<Input["validation"]>;
+	mergeBase: string;
+	partial: boolean;
+	durationMs: number;
+	thinking: string;
+}
+
+export const settingsSchema = Type.Object({
+	model: Type.Optional(Type.String({ pattern: "^[^/\\s]+/\\S+$" })),
+	thinking: Type.Optional(StringEnum(["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const)),
+	fullRounds: Type.Integer({ minimum: 1, maximum: 100 }),
+	mediumLimit: Type.Integer({ minimum: 0, maximum: 100 }),
+}, strict);
+export type Settings = Static<typeof settingsSchema>;
+export const defaults: Settings = { fullRounds: 9, mediumLimit: 2 };

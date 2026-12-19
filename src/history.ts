@@ -1,0 +1,78 @@
+import { randomUUID } from "node:crypto";
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { Type } from "typebox";
+import { Value } from "typebox/value";
+import { result, input, type Run } from "./schema.ts";
+
+const { report: _report, ...fields } = result.properties;
+const historySchema = Type.Object({ version: Type.Literal(1), runs: Type.Array(Type.Object({
+	...fields, branch: Type.String(), target: Type.String(), tip: Type.String(), cycle: Type.Integer(),
+	requirements: Type.String(), focus: Type.Array(Type.String()), validation: input.properties.validation,
+	mergeBase: Type.String(), partial: Type.Boolean(), durationMs: Type.Number(), thinking: Type.String(),
+})) });
+export function history(dir: string): Run[] {
+	const path = join(dir, "history.json");
+	if (!existsSync(path)) return [];
+	if (!lstatSync(path).isFile()) throw new Error("Expected a regular history file.");
+	const data = JSON.parse(readFileSync(path, "utf8"));
+	if (!Value.Check(historySchema, data) || data.runs.some(run => !run.validation)) throw new Error("Invalid pi-review history; refusing to overwrite it.");
+	return data.runs as Run[];
+}
+
+export function atomic(path: string, content: string) {
+	const tmp = `${path}.${randomUUID()}.tmp`;
+	try {
+		writeFileSync(tmp, content, { flag: "wx", mode: 0o600 });
+		renameSync(tmp, path);
+	} finally { rmSync(tmp, { force: true }); }
+}
+
+export async function locked<T>(dir: string, operation: (runs: Run[]) => Promise<T>) {
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	if (!lstatSync(dir).isDirectory()) throw new Error("Expected a regular pi-review directory.");
+	const lock = join(dir, ".lock");
+	try { mkdirSync(lock, { mode: 0o700 }); }
+	catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error(`Review already active or stale lock: ${lock}`);
+		throw error;
+	}
+	try { return await operation(history(dir)); }
+	finally { rmdirSync(lock); }
+}
+
+export function save(dir: string, runs: Run[]) {
+	const data = { version: 1, runs };
+	if (!Value.Check(historySchema, data)) throw new Error("Cannot persist invalid review data.");
+	atomic(join(dir, "history.json"), JSON.stringify(data, null, 2) + "\n");
+}
+
+export function plain(str: string) {
+	return str.replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]/gu, " ").trim();
+}
+function escape(str: string) {
+	return plain(str).replace(/[&<>`*_{}\[\]()#!|~$@\\]/g, char => `&#${char.codePointAt(0)};`);
+}
+export function describe(run: Run) {
+	return `Round ${run.round} · ${run.scope} · ${run.head.slice(0, 10)} · ${run.status} · ${run.outcome} · ${run.findings.length} findings${run.rereview ? " · re-review required" : ""}`;
+}
+export function render(runs: Run[]) {
+	return runs.slice().reverse().map(run => {
+		const lines = [`### ${escape(describe(run))}`, `${escape(run.model)} · ${escape(run.thinking)} · ${Math.round(run.durationMs / 1000)}s`,
+			`Diff: ${escape(run.base)}…${escape(run.head)}`, escape(run.summary)];
+		for (const item of run.findings) {
+			const location = item.file ? ` — ${escape(item.file)}${item.line ? `:${item.line}` : ""}` : "";
+			lines.push(`**${escape(item.id)} · ${escape(item.severity)}** ${escape(item.title)}${location}`, escape(item.evidence),
+				`Resolution: ${escape(item.resolution ?? "Unresolved")}`);
+		}
+		lines.push("**Parent validation**", ...run.validation.map(v => `${escape(v.check)}: ${v.result} ${escape(v.details ?? "")}`));
+		if (!run.validation.length) lines.push("None recorded.");
+		for (const limit of run.limits) lines.push(`**Limit:** ${escape(limit)}`);
+		return lines.join("\n\n");
+	}).join("\n\n---\n\n") + "\n";
+}
+export function writeReport(dir: string, runs: Run[]) {
+	const path = join(dir, "comment.md");
+	atomic(path, render(runs.filter(r => r.cycle === runs.at(-1)?.cycle)));
+	return path;
+}

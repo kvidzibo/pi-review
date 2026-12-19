@@ -1,0 +1,93 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { DefaultResourceLoader, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { visibleWidth } from "@earendil-works/pi-tui";
+import type { Context } from "@earendil-works/pi-ai";
+import { Value } from "typebox/value";
+import extension, { parseSettings } from "../src/index.ts";
+
+test("manifest loads in an isolated Pi instance", async t => {
+	const agentDir = mkdtempSync(join(tmpdir(), "pi-review-load-"));
+	t.after(() => rmSync(agentDir, { recursive: true, force: true }));
+	const root = fileURLToPath(new URL("../", import.meta.url));
+	const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+	const loader = new DefaultResourceLoader({
+		cwd: agentDir, agentDir, settingsManager: SettingsManager.inMemory({ packages: [] }), noExtensions: true,
+		additionalExtensionPaths: manifest.pi.extensions.map((p: string) => join(root, p)),
+		noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+	});
+	await loader.reload();
+	const { errors, extensions } = loader.getExtensions();
+	assert.deepEqual(errors, []);
+	assert.equal(extensions.length, 1);
+	assert.deepEqual([...extensions[0].commands.keys()], ["review"]);
+	assert.deepEqual([...extensions[0].tools.keys()], ["review", "review_resolve"]);
+});
+
+test("settings are strict, optional, and cannot inject custom tools", () => {
+	assert.equal(parseSettings('{"model":"test/reviewer","thinking":"high"}').fullRounds, 9);
+	for (const bad of [{ model: "oops" }, { tools: ["bash"] }, { mediumLimit: -1 }, { thinking: "oops" }]) {
+		assert.throws(() => parseSettings(JSON.stringify(bad)));
+	}
+});
+
+function call(name: string, args: object) {
+	return { type: "toolCall", name, id: `call-${name}`, arguments: args };
+}
+
+test("registered tools execute a fresh read-only model loop and reject false completion", async t => {
+	const cwd = mkdtempSync(join(tmpdir(), "pi-review-loop-"));
+	const old = process.env.PI_CODING_AGENT_DIR;
+	process.env.PI_CODING_AGENT_DIR = cwd;
+	t.after(() => {
+		if (old) process.env.PI_CODING_AGENT_DIR = old; else delete process.env.PI_CODING_AGENT_DIR;
+		rmSync(cwd, { recursive: true, force: true });
+	});
+	const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgSign=false", ...args], { cwd });
+	git("init", "-q", "-b", "main");
+	git("commit", "--allow-empty", "-qm", "initial");
+	git("checkout", "-qb", "feature");
+	writeFileSync(join(cwd, "code"), "feature text\n");
+	git("add", "code"); git("commit", "-qm", "add code");
+	let accounted = 0;
+	const tools: Record<string, any> = {};
+	extension({ registerTool(tool: any) { tools[tool.name] = tool; }, on() {}, registerCommand() {}, appendUsage() { accounted++; } } as any);
+	const answers = [
+		[call("read_file", { path: "code" }), call("search", { query: "feature" })],
+		[call("log_an_issue", { severity: "high", title: "Fault 界", evidence: "observed" })],
+		[call("finish_review", { count: 1, summary: "Read code", limits: [] })],
+	];
+	const transcripts: Context[] = [];
+	const ctx = { cwd, model: { provider: "fake", id: "test" }, modelRegistry: {
+		streamSimple(_model: unknown, context: Context) {
+			transcripts.push(structuredClone(context));
+			return { result: async () => ({ role: "assistant", content: answers.shift(), stopReason: "toolUse" }) };
+		},
+	} };
+	const execute = () => tools.review.execute("id", { validation: [{ check: "parent only", result: "passed" }] }, undefined, undefined, ctx);
+	const res = await execute();
+	assert.equal(res.isError, false, res.details.summary);
+	assert.equal(accounted, 3);
+	assert.ok(Value.Check(tools.review.outputSchema, res.structuredContent));
+	assert.equal(res.details.findings[0].id, "R1-F1");
+	assert.deepEqual(transcripts[0].tools?.map(t => t.name), ["read_file", "search", "log_an_issue", "finish_review"]);
+	assert.doesNotMatch(JSON.stringify(transcripts), /parent only/);
+	assert.match(JSON.stringify(transcripts[1].messages.at(-1)), /code:1:feature text/);
+	const component = tools.review.renderResult(res, { expanded: false }, { fg: (_: string, s: string) => s });
+	for (const width of [22, 80]) assert.ok(component.render(width).every((s: string) => visibleWidth(s) <= width));
+	await tools.review_resolve.execute("id", { resolutions: [{ id: "R1-F1", dismiss: "not applicable" }] }, undefined, undefined, ctx);
+	for (const bad of [[], [call("bash", {})], [call("finish_review", { count: 1, summary: "oops", limits: [] })]]) {
+		answers.push(bad);
+		const failure = await execute();
+		assert.equal(failure.isError, true);
+		assert.equal(failure.details.rereview, true);
+		assert.equal(failure.details.outcome, "failed");
+		assert.equal(transcripts.at(-1)?.messages.length, 1);
+		assert.match(JSON.stringify(transcripts.at(-1)), /Dismissed: not applicable/);
+	}
+});
