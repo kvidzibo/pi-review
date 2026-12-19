@@ -7,31 +7,32 @@ import { worktree } from "./git.ts";
 import { describe, history, plain } from "./history.ts";
 import { review } from "./review.ts";
 import { createReviewer } from "./reviewer.ts";
-import { cardResult, progress, result, reviewArgs, type CardResult, type Input, type Progress, type Result, type Run } from "./schema.ts";
+import { cardResult, progress, result, reviewArgs, type CardResult, type Input, type Progress, type Run } from "./schema.ts";
 import { openSettings, readSettings } from "./settings.ts";
+import { reviewNotice, taskSummary, type ReviewGroup } from "./summary.ts";
 export { parseSettings } from "./settings.ts";
-
-function reviewNotice(r: Result, durationMs: number) {
-	const lines = [`Round ${r.round} · ${r.scope} · ${r.head.slice(0, 10)} · ${plain(r.model)} · ${duration(durationMs)}`,
-		`${r.status} · ${r.outcome} · ${findingCount(r.findings.length)}${r.rereview ? " · re-review required" : ""}`];
-	for (const f of r.findings) {
-		const location = f.file ? ` ${plain(f.file)}${f.line ? `:${f.line}` : ""}` : "";
-		lines.push(`${f.id} ${f.severity.toUpperCase()}${location}  ${plain(f.title)}`);
-		lines.push(plain(f.evidence));
-	}
-	lines.push(plain(r.summary));
-	for (const limit of r.limits) lines.push(`Limit: ${plain(limit)}`);
-	lines.push(plain(r.report));
-	if (r.sessionId) lines.push(`pi --session ${r.sessionId}`);
-	return lines.join("\n");
-}
 
 export default function piReview(pi: ExtensionAPI) {
 	if (process.env.PI_DELEGATE_CHILD === "1" || process.env.PI_REVIEW_WRAPPER_ACTIVE === "1") return;
 	const config = join(getAgentDir(), "review.json");
 	const active = new Map<string, AbortController>();
 	const lifetime = new AbortController();
-	pi.on("session_shutdown", () => lifetime.abort());
+	const pending = new Map<string, ReviewGroup>();
+	pi.on("session_shutdown", () => {
+		lifetime.abort();
+		pending.clear();
+	});
+	// agent_end can precede retries and queued follow-ups. Only notify once Pi is idle.
+	pi.on("agent_settled", (_event, ctx) => {
+		if (!pending.size) return;
+		const groups = [...pending.values()];
+		pending.clear();
+		if (ctx.mode !== "tui") return;
+		try {
+			const message = taskSummary(groups, readSettings(config).taskSummary);
+			if (message) ctx.ui.notify(message);
+		} catch (error) { ctx.ui.notify(plain(String(error)), "error"); }
+	});
 
 	async function start(ctx: ExtensionContext, args: Input, signal: AbortSignal | undefined, update: (line: string, details?: Progress) => void) {
 		const started = performance.now();
@@ -65,7 +66,7 @@ export default function piReview(pi: ExtensionAPI) {
 			// Link back without adding model context. Write the working session last for
 			// --continue; Pi decides ties when the filesystem gives both files the same mtime.
 			if (r.sessionId && !lifetime.signal.aborted) pi.appendEntry("pi-review", { sessionId: r.sessionId });
-			return { r, thinking, durationMs: performance.now() - started };
+			return { r, thinking, durationMs: performance.now() - started, cwd: tree.cwd, run: current };
 		} finally {
 			clearInterval(timer);
 			active.delete(tree.dir);
@@ -79,7 +80,14 @@ export default function piReview(pi: ExtensionAPI) {
 		promptGuidelines: ["Call review with requirements, not approval requests. Address findings. If rereview, retry after fixes or unblocking. Report unchanged limits/failures; never loop. Non-clean results aren't approval."],
 		async execute(_id, args, signal, update, ctx) {
 			reviewArgs.validate(args);
-			const { r, thinking } = await start(ctx, args, signal, (line, details) => update?.({ content: [{ type: "text", text: line }], details }));
+			const { r, thinking, durationMs, cwd, run } = await start(ctx, args, signal,
+				(line, details) => update?.({ content: [{ type: "text", text: line }], details }));
+			if (ctx.mode === "tui" && run && !lifetime.signal.aborted) {
+				const key = `${cwd}:${run.cycle}`;
+				const group = pending.get(key) ?? { cwd, target: run.target, rounds: [] };
+				group.rounds.push({ r, durationMs });
+				pending.set(key, group);
+			}
 			return { content: [{ type: "text", text: JSON.stringify(r) }], details: { ...r, thinking }, structuredContent: r, isError: r.status !== "completed" };
 		},
 		renderShell: "self",

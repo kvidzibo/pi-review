@@ -25,7 +25,7 @@ function setup(t: TestContext, models = [{ provider: "one", id: "reviewer" }, { 
 	const ui = {
 		async custom(_factory: Factory): Promise<unknown> { throw new Error("Unexpected dialog"); },
 		async editor(_title: string, _text: string): Promise<string | undefined> { return undefined; },
-		async select(_title: string, options: string[]) { return options[0]; },
+		async select(_title: string, options: string[]): Promise<string | undefined> { return options[0]; },
 		notify(message: string, type: string) { if (type === "error") errors.push(message); },
 	};
 	const ctx = { mode: "tui", cwd: dir, ui, model: { provider: "one", id: "active" }, thinkingLevel: "high",
@@ -169,11 +169,30 @@ test("a concurrent writer owns the settings lock until its save completes", asyn
 	assert.ok(existsSync(`${path}.lock`));
 });
 
+test("after-task display modes persist, cancel and reset independently of the saved review viewer", async t => {
+	const { run, ui, read, screens, errors } = setup(t);
+	const after = [..."after", enter];
+	assert.equal(read().taskSummary, "compact");
+	for (const [i, mode] of ["compact", "detailed", "issues", "off"].entries()) {
+		ui.select = async (_title, choices) => choices[i];
+		await run(after, [esc]);
+		assert.equal(read().taskSummary, mode);
+		assert.match(screens.at(-1)!, /→ After task/);
+	}
+	ui.select = async () => undefined;
+	await run(after, [esc]);
+	assert.equal(read().taskSummary, "off");
+	ui.select = async (_title, choices) => choices[1];
+	await run([..."reset", enter], [esc]);
+	assert.equal(read().taskSummary, "compact");
+	assert.deepEqual(errors, []);
+});
+
 test("numeric fields enforce limits, explain the actual trigger and confirm reset", async t => {
 	const { run, ui, read, errors, screens } = setup(t);
 	await run([..."rounds", enter], [backspace, "0", enter], [enter], [backspace, "1", "0", "0", enter],
 		[down, enter], [backspace, "0", enter], [..."reset", enter], [esc]);
-	assert.deepEqual(read(), { fullRounds: 100, mediumLimit: 0 });
+	assert.deepEqual(read(), { ...defaults, fullRounds: 100, mediumLimit: 0 });
 	assert.equal(errors.length, 1);
 	assert.match(errors[0], /whole number/);
 	assert.ok(screens.some(s => s.includes("1+ medium findings")));

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Save each review attempt as a native Pi session for inspection via `/resume` or `/review history`, unless Pi is running with `--no-session`.
+- Show a terminal-only review recap after Pi finishes. Choose Compact, Detailed, Only when issues remain or Off in `/pi-review`.
 - View the latest saved review summary, findings and limits from `/pi-review`.
 - Shrink the `review` tool definition and remove `review_resolve`. Re-reviews still receive prior findings.
 - Remove the `validation` argument from `review`. A clean static review no longer depends on test results.
