@@ -32,6 +32,7 @@ test("manifest loads in an isolated Pi instance", async t => {
 	assert.equal(extensions.length, 1);
 	assert.deepEqual([...extensions[0].commands.keys()].sort(), ["pi-review", "review"]);
 	assert.deepEqual([...extensions[0].tools.keys()], ["review"]);
+	assert.equal(extensions[0].tools.get("review")?.definition.exposure, "model-only");
 });
 
 test("compact review parameters retain argument shapes and enforce limits before accessing Git", async () => {

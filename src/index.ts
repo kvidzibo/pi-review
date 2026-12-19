@@ -81,7 +81,8 @@ export default function piReview(pi: ExtensionAPI) {
 	}
 
 	pi.registerTool<typeof reviewArgs.parameters, CardResult | Progress | undefined, { header?: Text }>({
-		name: "review", label: "Review", parameters: reviewArgs.parameters, outputSchema: result, executionMode: "sequential",
+		name: "review", label: "Review", parameters: reviewArgs.parameters, outputSchema: result,
+		exposure: "model-only", executionMode: "sequential",
 		description: "Independent static review of commits against base (previous target or default branch).",
 		promptSnippet: "Review a committed Git diff in a fresh context.",
 		promptGuidelines: ["Call review with requirements, not approval requests. Address findings. If rereview, retry after fixes or unblocking. Report unchanged limits/failures; never loop. Non-clean results aren't approval."],
