@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { DefaultResourceLoader, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { visibleWidth } from "@earendil-works/pi-tui";
-import type { Context } from "@earendil-works/pi-ai";
+import { validateToolArguments, type Context, type ToolCall } from "@earendil-works/pi-ai";
 import { Value } from "typebox/value";
 import extension, { parseSettings } from "../src/index.ts";
 
@@ -31,6 +31,29 @@ test("manifest loads in an isolated Pi instance", async t => {
 	assert.equal(extensions.length, 1);
 	assert.deepEqual([...extensions[0].commands.keys()].sort(), ["pi-review", "review"]);
 	assert.deepEqual([...extensions[0].tools.keys()], ["review", "review_resolve"]);
+});
+
+test("compact tool definitions retain argument shapes and enforce limits before accessing Git", async () => {
+	const tools: Record<string, any> = {};
+	extension({ registerTool(tool: any) { tools[tool.name] = tool; }, on() {}, registerCommand() {} } as any);
+	const definitions = Object.values(tools).map(({ name, description, parameters }) => ({ name, description, parameters }));
+	assert.ok(JSON.stringify(definitions).length < 1100); // Previously 1,763 characters.
+	function parse(name: string, args: ToolCall["arguments"]) {
+		return validateToolArguments(tools[name], { type: "toolCall", id: "id", name, arguments: args });
+	}
+	const review = { cwd: ".", base: "main", requirements: "spec", focus: ["API"],
+		validation: [{ check: "test", result: "passed", details: "ok" }] };
+	const resolve = { cwd: ".", resolutions: [{ id: "a", fix: "1234567" }] };
+	assert.deepEqual(parse("review", review), review);
+	assert.deepEqual(parse("review_resolve", resolve), resolve);
+	assert.throws(() => parse("review", { validation: [{ check: "test", result: "ok" }] }));
+	assert.throws(() => parse("review_resolve", { resolutions: [{ fix: "1234567" }] }));
+	const run = (name: string, args: ToolCall["arguments"]) => tools[name].execute("id", parse(name, args));
+	await assert.rejects(run("review", { focus: Array(17).fill("x") }), /focus.*16/);
+	await assert.rejects(run("review", { requirements: "x".repeat(16001) }), /requirements.*16000/);
+	await assert.rejects(run("review", { validation: [{ check: " ", result: "passed" }] }), /check/);
+	await assert.rejects(run("review_resolve", { resolutions: [{ id: "a", dismiss: " " }] }), /dismiss/);
+	await assert.rejects(run("review_resolve", { resolutions: Array(101).fill(resolve.resolutions[0]) }), /resolutions.*100/);
 });
 
 test("/pi-review and /review settings retain the raw editor in RPC mode", async t => {

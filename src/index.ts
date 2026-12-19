@@ -5,7 +5,7 @@ import { worktree } from "./git.ts";
 import { describe, history, plain } from "./history.ts";
 import { resolveFindings, review } from "./review.ts";
 import { createReviewer } from "./reviewer.ts";
-import { input, resolveInput, result, type Input, type Result } from "./schema.ts";
+import { resolveArgs, result, reviewArgs, type Input, type Result } from "./schema.ts";
 import { openSettings, readSettings } from "./settings.ts";
 export { parseSettings } from "./settings.ts";
 
@@ -48,11 +48,11 @@ export default function piReview(pi: ExtensionAPI) {
 	}
 
 	pi.registerTool({
-		name: "review", label: "Review", parameters: input, outputSchema: result, executionMode: "sequential",
-		description: "Independently review committed changes against a target branch. Static review only. Returns findings, coverage and re-review policy.",
-		promptSnippet: "Review a committed Git diff in a fresh context.",
-		promptGuidelines: ["For code review, call review with requirements and completed validation, not an approval request. Address findings with review_resolve. If rereview is true, recheck after fixes or after resolving the blocker. Never loop on unchanged limits or failures; report them. Incomplete, failed or cancelled reviews are not approval."],
+		name: "review", label: "Review", parameters: reviewArgs.parameters, outputSchema: result, executionMode: "sequential",
+		description: "Independent static review of commits against base (previous target or default branch).",
+		promptGuidelines: ["Call review with requirements and completed HEAD validation, not approval requests. Use review_resolve for findings. If rereview, retry after fixes or unblocking. Report unchanged limits/failures; never loop. Non-clean results aren't approval."],
 		async execute(_id, args, signal, update, ctx) {
+			reviewArgs.validate(args);
 			const r = await start(ctx, args, signal, line => update?.({ content: [{ type: "text", text: line }], details: undefined }));
 			return { content: [{ type: "text", text: JSON.stringify(r) }], details: r, structuredContent: r, isError: r.status !== "completed" };
 		},
@@ -67,9 +67,10 @@ export default function piReview(pi: ExtensionAPI) {
 		},
 	});
 	pi.registerTool({
-		name: "review_resolve", label: "Resolve review findings", parameters: resolveInput, executionMode: "sequential",
-		description: "Record dispositions in this worktree. Supply exactly one fix commit SHA or dismissal reason per finding. Does not verify fixes.",
+		name: "review_resolve", label: "Resolve review findings", parameters: resolveArgs.parameters, executionMode: "sequential",
+		description: "Record (not verify) one fix SHA or dismissal reason per finding.",
 		async execute(_id, args, _signal, _update, ctx) {
+			resolveArgs.validate(args);
 			const report = await resolveFindings(await worktree(ctx.cwd, args.cwd), args.resolutions);
 			return { content: [{ type: "text", text: `Recorded ${args.resolutions.length} dispositions. Report: ${report}` }], details: { report } };
 		},

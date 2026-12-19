@@ -1,19 +1,20 @@
 import { StringEnum as enumSchema } from "@earendil-works/pi-ai";
-import { Type, type Static } from "typebox";
+import { Type, type Static, type TSchema } from "typebox";
+import { Value } from "typebox/value";
 
 const StringEnum = <T extends readonly string[]>(values: T) => Type.Unsafe<T[number]>(enumSchema(values));
 const strict = { additionalProperties: false };
 export const text = (maxLength = 4096) => Type.String({ pattern: "\\S", maxLength });
-const cwd = Type.Optional(Type.String({ pattern: "\\S", description: "Worktree directory, relative to Pi's cwd or absolute." }));
+const cwd = Type.Optional(Type.String({ pattern: "\\S" }));
 const check = Type.Object({
 	check: text(256), result: StringEnum(["passed", "failed", "inconclusive"] as const), details: Type.Optional(Type.String({ maxLength: 4096 })),
 }, strict);
 export const input = Type.Object({
 	cwd,
-	base: Type.Optional(Type.String({ pattern: "\\S", description: "Target Git ref or commit. Defaults to the previous target or detected default branch." })),
+	base: Type.Optional(Type.String({ pattern: "\\S" })),
 	requirements: Type.Optional(text(16000)),
 	focus: Type.Optional(Type.Array(text(512), { maxItems: 16 })),
-	validation: Type.Optional(Type.Array(check, { maxItems: 64, description: "Already completed parent checks on this HEAD. Not sent to the reviewer." })),
+	validation: Type.Optional(Type.Array(check, { maxItems: 64 })),
 }, strict);
 export type Input = Static<typeof input>;
 
@@ -23,6 +24,22 @@ export const resolveInput = Type.Object({
 	}, strict), { minItems: 1, maxItems: 100 }),
 }, strict);
 export type Resolution = Static<typeof resolveInput>["resolutions"][number];
+
+// Advertise the call shape once; enforce repetitive string and size limits locally.
+function toolInput<T extends TSchema>(schema: T) {
+	const compact = JSON.stringify(schema, (key, value) =>
+		["pattern", "maxLength", "maxItems"].includes(key) ? undefined : value);
+	return {
+		parameters: Type.Unsafe<Static<T>>(JSON.parse(compact)),
+		validate(args: Static<T>) {
+			const [error] = Value.Errors(schema, args);
+			if (error) throw new Error(`${error.instancePath} ${error.message}`);
+		},
+	};
+}
+
+export const reviewArgs = toolInput(input);
+export const resolveArgs = toolInput(resolveInput);
 
 export const issue = Type.Object({
 	severity: StringEnum(["critical", "high", "medium", "low"] as const),
