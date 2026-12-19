@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show a clickable review status alongside other extensions in Pi’s footer with live progress, the latest result, attempt count and total cycle time. Click in fullscreen mode to inspect findings without starting another review.
+
 - Lead detailed after-task summaries with the latest verdict and next step, then separate each review round with its own finding count, summary, limits and evidence.
 
 - Combine review cycles into one task recap per worktree. Lead with the latest verdict and show earlier unconfirmed coverage gaps separately.

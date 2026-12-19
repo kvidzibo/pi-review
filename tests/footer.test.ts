@@ -1,0 +1,57 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { setImmediate } from "node:timers/promises";
+import { createAgentSessionFromServices, createAgentSessionRuntime, createAgentSessionServices, InteractiveMode,
+	SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
+import { Container, stripTerminalSequences, type Terminal, type TuiAltScreen } from "@earendil-works/pi-tui";
+import { ReviewStatus } from "../src/status.ts";
+
+// Exercise the pinned Pi layout, footer lifecycle and mouse routing. Only the terminal is virtual.
+test("Pi fullscreen routes clicks on the shared bottom row to the review only", async t => {
+	const cwd = mkdtempSync(join(tmpdir(), "pi-review-footer-"));
+	process.env.PI_OFFLINE = "1";
+	process.env.PI_CODING_AGENT_DIR = cwd;
+	let input: (data: string) => void;
+	const terminal: Terminal = {
+		columns: 90, rows: 24, kittyProtocolActive: false, start(onInput) { input = onInput; }, stop() {}, write() {}, async drainInput() {},
+		moveBy() {}, hideCursor() {}, showCursor() {}, clearLine() {}, clearFromCursor() {}, clearScreen() {},
+		setTitle() {}, setProgress() {}, setProgramStatus() {},
+	};
+	const runtime = await createAgentSessionRuntime(async options => {
+		const services = await createAgentSessionServices({ ...options, settingsManager: SettingsManager.inMemory({ packages: [] }),
+			resourceLoaderOptions: { noExtensions: true, noSkills: true, noThemes: true, noPromptTemplates: true, noContextFiles: true },
+		});
+		return { services, diagnostics: services.diagnostics, ...await createAgentSessionFromServices({ ...options, services }) };
+	}, { cwd, agentDir: cwd, sessionManager: SessionManager.inMemory(cwd) });
+	const mode = new InteractiveMode(runtime, { terminal, tuiMode: "fullscreen" });
+	t.after(async () => { mode.stop(); await runtime.dispose(); rmSync(cwd, { recursive: true, force: true }); });
+	await mode.init();
+	const ctx = runtime.session.extensionRunner.createContext();
+	let screen: TuiAltScreen;
+	ctx.ui.setWidget("probe", tui => { screen = tui as TuiAltScreen; return new Container(); }, { placement: "belowEditor" });
+	ctx.ui.setStatus("tasks", "Tasks 2");
+	ctx.ui.setStatus("cache", "Cache 92%");
+	new ReviewStatus().start(ctx, cwd, [], true)({ status: "running", round: 1, scope: "full", model: "test",
+		head: "1234", thinking: "off", toolCalls: 7, count: 0, elapsed: "5s" });
+	const frame = () => {
+		screen.renderNow();
+		return screen.getScreenLines().map(stripTerminalSequences);
+	};
+	const click = async (column: number) => {
+		for (const suffix of ["M", "m"]) input(`\x1b[<0;${column};${terminal.rows}${suffix}`);
+		await setImmediate();
+		return frame().join("\n");
+	};
+	const bottom = frame().at(-1)!.trim();
+	assert.equal(bottom, "Cache 92% \uf4af ● Round 1 · 5s · 0 findings Tasks 2");
+	assert.doesNotMatch(await click(2), /7 tool calls/);
+	assert.doesNotMatch(await click(bottom.length), /7 tool calls/);
+	assert.match(await click(11), /7 tool calls/);
+	input!("\x1b");
+	await setImmediate();
+	assert.doesNotMatch(frame().join("\n"), /7 tool calls/);
+	assert.equal(frame().at(-1)!.trim(), bottom);
+});

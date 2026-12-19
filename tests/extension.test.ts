@@ -5,9 +5,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, SessionManager, SettingsManager, Theme } from "@earendil-works/pi-coding-agent";
-import { backgroundAnsi, parseColor, stripTerminalSequences, visibleWidth, type Component } from "@earendil-works/pi-tui";
-import { reviewCard } from "../src/card.ts";
+import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, FooterComponent, initTheme, SessionManager, SettingsManager, Theme } from "@earendil-works/pi-coding-agent";
+import { backgroundAnsi, Container, getKeybindings, parseColor, stripTerminalSequences, visibleWidth, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { duration, reviewCard } from "../src/card.ts";
+import { history } from "../src/history.ts";
 import type { Result } from "../src/schema.ts";
 import { taskSummary } from "../src/summary.ts";
 import { validateToolArguments, type Context, type ToolCall } from "@earendil-works/pi-ai";
@@ -348,6 +349,95 @@ function featureRepo(t: TestContext) {
 	return { cwd, git };
 }
 
+test("clickable status follows live tool and command reviews, including retries and cycle resets", async t => {
+	const { cwd, git } = featureRepo(t);
+	let tool: any, command: any;
+	extension({ registerTool(value: any) { tool = value; }, registerCommand(name: string, value: any) {
+		if (name === "review") command = value;
+	}, on() {}, appendUsage() {} } as any);
+	initTheme("dark");
+	let details: Component | undefined, opened = 0;
+	const statuses = new Map([["first", "界  cache"], ["tasks", "Tasks 2"]]);
+	const dock = new Container();
+	const session = { sessionManager: SessionManager.inMemory(cwd), state: {}, getContextUsage() {} };
+	const data = { getExtensionStatuses: () => statuses, getGitBranch: () => "feature", getAvailableProviderCount: () => 0, onBranchChange: () => () => {} };
+	const original = new FooterComponent(session as any, data);
+	dock.addChild(original);
+	const tui = { children: [dock], terminal: { rows: 30 }, requestRender() {} };
+	const ui = {
+		theme, notify() {},
+		setStatus(key: string, text: string) { statuses.set(key, text); },
+		setWidget(_key: string, factory?: (t: typeof tui, palette: typeof theme) => Component) {
+			if (factory) assert.deepEqual(factory(tui, theme).render(80), []);
+		},
+		setFooter(factory: () => Component) {
+			dock.clear();
+			dock.addChild(factory());
+		},
+		custom(factory: any, options: { overlay: boolean }) {
+			assert.ok(options.overlay);
+			opened++;
+			return new Promise<void>(resolve => {
+				details = factory(tui, theme, getKeybindings(), () => { details = undefined; resolve(); });
+			});
+		},
+	};
+	const line = (width = 80) => {
+		const lines = dock.render(width);
+		assert.deepEqual(lines, original.render(width));
+		assert.equal(lines.length, 3);
+		return stripTerminalSequences(lines[2]);
+	};
+	const screen = () => stripTerminalSequences(details!.render(100).join("\n"));
+	const click = (x: number, button = "left", y = 2, width = 80) => dock.handleMouse({ type: "click", button, x, y, width, height: 3 } as TuiMouseEvent);
+	const diff = call("git", { operation: "diff" });
+	const finish = (count = 0) => call("finish_review", { count, summary: "Checked", limits: [] });
+	const answers = [diff, call("log_an_issue", { title: "Missing timeout", severity: "high", file: "code", line: 1, evidence: "Never expires" }), finish(1)];
+	const ctx = { cwd, ui, mode: "tui", sessionManager: SessionManager.inMemory(cwd), model: { provider: "fake", id: "test", reasoning: false },
+		modelRegistry: { streamSimple: () => ({ result: async () => ({ role: "assistant", content: answers.splice(0, 1), stopReason: "toolUse" }) }) } };
+	const live: string[] = [];
+	await tool.execute("id", { cwd }, undefined, () => {
+		if (!live.length) {
+			assert.match(line(), /^界 cache \uf4af ● Round 1 · .* · 0 findings Tasks 2$/);
+			assert.equal(click(8), undefined);
+			assert.equal(click(visibleWidth(line()) - 4), undefined);
+			assert.equal(click(10, "left", 1), undefined);
+			assert.equal(click(10, "right"), undefined);
+			assert.ok(click(19)?.handled);
+			click(9);
+		}
+		live.push(screen());
+	}, { ...ctx, cwd: tmpdir() });
+	assert.equal(opened, 1);
+	assert.match(live[0], /Running.*0 tool calls · 0 findings/);
+	assert.match(live.at(-1)!, /3 tool calls · 1 finding.*Missing timeout.*code:1/s);
+	assert.match(screen(), /\[review summary\].*Changes required.*Checked.*code:1.*Never expires/s);
+	assert.ok(screen().includes(cwd));
+	assert.doesNotMatch(screen(), /comment\.md/);
+	assert.match(line(), /\uf4af 1 finding · 1 run · /);
+	for (const width of [1, 8, 23]) assert.ok(visibleWidth(line(width)) <= width);
+	details!.handleInput!("\x1b");
+	assert.equal(details, undefined);
+	await command.handler("", ctx);
+	assert.match(line(), /× Failed · 2 runs/);
+	answers.push(diff, finish());
+	await command.handler("", ctx);
+	const total = history(join(cwd, ".git", "pi-review")).reduce((sum, r) => sum + r.durationMs, 0);
+	statuses.set("first", "New");
+	assert.equal(line(), `New \uf4af ✓ Clean · 3 runs · ${duration(total)} Tasks 2`);
+	line(7); // The review is entirely clipped.
+	assert.equal(click(4, "left", 2, 7), undefined);
+	line(18);
+	assert.ok(click(4, "left", 2, 18)?.handled);
+	assert.match(screen(), /✓ Clean · Round 2/);
+	git("checkout", "-qb", "another-cycle");
+	writeFileSync(join(cwd, "review.json"), JSON.stringify({ statusIcon: false }));
+	answers.push(diff, finish());
+	await command.handler("", ctx);
+	assert.match(line(), /^New \[review\] ✓ Clean · 1 run · /);
+	assert.match(screen(), /✓ Clean · Round 2/); // An open view stays pinned to the clicked attempt.
+});
+
 test("only current task review results reach the terminal once at settlement", async t => {
 	const { cwd, git } = featureRepo(t);
 	const tools: Record<string, any> = {}, commands: Record<string, any> = {}, events: Record<string, any> = {};
@@ -365,7 +455,12 @@ test("only current task review results reach the terminal once at settlement", a
 		ui: { theme, notify(message: string, level = "info") {
 			notices.push(stripTerminalSequences(message));
 			levels.push(level);
-		}, setStatus() {} },
+		}, setStatus() {}, setWidget(_key: string, factory?: (tui: unknown) => Component) {
+			// A third-party footer must keep ownership of its rendering and mouse handling.
+			const dock = new Container();
+			dock.addChild(new Container());
+			factory?.({ children: [dock] });
+		}, setFooter() { assert.fail("Replaced a custom footer"); } },
 		model: { provider: "fake", id: "test", reasoning: false },
 		modelRegistry: { streamSimple: () => ({ result: async () => ({
 			role: "assistant", content: answers.splice(0, 1), stopReason: "toolUse",
@@ -525,7 +620,7 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	t.mock.timers.enable({ apis: ["setInterval"] });
 	const parent = SessionManager.create(tmpdir(), join(cwd, "custom-sessions"));
 	parent.appendMessage({ role: "user", content: "Private parent context", timestamp: Date.now() });
-	const ctx = { cwd: parent.getCwd(), sessionManager: parent, mode: "tui", thinkingLevel: "high",
+	const ctx = { cwd: parent.getCwd(), sessionManager: parent, mode: "tui", thinkingLevel: "high", ui: { theme, setStatus() {}, setWidget() {} },
 		model: { provider: "fake", id: "test", reasoning: true }, modelRegistry: {
 		streamSimple(_model: unknown, context: Context, options: { reasoning?: string }) {
 			if (!levels.length) t.mock.timers.tick(1000);
@@ -711,7 +806,7 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 		ctx.cwd = subdir;
 		ctx.sessionManager = SessionManager.create(subdir, dir);
 		ctx.sessionManager.appendMessage({ role: "user", content: "Work in progress", timestamp: Date.now() });
-		const ui = { theme, notify() {}, setStatus() {} };
+		const ui = { theme, notify() {}, setStatus() {}, setWidget() {} };
 		await commands.review.handler("", { ...ctx, ui });
 		const link = ctx.sessionManager.getLeafEntry();
 		assert.equal(link?.type, "custom");
