@@ -84,6 +84,14 @@ test("only model IDs, not provider names, can contain slashes in a saved pin", a
 	assert.deepEqual(errors, []);
 });
 
+test("unrepresentable providers still permit session follow without a login prompt", async t => {
+	const { run, screens, errors } = setup(t, [{ provider: "local/team", id: "review" }]);
+	await run([enter], [esc], [esc]);
+	assert.match(screens[1], /Use the session model/);
+	assert.doesNotMatch(screens[1], /\/login/);
+	assert.deepEqual(errors, []);
+});
+
 test("a stale pin does not hide login guidance when there are no available models", async t => {
 	const { path, run, screens, read } = setup(t, []);
 	writeFileSync(path, '{"model":"missing/model"}');

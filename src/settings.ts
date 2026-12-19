@@ -78,10 +78,17 @@ const thinkingDescriptions = {
 function pick(ctx: ExtensionContext, key: "model" | "thinking", current?: string) {
 	const model = key === "model";
 	// review.json splits at the first slash. Only offer identities it can round-trip.
-	const available = model ? ctx.modelRegistry.getAvailable().filter(({ provider, id }) => {
+	const registered = model ? ctx.modelRegistry.getAvailable() : [];
+	const available = registered.filter(({ provider, id }) => {
 		const value = `${provider}/${id}`;
 		return !provider.includes("/") && plain(value) === value && Value.Check(settingsSchema.properties.model, value);
-	}) : [];
+	});
+	let help = "Pi adjusts the level to what the reviewer model supports.";
+	if (model) {
+		if (!registered.length) help = "No models available. Use /login to configure a provider.";
+		else if (!available.length) help = "No available model can be saved as provider/id. Use the session model.";
+		else help = "Choose a model for reviews without changing the current session.";
+	}
 	const options: SelectItem[] = [{ value: "", label: "session", description: model ? sessionModel(ctx) : `Follow the active level · ${ctx.thinkingLevel ?? "off"}` }];
 	if (model) {
 		for (const { provider, id } of available) {
@@ -128,10 +135,7 @@ function pick(ctx: ExtensionContext, key: "model" | "thinking", current?: string
 			}
 			render(width: number) {
 				const value = list.getSelectedItem()?.value;
-				const info = !available.length ? "No models available. Use /login to configure a provider."
-					: "Choose a model for reviews without changing the current session.";
-				detail.setText(theme.fg("muted", model ? (value && available.length ? plain(value) : info)
-					: "Pi adjusts the level to what the reviewer model supports."));
+				detail.setText(theme.fg("muted", value && available.length ? plain(value) : help));
 				return super.render(width);
 			}
 		}();
