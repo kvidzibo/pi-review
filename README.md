@@ -41,6 +41,8 @@ Pi calls `review` directly so its card stays visible even in codemode’s `only`
 
 `cwd` may be absolute or relative to Pi. Use one worktree per task. If the target is omitted, pi-review reuses the last target on the same branch, then looks for a single remote's symbolic HEAD or a unique main/master branch. Specify the target if detection fails. A full review compares the merge base to HEAD (like `git diff main...HEAD` for target `main`). Empty ranges are rejected.
 
+The verdict applies only to the commits pinned at the start. Moving HEAD, switching branches or updating the target during review does not change that verdict. Review the new range separately.
+
 The result includes the pinned `base` and `head` SHAs, `round`, `scope`, `model`, `status`, `outcome`, `rereview`, `summary`, `limits`, `findings` and a local `report` path. Each finding has a stable attempt-based ID, severity, title, evidence and optional file/line. Inspect the evidence before acting. A review is not permission to merge or publish.
 
 Pi’s terminal uses borderless cards for live reviews, results, saved summaries and `/review history`. Automatic and saved review summaries use cobalt blue adapted to your theme’s light or dark appearance. Other cards use your theme’s backgrounds: neutral for running reviews or findings, success for clean reviews, error for failed or cancelled reviews, and the custom message color for history.
@@ -103,7 +105,7 @@ Add `globinclude pi-review.conf` to `kitty.conf` if not already present, then re
 
 ### After Pi finishes
 
-When Pi uses the review tool, a terminal notification shows one card per worktree once Pi finishes retries and queued follow-ups. The headline is the **latest review's verdict**, not approval of every range in the task. For multiple attempts, the card shows their count, total review time and the latest finding count. Earlier reviewer gaps remain unconfirmed unless a later review covers the same pinned base and head without reviewer gaps in the same cycle. Static exclusions such as binary files don't prevent a complete text review. Limits repeated on the latest range and inherited static exclusions appear as current limits, not new warnings.
+When Pi uses the review tool, a terminal notification shows one card per worktree once Pi finishes retries and queued follow-ups. The headline is the **latest review's verdict**, not approval of every range in the task. For multiple attempts, the card shows their count, total review time and the latest finding count. Earlier reviewer gaps remain unconfirmed unless a later review covers the same pinned base and head without reviewer gaps in the same cycle. Limits repeated on the latest range appear as current limits, not new warnings.
 
 The notification adds nothing to model context and doesn't run another review. Manual `/review` commands don't trigger a second notification.
 
@@ -149,7 +151,7 @@ Use a real provider/model available in Pi. Thinking levels: `off`, `minimal`, `l
 
 ## Data and limits
 
-The selected provider receives the absolute worktree path, target, pinned commit IDs, review scope, requirements, focus, prior findings and known exclusions. It also receives requested Git results and committed source excerpts. Only review repositories you trust and are authorized to share with that provider.
+The selected provider receives the absolute worktree path, target, pinned commit IDs, review scope, requirements, focus and prior findings. It also receives requested Git results and committed source excerpts. Only review repositories you trust and are authorized to share with that provider.
 
 With **Bash only** off, the following inspection and reporting rules apply. At either pinned commit (default head), the reviewer can read files (`read_file`), search text with `grep` (POSIX extended regex by default, or `literal: true` for a substring), find files recursively by glob (`find`) and list a directory (`ls`). `grep`, `find` and `ls` accept a repository-relative path. Both `grep` modes support `ignoreCase: true`. `find` matches basenames unless the glob contains `/`, in which case it matches paths relative to the selected directory. Use simple globs like `*.ts` or `src/**/*.ts` (at most four stars, no braces or extglobs, explicit leading dots).
 
@@ -162,11 +164,11 @@ The reviewer uses a read-only `git` tool. The host fixes the range to the curren
 
 The reviewer records findings with `log_an_issue` and ends with `finish_review`. It cannot write shell commands or directly access parent tools, extensions or delegation. Only explicit [custom inspections](#custom-inspections) can invoke Bash. **Static review only:** the parent owns testing and integration. The extension itself runs local Git commands and is not a sandbox.
 
-Git reports files marked `-diff` as binary, even for text. For generated text explicitly marked `linguist-generated=true -diff`, pi-review keeps the file notices without counting them as coverage limits. It checks the attributes and contents at each commit where the file exists. If it cannot verify the text (for example, Git lacks `check-attr --source` or a blob exceeds 4 MiB), the limit remains.
-
 `changes` and `diff` return numbered pages. Each `diff` page shows how many changed paths still need a complete diff and lists up to five. The reviewer must request every changed path’s complete diff, either together or separately. If that is impossible, `finish_review` requires a separate `skippedDiffReason`. The host records the count, sample paths and reason as a coverage limit. Other limits cannot excuse missing diffs. A path-specific review of a rename must cover both paths. The host checks delivery, not comprehension. There is no fixed patch-size cutoff, but Git metadata, tool outputs and model context are still bounded.
 
-Binary, submodule and potentially misdecoded changes require manual inspection. They prevent a clean result but do not force paid retries or stop completed text reviews from advancing. These limits carry forward during fix-only rounds. The reviewer can correct up to five rejected tool calls per pass. A model context overflow, missing completion call or 60-turn limit fails the pass. Reads and searches have size limits. Results are model judgments, not proof of full coverage.
+Binary notices (including text marked `-diff`), submodule changes and possible encoding errors don't automatically make a review incomplete. The reviewer is asked to inspect the relevant content using the available tools and report material gaps. If a format needs a decoder, provide a read-only custom inspection or use Bash-only mode.
+
+The reviewer can correct up to five rejected tool calls per pass. A model context overflow, missing completion call or 60-turn limit fails the pass. Reads and searches have size limits. Results are model judgments, not proof of full coverage.
 
 `$(git rev-parse --absolute-git-dir)/pi-review/` contains private `history.json` and the current cycle's generated `comment.md`. Confirmed findings are checkpointed before the next request. Inspect the final report for sensitive content before sharing. Nothing is posted automatically. The `.lock` directory excludes concurrent writers, including across Pi sessions. After a crash, verify no review is running before manually removing a stale lock. History is authoritative; a report after a crash or write failure may be stale.
 

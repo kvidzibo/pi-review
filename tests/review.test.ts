@@ -47,9 +47,10 @@ test("review is pinned to commits, not working files, even during changes", asyn
 		await assert.rejects(readBlob(cwd, head, "../code", 1));
 		return done;
 	});
-	assert.equal(r.outcome, "incomplete", r.summary);
-	assert.equal(r.rereview, true);
-	assert.match(r.limits.join(""), /changed/);
+	assert.equal(r.outcome, "clean", r.summary);
+	assert.equal(r.head, head);
+	assert.equal(r.rereview, false);
+	assert.deepEqual(r.limits, []);
 });
 
 test("reviewer Git stays within the pinned range, including when HEAD moves", async t => {
@@ -258,7 +259,7 @@ test("generated text stays compact without a binary limit, even alongside normal
 	writeFileSync(join(cwd, "code"), "changed source\n");
 	git("add", ".");
 	git("commit", "-qm", "regenerate profiles");
-	// Neither the worktree attributes nor uncommitted bytes determine the exemption.
+	// The diff still uses the pinned attributes and content.
 	writeFileSync(join(cwd, ".gitattributes"), "*.profile -diff\n");
 	writeFileSync(join(cwd, "checksum.profile"), "dirty\0data");
 	const result = await run(async ({ inspection }) => {
@@ -274,43 +275,42 @@ test("generated text stays compact without a binary limit, even alongside normal
 	assert.deepEqual(result.limits, []);
 });
 
-test("generated text cannot mask other skipped files or binary content on either side", async t => {
+test("binary notices allow a clean review but actual inspection gaps still block it", async t => {
 	const { git, cwd, run } = await fixture(t);
-	writeFileSync(join(cwd, ".gitattributes"), "*.profile linguist-generated=true -diff\nhidden -diff\n");
-	writeFileSync(join(cwd, "data.profile"), "binary\0data");
-	git("add", ".");
-	git("commit", "-qm", "base profiles");
-	for (const [name, data] of [
-		["data.profile", "now text"], ["new.profile", "binary\0data"], ["icon", "binary\0data"], ["hidden", "text"],
-	]) {
-		const base = git("rev-parse", "HEAD");
-		writeFileSync(join(cwd, "other.profile"), `generated for ${name}`);
-		writeFileSync(join(cwd, name), data);
-		git("add", ".");
-		git("commit", "-qm", name);
-		const result = await run(async () => done, { base });
-		assert.equal(result.outcome, "incomplete", name);
-		assert.match(result.limits.join(""), /Binary/, name);
-	}
-});
-
-test("manual limits do not cause paid retries or disappear from fix-only reviews", async t => {
-	const { git, tree, change, cwd } = await fixture(t);
 	writeFileSync(join(cwd, "icon"), Buffer.from([0, 1, 2, 255, 0]));
 	git("add", "icon");
 	git("commit", "-qm", "binary");
+	const gap = await run(async ({ inspection }) => {
+		assert.match(await inspection.inspect({ operation: "diff" }), /Binary files .*icon/);
+		return { ...done, limits: ["Cannot decode icon"], blocked: true };
+	});
+	assert.equal(gap.outcome, "incomplete");
+	assert.deepEqual(gap.limits, ["Cannot decode icon"]);
+	assert.equal(gap.blocked, true);
+	const checked = await run(async () => done);
+	assert.equal(checked.outcome, "clean");
+	assert.equal(checked.round, 1);
+	assert.deepEqual(checked.limits, []);
+});
+
+test("legacy exclusions stay in history without skipping their files in a fix-only pass", async t => {
+	const { tree, change, base } = await fixture(t);
 	const check = () => review(tree, {}, { ...defaults, fullRounds: 1 }, "fake/test", new AbortController().signal, async () => done);
-	const full = await check();
-	assert.equal(full.outcome, "incomplete");
-	assert.equal(full.rereview, false);
-	assert.match(full.limits.join(""), /Binary/);
-	change("text only");
-	const fix = await check();
-	assert.equal(fix.round, 2);
-	assert.equal(fix.scope, "fix");
-	assert.equal(fix.outcome, "incomplete");
-	assert.equal(fix.rereview, false);
-	assert.match(fix.limits.join(""), /Binary/);
+	await check();
+	const path = join(tree.dir, "history.json");
+	const old = JSON.parse(readFileSync(path, "utf8"));
+	const limits = ["Binary changes cannot be reviewed as text."];
+	Object.assign(old.runs[0], { manualLimits: limits, outcome: "incomplete", limits, partial: false });
+	writeFileSync(path, JSON.stringify(old));
+	change("new code");
+	const checked = await check();
+	assert.equal(checked.base, base);
+	assert.equal(checked.scope, "full");
+	assert.equal(checked.outcome, "clean");
+	assert.deepEqual(checked.limits, []);
+	assert.deepEqual(history(tree.dir)[0].limits, limits);
+	change("fix");
+	assert.equal((await check()).scope, "fix");
 });
 
 test("blocked gaps need intervention immediately, without advancing rounds or suppressing serious findings", async t => {
@@ -347,14 +347,20 @@ test("repeated coverage gaps stop recommending retries and never advance the bas
 	assert.equal((await run(async () => done)).round, 1);
 });
 
-test("a new range overrides repeated coverage gaps", async t => {
-	const { run, change } = await fixture(t);
-	const report = { ...done, limits: ["Missing context"] };
-	await run(async () => report);
-	const moved = await run(async () => { change("new head"); return report; });
-	assert.equal(moved.rereview, true);
-	assert.match(moved.limits.join(""), /changed during review/);
-	assert.doesNotMatch(moved.limits.join(""), /before another attempt/);
+test("moving the target leaves the pinned result intact and starts a new cycle next time", async t => {
+	const { run, git, change, head, base } = await fixture(t);
+	const next = change("new head");
+	const reviewed = await run(async () => {
+		git("branch", "-f", "main", head);
+		return done;
+	});
+	assert.equal(reviewed.outcome, "clean");
+	assert.equal(reviewed.base, base);
+	assert.equal(reviewed.head, next);
+	assert.equal(reviewed.rereview, false);
+	const fresh = await run(async () => done);
+	assert.equal(fresh.round, 1);
+	assert.equal(fresh.base, head);
 });
 
 test("snapshot reads cover each 200-line boundary", async t => {
@@ -388,7 +394,7 @@ test("large patches are requested in pages; skipping a page cannot complete a di
 	assert.equal(result.outcome, "clean");
 });
 
-test("on-demand diffs track rename sides and preserve submodule and encoding limits", async t => {
+test("on-demand diffs deliver both rename sides, submodules and suspect text without imposing limits", async t => {
 	const { cwd, git, run, head } = await fixture(t);
 	git("mv", "code", "renamed");
 	writeFileSync(join(cwd, "odd"), Buffer.from([0xff, 10]));
@@ -399,9 +405,12 @@ test("on-demand diffs track rename sides and preserve submodule and encoding lim
 		assert.match(await inspect({ operation: "changes" }), /R100\tcode\trenamed/);
 		await inspect({ operation: "diff", path: "renamed" });
 		assert.deepEqual([...remaining].sort(), ["code", "module", "odd"]);
-		await inspect({ operation: "diff" });
+		const diff = await inspect({ operation: "diff" });
+		assert.match(diff, /Subproject commit/);
+		assert.match(diff, /\uFFFD/);
 		assert.equal(remaining.size, 0);
 		return done;
 	}, { base: head });
-	assert.deepEqual(result.limits, ["Submodule contents not inspected.", "Diff may contain non-UTF-8 data."]);
+	assert.equal(result.outcome, "clean", result.summary);
+	assert.deepEqual(result.limits, []);
 });

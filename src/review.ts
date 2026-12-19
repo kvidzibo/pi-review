@@ -19,8 +19,6 @@ function decide(run: Run, settings: Settings) {
 	run.partial = run.limits.length > 0;
 	run.rereview = failed || (run.partial && !run.blocked) || run.findings.some(i => ["critical", "high"].includes(i.severity)) ||
 		run.findings.filter(i => i.severity === "medium").length > settings.mediumLimit;
-	// Static coverage exclusions cannot be fixed by retrying the same text review.
-	run.limits.push(...(run.manualLimits ?? []));
 	run.outcome = failed ? "failed" : run.findings.length ? "changes_required" : run.limits.length ? "incomplete" : "clean";
 }
 
@@ -36,18 +34,19 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 		const continuing = last && last.tip === tip && last.mergeBase === mergeBase && await ancestor(cwd, last.head, head);
 		const cycle = continuing ? last.cycle : runs.length + 1;
 		const prior = runs.filter(r => r.cycle === cycle);
-		const completed = prior.filter(r => r.status === "completed" && !r.partial);
+		// Older runs could record coverage limits without setting partial.
+		const completed = prior.filter(r => r.status === "completed" && !r.partial && !r.limits.length);
 		const round = completed.length + 1;
 		const previous = completed.at(-1);
 		const small = previous && round > settings.fullRounds && previous.head !== head;
 		const base = small ? previous.head : mergeBase;
-		const inspection = await gitInspector(cwd, base, head, small ? previous.manualLimits : undefined);
+		const inspection = await gitInspector(cwd, base, head);
 		signal.throwIfAborted();
 		const run: Run = {
 			branch: name, target, tip, mergeBase, base, head, round, cycle, scope: small ? "fix" : "full", model, thinking: settings.thinking ?? "off",
 			requirements: input.requirements ?? last?.requirements ?? "", focus: input.focus ?? last?.focus ?? [],
 			status: "failed", outcome: "failed", rereview: true, summary: "Review interrupted before completion.", durationMs: 0,
-			findings: [], limits: [], manualLimits: inspection.manualLimits, partial: true,
+			findings: [], limits: [], partial: true,
 		};
 		const start = Date.now();
 		runs.push(run);
@@ -71,11 +70,7 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 			signal.throwIfAborted();
 			run.summary = report.summary;
 			run.limits.push(...report.limits);
-			const rangeChanged = await commit(cwd, "HEAD") !== head || await branch(cwd) !== name || await commit(cwd, target) !== tip;
-			signal.throwIfAborted();
-			if (rangeChanged) {
-				run.limits.push("Target or HEAD changed during review. Review the new range.");
-			} else if (run.limits.length && (report.blocked || (continuing && last.head === head && last.partial && last.status === "completed"))) {
+			if (run.limits.length && (report.blocked || (continuing && last.head === head && last.partial && last.status === "completed"))) {
 				// A known blocker, or a second gap on this HEAD, needs intervention rather than a blind retry.
 				run.blocked = true;
 			}

@@ -18,7 +18,7 @@ ${reporting}
 Include each confirmed defect's trigger, impact and decisive evidence. Prefer a changed line. Use critical for serious data loss, security breach or broken core flow; high for likely user-visible failure without a workaround; medium for substantive uncommon failures or ones with a workaround; low for minor defects, test hygiene, deprecated or redundant code. Do not propose fixes or request approval.
 No findings is valid.
 Summarize only what you reviewed in one sentence of at most 12 words, e.g. "Reviewed extension defaults and startup checks." Omit the verdict, findings, file lists and process details.
-State what you missed and why. The host handles binary notices, including deliberately suppressed generated text. Do not count these notices as gaps or repeat encoding or submodule limits already flagged by the host.
+For binary notices (including -diff text), submodule changes or suspect encoding, use available tools to inspect the relevant pinned content. Prefer format-aware decoding to a header dump. Report any material gaps that remain in limits, not the notice itself.
 Report missing third-party source as a limit only when repository evidence points to a specific correctness or compatibility risk you cannot resolve without it. Otherwise, leave runtime behavior such as how a UI library renders multiline prompts to the parent agent.
 For any limits or skipped diffs, set blocked to true if any gap needs intervention (e.g. missing source, inaccessible dependency). Set it to false only if a fresh attempt with the same tools and committed files could cover all gaps (e.g. a transient read error).
 Inspect generated artifacts for consistency with the code that produces them. The parent agent handles builds, tests, runtime checks, artifact regeneration and checksum verification. Do not report inability to perform these checks as gaps. For example, if you inspected the patch and relevant context but could not recompute checksums, return limits: [].`;
@@ -121,7 +121,7 @@ You may call supplemental inspections with no arguments when needed. Their descr
 	const reviewer: Reviewer = async ({ cwd, run, inspection: { inspect, remaining }, previous, recordSession, log, signal }) => {
 		const session = reviewSession(ctx.sessionManager, sessionCwd);
 		const brief = { cwd, target: run.target, scope: run.scope, base: run.base, head: run.head,
-			requirements: run.requirements, focus: run.focus, alreadyFlagged: run.manualLimits, previous };
+			requirements: run.requirements, focus: run.focus, previous };
 		const messages: Message[] = [];
 		function append(message: Message) {
 			session?.appendMessage(message);
