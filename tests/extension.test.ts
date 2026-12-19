@@ -89,7 +89,7 @@ const theme = new Theme({
 	muted: 8, dim: 8, borderMuted: 8, thinkingXhigh: 5,
 } as any, { selectedBg: 4, toolPendingBg: 0 } as any, "truecolor");
 const renderContext = {
-	args: {}, outputPad: 1, isPartial: false, durationMs: undefined as number | undefined,
+	args: {}, state: {}, outputPad: 1, isPartial: false, durationMs: undefined as number | undefined,
 	keyText: (id: string) => id === "app.tools.expand" ? "alt+o" : "",
 };
 
@@ -99,8 +99,7 @@ test("review renderer adapts to terminal width, expansion and review policy", ()
 	const tool = tools.review;
 	assert.equal(tool.renderShell, "self");
 	assert.deepEqual(tool.renderCall({}, theme, renderContext).render(80), []);
-	const running = { ...renderContext, isPartial: true, executionStarted: true };
-	assert.deepEqual(tool.renderCall({}, theme, running).render(80), []);
+
 	const result: Result = {
 		status: "completed", outcome: "changes_required", rereview: true, round: 3, scope: "fix",
 		base: "a".repeat(40), head: "b".repeat(40), model: "test/model", summary: "Summary", report: "comment.md", limits: [],
@@ -119,7 +118,17 @@ test("review renderer adapts to terminal width, expansion and review policy", ()
 		status: "running", round: 3, scope: "fix", head: result.head, model: "local-review/gpt-6.3-astra",
 		thinking: "xhigh", count: 0, elapsed: "1m 21s",
 	};
-	const live = tool.renderResult({ details, content: [] }, { isPartial: true }, theme, running);
+	const startup = { ...renderContext, args: { cwd: "worktree" }, state: {}, isPartial: true, executionStarted: true };
+	const header = tool.renderCall(startup.args, theme, startup);
+	assert.equal(header.render(80).length, 1);
+	assert.match(view(header), /Review +worktree/);
+	const pending = { content: [{ type: "text", text: "Starting review · 1s elapsed" }] };
+	assert.match(view(tool.renderResult(pending, startup, theme, startup)), /Starting review/);
+	assert.match(view(header), /Review +worktree/);
+	const started = tool.renderResult({ details, content: [] }, startup, theme, startup);
+	assert.deepEqual(header.render(80), []);
+	assert.match(view(started), /worktree/);
+	const live = tool.renderResult({ details, content: [] }, { isPartial: true }, theme, renderContext);
 	const progress = view(live, 80);
 	assert.equal(progress.split("\n").length, 3);
 	assert.match(progress, /╭─ Review · Running · 1m 21s .*Round 3 · fix ─╮/);

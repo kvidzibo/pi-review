@@ -68,7 +68,7 @@ export default function piReview(pi: ExtensionAPI) {
 		}
 	}
 
-	pi.registerTool<typeof reviewArgs.parameters, CardResult | Progress | undefined>({
+	pi.registerTool<typeof reviewArgs.parameters, CardResult | Progress | undefined, { header?: Text }>({
 		name: "review", label: "Review", parameters: reviewArgs.parameters, outputSchema: result, executionMode: "sequential",
 		description: "Independent static review of commits against base (previous target or default branch).",
 		promptSnippet: "Review a committed Git diff in a fresh context.",
@@ -80,13 +80,18 @@ export default function piReview(pi: ExtensionAPI) {
 		},
 		renderShell: "self",
 		renderCall(args, theme, context) {
-			if (!context.isPartial || context.executionStarted) return new Container();
+			if (!context.isPartial) return new Container();
 			const cwd = typeof args.cwd === "string" ? `  ${plain(args.cwd)}` : "";
-			return new Text(theme.style("Review", { fg: "toolTitle", bold: true }) + cwd, context.outputPad, 0);
+			const header = context.state.header ??= new Text("", 0, 0);
+			header.setPaddingX(context.outputPad);
+			header.setText(theme.style("Review", { fg: "toolTitle", bold: true }) + cwd);
+			return header;
 		},
 		renderResult(output, { expanded, isPartial }, theme, context) {
 			const cwd = typeof context.args?.cwd === "string" ? context.args.cwd : undefined;
 			if (Value.Check(isPartial ? progress : cardResult, output.details)) {
+				// Keep the call header during Git setup, until the card can replace it.
+				if (isPartial) context.state.header?.setText("");
 				return reviewCard(output.details, theme, {
 					expanded, cwd, outputPad: context.outputPad, key: context.keyText("app.tools.expand"), durationMs: context.durationMs,
 				});
