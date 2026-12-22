@@ -169,6 +169,18 @@ test("unrepresentable providers still permit session follow", async t => {
 	assert.deepEqual(errors, []);
 });
 
+test("an unsavable scope keeps the session row distinct from a colliding model", async t => {
+	const collision = { provider: "one/active", id: "session" };
+	const { path, run, screens, read, errors } = setup(t, [collision, { provider: "two", id: "reviewer" }], [collision]);
+	writeFileSync(path, '{"model":"two/reviewer"}');
+	await run([enter], ["\t", enter], [esc]);
+	assert.match(screens[1], /→ ✓ reviewer \[two\]/);
+	assert.match(screens[2], /→\s+session \(Follow/);
+	assert.doesNotMatch(screens[2], /\[two\]/);
+	assert.deepEqual(read(), defaults);
+	assert.deepEqual(errors, []);
+});
+
 test("a stale pin does not hide login guidance when there are no available models", async t => {
 	const { path, run, screens, read } = setup(t, []);
 	writeFileSync(path, '{"model":"missing/model"}');

@@ -109,16 +109,21 @@ function pickModel(ctx: ExtensionContext, current?: string) {
 			const models = available();
 			return [session, ...models, ...(missing && !models.some(model => name(model) === current) ? [missing] : [])];
 		},
-		getModel: (provider: string, id: string) => registry.find(provider, id),
+		getModel(provider: string, id: string) {
+			const model = registry.find(provider, id);
+			return model && savable(model) ? model : undefined;
+		},
 		getError: () => registry.getError(),
 		refresh: (options: Parameters<typeof registry.refresh>[0]) => registry.refresh(options),
 	} as unknown as SelectorArgs[2];
 	return ctx.ui.custom<string | undefined>((tui, theme, keys, done) => {
-		const selector = new ModelSelectorComponent(tui, pinned, runtime, scoped.length ? [{ model: session }, ...scoped] : [],
+		const selector = new ModelSelectorComponent(tui, pinned, runtime, ctx.scopedModels.length ? [{ model: session }, ...scoped] : [],
 			model => done(model === session ? "" : model === missing ? current : name(model)), () => done(undefined),
 			undefined, undefined, session);
-		// Pi opens on the scoped list. Tab to all when the saved model would be hidden.
-		if (current && scoped.length && !scoped.some(({ model }) => name(model) === current)) selector.handleInput("\t");
+		// Pi opens on the scoped list. Show all when the saved model would be hidden. Its setter is private, and Tab can be rebound.
+		if (current && !scoped.some(({ model }) => name(model) === current)) {
+			(selector as unknown as { setScope?(scope: "all"): void }).setScope?.("all");
+		}
 		selector.children.splice(1, 0, new Text(theme.bold(theme.fg("accent", "Reviewer model")), 0, 0));
 		selector.children.splice(-1, 0, new Text(theme.fg("dim", hintLine(keys)), 0, 0));
 		return selector;
