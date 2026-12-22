@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Use Pi's `/model` selector for the reviewer model in `/pi-review`. It opens on scoped models, with Tab to switch between scoped and all.
+
 - Remove the `focus` and `tools` arguments from `review`. Use `requirements` for task-specific context. Older reviews remain readable.
 
 - Keep verdicts tied to the pinned commits even if refs move. Let reviewers assess binary, submodule and encoding gaps instead of automatically marking reviews incomplete.
