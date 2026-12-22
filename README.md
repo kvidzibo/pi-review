@@ -66,6 +66,8 @@ Once a review starts in Pi’s terminal, its status appears alongside other exte
 
 In fullscreen mode with Pi’s built-in footer, click the review status to see the reviewed worktree, live progress, findings, file locations and evidence. The view follows that attempt through completion. Use ↑/↓ or Page Up/Down to scroll and Esc to close it. Custom footers control how they display extension statuses and handle clicks. Without mouse support, use `/pi-review` → **Review summary** in the reviewed worktree for the latest saved attempt.
 
+When the shared status line would overflow, Pi’s built-in footer shows `R2` instead of `Round 2` during a review.
+
 The footer uses the Nerd Fonts code-review bubble (U+F4AF). Set `"statusIcon": false` in `review.json` to use `[review]` starting with the next review.
 
 #### Larger icon in Kitty

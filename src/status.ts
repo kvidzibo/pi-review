@@ -16,10 +16,12 @@ interface Attempt {
 
 function statusLine(item: Attempt, theme: Theme) {
 	const { result: r, runs, priorMs, durationMs, icon } = item;
-	const mark = theme.fg("customMessageLabel", icon ? "\uf4af" : "[review]"); // Nerd Fonts: oct-code_review
+	// The bubble draws into the first space. Style it with the icon so Pi's
+	// footer doesn't collapse it with the separator before the label.
+	const mark = theme.fg("customMessageLabel", icon ? "\uf4af " : "[review]");
 	const muted = (s: string) => theme.fg("muted", s);
 	const fields = r.status === "running"
-		? [theme.fg("accent", `● Round ${r.round}`), muted(r.elapsed), theme.fg(r.count ? "warning" : "muted", findingCount(r.count))]
+		? [theme.fg("accent", `Round ${r.round}`), muted(r.elapsed), theme.fg(r.count ? "warning" : "muted", findingCount(r.count))]
 		: [r.status === "completed" && r.outcome === "changes_required" ? theme.fg("warning", findingCount(r.findings.length)) : verdict(r, theme),
 			theme.fg("text", `${runs} run${runs === 1 ? "" : "s"}`), muted(duration(priorMs + (durationMs ?? 0)))];
 	return mark + " " + fields.join(muted(" · "));
@@ -76,18 +78,29 @@ export class ReviewStatus {
 	private enableClicks(ctx: ExtensionContext, footer: FooterComponent) {
 		let shown: Attempt | undefined;
 		let row = -1, line = "", text = "", open = false;
-		ctx.ui.setFooter(() => ({
+		ctx.ui.setFooter((_tui, _theme, data) => ({
 			invalidate: () => {
 				footer.invalidate();
 				this.publish(ctx);
 			},
 			render: width => {
+				// Measure the full label even when the previous frame was compact.
+				text = this.text;
+				shown = this.current;
+				if (shown?.result.status === "running") {
+					const statuses = data.getExtensionStatuses();
+					let needed = visibleWidth(text);
+					for (const [key, value] of statuses) {
+						// Match Pi's single-line status normalization and one-column separator.
+						if (key !== "pi-review") needed += 1 + visibleWidth(value.replace(/[ \r\n\t]+/g, " ").trim());
+					}
+					if (needed > width) text = text.replace("Round ", "R");
+					if (statuses.get("pi-review") !== text) ctx.ui.setStatus("pi-review", text);
+				}
 				const lines = footer.render(width);
 				// Hit-test the displayed frame, not a pending timer update or fixed columns.
 				row = lines.length - 1;
 				line = lines[row] ?? "";
-				text = this.text;
-				shown = this.current;
 				return lines;
 			},
 			handleMouse(event) {
