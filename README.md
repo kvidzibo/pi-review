@@ -25,6 +25,8 @@ Commit the change on a feature branch. Run `/review main` in that worktree, or a
 
 By default, the reviewer starts with the worktree path and pinned review range, then uses read-only tools to discover and inspect changes. No patch is sent up front. The built-in tools exclude staged, unstaged and untracked changes. A `clean` review means no findings or coverage limits, not that tests passed. Run tests separately.
 
+Choosing a reviewer? [Compare model scores and costs by thinking level](MODEL-COMPARISON.md) on FrontierCode-AA 2.0, a coding benchmark rather than a test of review accuracy.
+
 ## Review tool
 
 Pi calls `review` directly so its card stays visible even in codemode’s `only` mode. Codemode scripts can’t call `tools.review()`.
