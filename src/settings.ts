@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
-import { DynamicBorder, ExtensionInputComponent, getSelectListTheme, getSettingsListTheme, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Container, fuzzyFilter, Input, SelectList, SettingsList, Spacer, Text, truncateToWidth, type SelectItem } from "@earendil-works/pi-tui";
+import { DynamicBorder, ExtensionInputComponent, getSelectListTheme, getSettingsListTheme, ModelSelectorComponent, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { Container, SelectList, SettingsList, Spacer, Text, truncateToWidth, type KeybindingsManager, type SelectItem } from "@earendil-works/pi-tui";
 import { Value } from "typebox/value";
 import { reviewCard, type ReviewDisplay } from "./card.ts";
 import { worktree } from "./git.ts";
@@ -83,80 +83,75 @@ const thinkingDescriptions = {
 	high: "Deep reasoning", xhigh: "Extra-high reasoning", max: "Maximum reasoning",
 };
 
-function pick(ctx: ExtensionContext, key: "model" | "thinking", current?: string) {
-	const model = key === "model";
+type SelectorArgs = ConstructorParameters<typeof ModelSelectorComponent>;
+type PickerModel = NonNullable<SelectorArgs[1]>;
+
+function hintLine(keys: KeybindingsManager) {
+	return `  ${keys.getKeys("tui.select.confirm").join("/")} to select · ${keys.getKeys("tui.select.cancel").join("/")} to go back`;
+}
+
+function pickModel(ctx: ExtensionContext, current?: string) {
+	const registry = ctx.modelRegistry;
+	const name = ({ provider, id }: PickerModel) => `${provider}/${id}`;
 	// review.json splits at the first slash. Only offer identities it can round-trip.
-	const registered = model ? ctx.modelRegistry.getAvailable() : [];
-	const available = registered.filter(({ provider, id }) => {
-		const value = `${provider}/${id}`;
-		return !provider.includes("/") && plain(value) === value && Value.Check(settingsSchema.properties.model, value);
-	});
-	let help = "Pi adjusts the level to what the reviewer model supports.";
-	if (model) {
-		if (!registered.length) help = "No models available. Use /login to configure a provider.";
-		else if (!available.length) help = "No available model can be saved as provider/id. Use the session model.";
-		else help = "Choose a model for reviews without changing the current session.";
-	}
-	const options: SelectItem[] = [{ value: "", label: "session", description: model ? sessionModel(ctx) : `Follow the active level · ${ctx.thinkingLevel ?? "off"}` }];
-	if (model) {
-		for (const { provider, id } of available) {
-			options.push({ value: `${provider}/${id}`, label: id, description: provider });
+	const savable = (model: PickerModel) => !model.provider.includes("/") && plain(name(model)) === name(model) &&
+		Value.Check(settingsSchema.properties.model, name(model));
+	// Extra rows for Pi's selector. It only reads their provider, id and name.
+	const row = (provider: string, id: string, label: string) => ({ provider, id, name: label }) as PickerModel;
+	const session = row(sessionModel(ctx), "session", "Follow the session model");
+	const slash = current?.indexOf("/") ?? -1;
+	const missing = current ? row(plain(current.slice(0, slash)), plain(current.slice(slash + 1)), "unavailable") : undefined;
+	const available = () => registry.getAvailable().filter(savable);
+	const pinned = current ? available().find(model => name(model) === current) ?? missing : session;
+	const offered = new Set(available().map(name));
+	const scoped = ctx.scopedModels.filter(({ model }) => offered.has(name(model)));
+	const runtime = {
+		getAvailableSnapshot() {
+			const models = available();
+			return [session, ...models, ...(missing && !models.some(model => name(model) === current) ? [missing] : [])];
+		},
+		getModel(provider: string, id: string) {
+			const model = registry.find(provider, id);
+			return model && savable(model) ? model : undefined;
+		},
+		getError: () => registry.getError(),
+		refresh: (options: Parameters<typeof registry.refresh>[0]) => registry.refresh(options),
+	} as unknown as SelectorArgs[2];
+	return ctx.ui.custom<string | undefined>((tui, theme, keys, done) => {
+		const selector = new ModelSelectorComponent(tui, pinned, runtime, ctx.scopedModels.length ? [{ model: session }, ...scoped] : [],
+			model => done(model === session ? "" : model === missing ? current : name(model)), () => done(undefined),
+			undefined, undefined, session);
+		// Pi opens on the scoped list. Show all when the saved model would be hidden. Its setter is private, and Tab can be rebound.
+		if (current && !scoped.some(({ model }) => name(model) === current)) {
+			(selector as unknown as { setScope?(scope: "all"): void }).setScope?.("all");
 		}
-		if (current && !options.some(item => item.value === current)) {
-			options.push({ value: current, label: plain(current), description: "unavailable" });
-		}
-	} else {
-		for (const level of thinkingLevels) options.push({ value: level, label: level, description: thinkingDescriptions[level] });
-	}
+		selector.children.splice(1, 0, new Text(theme.bold(theme.fg("accent", "Reviewer model")), 0, 0));
+		selector.children.splice(-1, 0, new Text(theme.fg("dim", hintLine(keys)), 0, 0));
+		return selector;
+	}, blocked);
+}
+
+function pickThinking(ctx: ExtensionContext, current?: string) {
+	const options: SelectItem[] = [{ value: "", label: "session", description: `Follow the active level · ${ctx.thinkingLevel ?? "off"}` }];
+	for (const level of thinkingLevels) options.push({ value: level, label: level, description: thinkingDescriptions[level] });
 	for (const item of options) item.label = (item.value === (current ?? "") ? "✓ " : "  ") + item.label;
 	return ctx.ui.custom<string | undefined>((tui, theme, keys, done) => {
-		const search = new Input();
-		const choices = new Container();
-		const detail = new Text("", 0, 0);
-		function filter(query: string) {
-			const matches = query ? fuzzyFilter(options, query, item => item.value || "session") : options;
-			const list = new SelectList(matches, 10, { ...getSelectListTheme(), noMatch: () => theme.fg("muted", "  No matches") },
-				{ minPrimaryColumnWidth: 12, maxPrimaryColumnWidth: 36 });
-			if (!query) list.setSelectedIndex(matches.findIndex(item => item.value === (current ?? "")));
-			list.onSelect = item => done(item.value);
-			list.onCancel = () => done(undefined);
-			choices.clear();
-			choices.addChild(list);
-			return list;
-		}
-		let list = filter("");
+		const list = new SelectList(options, 10, getSelectListTheme(), { minPrimaryColumnWidth: 12, maxPrimaryColumnWidth: 36 });
+		list.setSelectedIndex(options.findIndex(item => item.value === (current ?? "")));
+		list.onSelect = item => done(item.value);
+		list.onCancel = () => done(undefined);
 		const view = new class extends Container {
 			capturesViewportInput = true;
-			get focused() { return search.focused; }
-			set focused(value: boolean) { search.focused = value; }
-			handleInput(data: string) {
-				if (!model || keys.matches(data, "tui.select.up") || keys.matches(data, "tui.select.down") ||
-					keys.matches(data, "tui.select.pageUp") || keys.matches(data, "tui.select.pageDown") ||
-					keys.matches(data, "tui.select.confirm") || keys.matches(data, "tui.select.cancel")) {
-					list.handleInput(data);
-				} else {
-					const before = search.getValue();
-					search.handleInput(data);
-					if (before !== search.getValue()) list = filter(search.getValue());
-				}
-				tui.requestRender();
-			}
-			render(width: number) {
-				const value = list.getSelectedItem()?.value;
-				detail.setText(theme.fg("muted", value && available.length ? plain(value) : help));
-				return super.render(width);
-			}
+			handleInput(data: string) { list.handleInput(data); tui.requestRender(); }
 		}();
 		view.addChild(new DynamicBorder(s => theme.fg("border", s)));
-		view.addChild(new Text(theme.bold(theme.fg("accent", model ? "Reviewer model" : "Thinking level")), 0, 0));
+		view.addChild(new Text(theme.bold(theme.fg("accent", "Thinking level")), 0, 0));
 		view.addChild(new Spacer(1));
-		view.addChild(detail);
-		if (model) { view.addChild(new Spacer(1)); view.addChild(search); }
+		view.addChild(new Text(theme.fg("muted", "Pi adjusts the level to what the reviewer model supports."), 0, 0));
 		view.addChild(new Spacer(1));
-		view.addChild(choices);
+		view.addChild(list);
 		view.addChild(new Spacer(1));
-		const hint = `${keys.getKeys("tui.select.confirm").join("/")} to select · ${keys.getKeys("tui.select.cancel").join("/")} to go back`;
-		view.addChild(new Text(theme.fg("dim", `  ${model ? "Type to filter · " : ""}${hint}`), 0, 0));
+		view.addChild(new Text(theme.fg("dim", hintLine(keys)), 0, 0));
 		view.addChild(new DynamicBorder(s => theme.fg("border", s)));
 		return view;
 	}, blocked);
@@ -240,7 +235,7 @@ async function change(ctx: ExtensionContext, key: string, settings: Settings, ra
 		return choice === "Restore defaults" ? defaults : undefined;
 	}
 	if (key === "model" || key === "thinking") {
-		const value = await pick(ctx, key, settings[key]);
+		const value = await (key === "model" ? pickModel : pickThinking)(ctx, settings[key]);
 		return value === undefined ? undefined : { ...settings, [key]: value || undefined };
 	}
 	if (key === "fullRounds" || key === "mediumLimit") {

@@ -14,7 +14,7 @@ import { openSettings, readSettings } from "../src/settings.ts";
 
 const enter = "\r", esc = "\x1b", down = "\x1b[B", backspace = "\x7f";
 
-function setup(t: TestContext, models = [{ provider: "one", id: "reviewer" }, { provider: "two", id: "reviewer" }]) {
+function setup(t: TestContext, models = [{ provider: "one", id: "reviewer" }, { provider: "two", id: "reviewer" }], scoped: typeof models = []) {
 	const dir = mkdtempSync(join(tmpdir(), "pi-review-menu-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	const path = join(dir, "review.json");
@@ -29,7 +29,10 @@ function setup(t: TestContext, models = [{ provider: "one", id: "reviewer" }, { 
 		notify(message: string, type: string) { if (type === "error") errors.push(message); },
 	};
 	const ctx = { mode: "tui", cwd: dir, ui, model: { provider: "one", id: "active" }, thinkingLevel: "high",
-		modelRegistry: { getAvailable: () => models },
+		scopedModels: scoped.map(model => ({ model })),
+		modelRegistry: { getAvailable: () => models, getError: () => undefined,
+			find: (provider: string, id: string) => models.find(model => model.provider === provider && model.id === id),
+			refresh: async () => ({ aborted: false, errors: new Map() }) },
 	} as unknown as ExtensionContext;
 	// Drive the actual Pi lists and input fields, one sequence per dialog.
 	async function run(...dialogs: string[][]) {
@@ -130,6 +133,22 @@ test("search, pin and clear independent model and thinking overrides", async t =
 	assert.deepEqual(errors, []);
 });
 
+test("model picker opens on scoped models, Tab shows all, and an out-of-scope pin stays visible", async t => {
+	const { run, screens, read, errors } = setup(t, undefined, [{ provider: "one", id: "reviewer" }]);
+	await run([enter], [..."reviewer", "\t", down, enter], [esc]);
+	assert.match(screens[1], /→ ✓ session/);
+	assert.match(screens[1], /reviewer \[one\]/);
+	assert.doesNotMatch(screens[1], /\[two\]/);
+	assert.match(screens[10], /> reviewer.*\[one\].*\[two\]/s);
+	assert.equal(read().model, "two/reviewer");
+	screens.length = 0;
+	await run([enter], ["\t", "\t", ..."session", enter], [esc]);
+	assert.match(screens[1], /→ ✓ reviewer \[two\]/);
+	assert.doesNotMatch(screens[2], /\[two\]/);
+	assert.deepEqual(read(), defaults);
+	assert.deepEqual(errors, []);
+});
+
 test("only model IDs, not provider names, can contain slashes in a saved pin", async t => {
 	const { run, screens, read, errors } = setup(t, [
 		{ provider: "local/team", id: "review" },
@@ -137,16 +156,29 @@ test("only model IDs, not provider names, can contain slashes in a saved pin", a
 	]);
 	await run([enter], [down, enter], [esc]);
 	assert.doesNotMatch(screens[1], /local\/team/);
-	assert.match(screens[1], /team\/review\s+local/);
+	assert.match(screens[1], /team\/review \[local\]/);
 	assert.equal(read().model, "local/team/review");
 	assert.deepEqual(errors, []);
 });
 
-test("unrepresentable providers still permit session follow without a login prompt", async t => {
+test("unrepresentable providers still permit session follow", async t => {
 	const { run, screens, errors } = setup(t, [{ provider: "local/team", id: "review" }]);
 	await run([enter], [esc], [esc]);
-	assert.match(screens[1], /Use the session model/);
-	assert.doesNotMatch(screens[1], /\/login/);
+	assert.match(screens[1], /→ ✓ session/);
+	assert.doesNotMatch(screens[1], /local\/team/);
+	assert.deepEqual(errors, []);
+});
+
+test("an unsavable or removed scope keeps the session row distinct from a colliding model", async t => {
+	const collision = { provider: "one/active", id: "session" };
+	const { path, run, screens, read, errors } = setup(t, [collision, { provider: "two", id: "reviewer" }],
+		[collision, { provider: "gone", id: "removed" }]);
+	writeFileSync(path, '{"model":"two/reviewer"}');
+	await run([enter], ["\t", enter], [esc]);
+	assert.match(screens[1], /→ ✓ reviewer \[two\]/);
+	assert.match(screens[2], /→\s+session \(Follow/);
+	assert.doesNotMatch(screens[2], /\[two\]|removed/);
+	assert.deepEqual(read(), defaults);
 	assert.deepEqual(errors, []);
 });
 
@@ -156,7 +188,6 @@ test("a stale pin does not hide login guidance when there are no available model
 	await run([enter], [down, esc], [esc]);
 	assert.match(screens[1], /unavailable/);
 	assert.match(screens[1], /\/login/);
-	assert.match(screens[2], /\/login/);
 	assert.equal(read().model, "missing/model");
 });
 
