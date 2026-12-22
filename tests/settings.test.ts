@@ -169,14 +169,15 @@ test("unrepresentable providers still permit session follow", async t => {
 	assert.deepEqual(errors, []);
 });
 
-test("an unsavable scope keeps the session row distinct from a colliding model", async t => {
+test("an unsavable or removed scope keeps the session row distinct from a colliding model", async t => {
 	const collision = { provider: "one/active", id: "session" };
-	const { path, run, screens, read, errors } = setup(t, [collision, { provider: "two", id: "reviewer" }], [collision]);
+	const { path, run, screens, read, errors } = setup(t, [collision, { provider: "two", id: "reviewer" }],
+		[collision, { provider: "gone", id: "removed" }]);
 	writeFileSync(path, '{"model":"two/reviewer"}');
 	await run([enter], ["\t", enter], [esc]);
 	assert.match(screens[1], /→ ✓ reviewer \[two\]/);
 	assert.match(screens[2], /→\s+session \(Follow/);
-	assert.doesNotMatch(screens[2], /\[two\]/);
+	assert.doesNotMatch(screens[2], /\[two\]|removed/);
 	assert.deepEqual(read(), defaults);
 	assert.deepEqual(errors, []);
 });

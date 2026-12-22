@@ -103,7 +103,8 @@ function pickModel(ctx: ExtensionContext, current?: string) {
 	const missing = current ? row(plain(current.slice(0, slash)), plain(current.slice(slash + 1)), "unavailable") : undefined;
 	const available = () => registry.getAvailable().filter(savable);
 	const pinned = current ? available().find(model => name(model) === current) ?? missing : session;
-	const scoped = ctx.scopedModels.filter(({ model }) => savable(model));
+	const offered = new Set(available().map(name));
+	const scoped = ctx.scopedModels.filter(({ model }) => offered.has(name(model)));
 	const runtime = {
 		getAvailableSnapshot() {
 			const models = available();
