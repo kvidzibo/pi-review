@@ -503,9 +503,9 @@ test("clickable status follows live tool and command reviews, including retries 
 		setWidget(_key: string, factory?: (t: typeof tui, palette: typeof theme) => Component) {
 			if (factory) assert.deepEqual(factory(tui, theme).render(80), []);
 		},
-		setFooter(factory: () => Component) {
+		setFooter(factory: (t: typeof tui, palette: typeof theme, footerData: typeof data) => Component) {
 			dock.clear();
-			dock.addChild(factory());
+			dock.addChild(factory(tui, theme, data));
 		},
 		custom(factory: any, options: { overlay: boolean }) {
 			assert.ok(options.overlay);
@@ -531,7 +531,7 @@ test("clickable status follows live tool and command reviews, including retries 
 	const live: string[] = [];
 	await tool.execute("id", { cwd }, undefined, () => {
 		if (!live.length) {
-			assert.match(line(), /^界 cache \uf4af ● Round 1 · .* · 0 findings Tasks 2$/);
+			assert.match(line(), /^界 cache \uf4af  Round 1 · .* · 0 findings Tasks 2$/);
 			assert.equal(click(8), undefined);
 			assert.equal(click(visibleWidth(line()) - 4), undefined);
 			assert.equal(click(10, "left", 1), undefined);
@@ -547,7 +547,7 @@ test("clickable status follows live tool and command reviews, including retries 
 	assert.match(screen(), /\[review summary\].*Changes required.*Checked.*code:1.*Never expires/s);
 	assert.ok(screen().includes(cwd));
 	assert.doesNotMatch(screen(), /comment\.md/);
-	assert.match(line(), /\uf4af 1 finding · 1 run · /);
+	assert.match(line(), /\uf4af  1 finding · 1 run · /);
 	for (const width of [1, 8, 23]) assert.ok(visibleWidth(line(width)) <= width);
 	details!.handleInput!("\x1b");
 	assert.equal(details, undefined);
@@ -557,7 +557,7 @@ test("clickable status follows live tool and command reviews, including retries 
 	await command.handler("", ctx);
 	const total = history(join(cwd, ".git", "pi-review")).reduce((sum, r) => sum + r.durationMs, 0);
 	statuses.set("first", "New");
-	assert.equal(line(), `New \uf4af ✓ Clean · 3 runs · ${duration(total)} Tasks 2`);
+	assert.equal(line(), `New \uf4af  ✓ Clean · 3 runs · ${duration(total)} Tasks 2`);
 	line(7); // The review is entirely clipped.
 	assert.equal(click(4, "left", 2, 7), undefined);
 	line(18);

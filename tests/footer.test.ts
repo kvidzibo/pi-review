@@ -15,8 +15,10 @@ test("Pi fullscreen routes clicks on the shared bottom row to the review only", 
 	process.env.PI_OFFLINE = "1";
 	process.env.PI_CODING_AGENT_DIR = cwd;
 	let input: (data: string) => void;
+	let columns = 90;
 	const terminal: Terminal = {
-		columns: 90, rows: 24, kittyProtocolActive: false, start(onInput) { input = onInput; }, stop() {}, write() {}, async drainInput() {},
+		get columns() { return columns; }, rows: 24, kittyProtocolActive: false,
+		start(onInput) { input = onInput; }, stop() {}, write() {}, async drainInput() {},
 		moveBy() {}, hideCursor() {}, showCursor() {}, clearLine() {}, clearFromCursor() {}, clearScreen() {},
 		setTitle() {}, setProgress() {}, setProgramStatus() {},
 	};
@@ -33,7 +35,7 @@ test("Pi fullscreen routes clicks on the shared bottom row to the review only", 
 	let screen: TuiAltScreen;
 	ctx.ui.setWidget("probe", tui => { screen = tui as TuiAltScreen; return new Container(); }, { placement: "belowEditor" });
 	ctx.ui.setStatus("tasks", "Tasks 2");
-	ctx.ui.setStatus("cache", "Cache 92%");
+	ctx.ui.setStatus("cache", "Cache  92%"); // Pi collapses adjacent spaces before measuring.
 	new ReviewStatus().start(ctx, cwd, [], true)({ status: "running", round: 1, scope: "full", model: "test",
 		head: "1234", thinking: "off", toolCalls: 7, count: 0, elapsed: "5s" });
 	const frame = () => {
@@ -46,12 +48,30 @@ test("Pi fullscreen routes clicks on the shared bottom row to the review only", 
 		return frame().join("\n");
 	};
 	const bottom = frame().at(-1)!.trim();
-	assert.equal(bottom, "Cache 92% \uf4af ● Round 1 · 5s · 0 findings Tasks 2");
+	assert.equal(bottom, "Cache 92% \uf4af  Round 1 · 5s · 0 findings Tasks 2");
 	assert.doesNotMatch(await click(2), /7 tool calls/);
 	assert.doesNotMatch(await click(bottom.length), /7 tool calls/);
 	assert.match(await click(11), /7 tool calls/);
 	input!("\x1b");
 	await setImmediate();
 	assert.doesNotMatch(frame().join("\n"), /7 tool calls/);
+	assert.equal(frame().at(-1)!.trim(), bottom);
+
+	// Compact only when the shared line would overflow, and keep click bounds
+	// aligned when a neighbor changes or the pane is resized.
+	columns = bottom.length;
+	assert.equal(frame().at(-1)!.trim(), bottom);
+	columns--;
+	const compact = bottom.replace("Round 1", "R1");
+	assert.equal(frame().at(-1)!.trim(), compact);
+	assert.doesNotMatch(await click(compact.indexOf("Tasks") + 1), /7 tool calls/);
+	assert.match(await click(compact.indexOf(" Tasks")), /7 tool calls/);
+	input!("\x1b");
+	await setImmediate();
+	ctx.ui.setStatus("tasks", undefined);
+	assert.equal(frame().at(-1)!.trim(), bottom.replace(" Tasks 2", ""));
+	ctx.ui.setStatus("tasks", "Tasks 2");
+	assert.equal(frame().at(-1)!.trim(), compact);
+	columns = 90;
 	assert.equal(frame().at(-1)!.trim(), bottom);
 });
