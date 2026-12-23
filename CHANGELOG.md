@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Enlarge ⚠ beside the short-format finding count without adding columns. Update both the optional Kitty font and its mapping.
+
 - Choose which fields appear during and after reviews in `/pi-review` → **Bottom bar**, with live previews and an optional short format.
 
 - Count review attempts and time per task and worktree in the terminal. Retries and base changes no longer reset the displayed round. Use `/review recap` to inspect all rounds when a long summary is shortened.

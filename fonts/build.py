@@ -17,12 +17,13 @@ HERE = Path(__file__).parent
 EM, ASCENT, DESCENT, ADVANCE = 2048, 1901, -483, 1233
 
 
-def polygon(points):
+def polygon(*contours):
     pen = TTGlyphPen(None)
-    pen.moveTo(points[0])
-    for point in points[1:]:
-        pen.lineTo(point)
-    pen.closePath()
+    for points in contours:
+        pen.moveTo(points[0])
+        for point in points[1:]:
+            pen.lineTo(point)
+        pen.closePath()
     return pen.glyph()
 
 
@@ -46,10 +47,18 @@ def main():
             (0, 1290), (320, 1610), (900, 1030), (1480, 1610), (1800, 1290), (1220, 710),
             (1800, 130), (1480, -190), (900, 390), (320, -190), (0, 130), (580, 710),
         ]),
+        # Use the existing space before the count. Reverse the inner
+        # triangle's winding to leave the exclamation mark on clear ground.
+        "warning": polygon(
+            [(0, -270), (1092, 1775), (2184, -270)],
+            [(280, -110), (1904, -110), (1092, 1410)],
+            [(960, 410), (950, 860), (1234, 860), (1224, 410)],
+            [(960, 45), (960, 260), (1224, 260), (1224, 45)],
+        ),
     }
     font = FontBuilder(EM, isTTF=True)
     font.setupGlyphOrder(list(glyphs))
-    font.setupCharacterMap({0xF4AF: "code_review", 0x2714: "check", 0x2716: "cross"})
+    font.setupCharacterMap({0xF4AF: "code_review", 0x2714: "check", 0x2716: "cross", 0x26A0: "warning"})
     font.setupGlyf(glyphs)
     font.setupHorizontalMetrics({name: (ADVANCE, 0) for name in glyphs})
     font.setupHorizontalHeader(ascent=ASCENT, descent=DESCENT)
