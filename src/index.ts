@@ -17,6 +17,7 @@ export default function piReview(pi: ExtensionAPI) {
 	if (process.env.PI_DELEGATE_CHILD === "1" || process.env.PI_REVIEW_WRAPPER_ACTIVE === "1") return;
 	const config = join(getAgentDir(), "review.json");
 	const active = new Map<string, AbortController>();
+	const exhausted = new Set<string>();
 	const status = new ReviewStatus();
 	const settingsMenu = (ctx: ExtensionContext) => openSettings(ctx, config, settings => status.configure(ctx, settings));
 	const lifetime = new AbortController();
@@ -55,7 +56,7 @@ export default function piReview(pi: ExtensionAPI) {
 		}, () => {
 			toolCalls++;
 			refresh();
-		}, bash);
+		}, exhausted, settings.fallbackModel ? pi.getSettings().retry : undefined, bash);
 		const controller = new AbortController();
 		const cancel = AbortSignal.any([lifetime.signal, controller.signal, ...(signal ? [signal] : [])]);
 		active.set(tree.dir, controller);
@@ -73,13 +74,13 @@ export default function piReview(pi: ExtensionAPI) {
 			if (cancel.aborted) return;
 			const elapsed = duration(performance.now() - started, true);
 			if (!current) return update(`Starting review · ${elapsed} elapsed`);
-			const { scope, head, findings } = current;
+			const { scope, head, findings, model, thinking, fallback } = current;
 			const round = taskRound ?? current.round;
 			const count = findings.length;
 			const line = `Reviewing round ${round} · ${scope} · ${toolCallCount(toolCalls)} · ${findingCount(count)}`;
-			const target = `${head.slice(0, 10)} · ${plain(model)}`;
+			const target = `${head.slice(0, 10)} · ${plain(model)}` + (fallback ? ` (fallback: ${fallback.reason})` : "");
 			if (ctx.mode !== "tui") return update(`${line} · ${target}`);
-			const progress: Progress = { status: "running", round, scope, head, model, thinking, count, toolCalls, elapsed };
+			const progress: Progress = { status: "running", round, scope, head, model, thinking, ...(fallback && { fallback }), count, toolCalls, elapsed };
 			display?.({ ...progress, findings });
 			update(`${line} · ${elapsed} elapsed · ${target}`, progress);
 		};
@@ -94,7 +95,7 @@ export default function piReview(pi: ExtensionAPI) {
 			// --continue; Pi decides ties when the filesystem gives both files the same mtime.
 			if (r.sessionId && !lifetime.signal.aborted) pi.appendEntry("pi-review", { sessionId: r.sessionId });
 			shown = taskRound ? { ...r, round: taskRound } : r;
-			return { r, shown, thinking, durationMs: performance.now() - started };
+			return { r, shown, thinking: current!.thinking, durationMs: performance.now() - started };
 		} catch (error) {
 			// A persistence error after the first progress update still consumed a visible round.
 			failedDuration = performance.now() - started;
@@ -113,7 +114,7 @@ export default function piReview(pi: ExtensionAPI) {
 					pending.set(key, group);
 				}
 				// The status can outlive comment.md, which is replaced on the next attempt.
-				display?.({ ...shown, thinking, report: "" }, durationMs);
+				display?.({ ...shown, thinking: current.thinking, report: "" }, durationMs);
 			}
 		}
 	}

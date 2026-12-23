@@ -10,7 +10,7 @@ import { getKeybindings, visibleWidth, type Component } from "@earendil-works/pi
 import { worktree } from "../src/git.ts";
 import { save } from "../src/history.ts";
 import { defaults, type Run } from "../src/schema.ts";
-import { openSettings, readSettings } from "../src/settings.ts";
+import { openSettings, parseSettings, readSettings } from "../src/settings.ts";
 
 const enter = "\r", esc = "\x1b", down = "\x1b[B", backspace = "\x7f";
 
@@ -128,7 +128,7 @@ test("search, pin and clear independent model and thinking overrides", async t =
 	assert.match(screens[0], /session \(high\)/);
 	await run([enter], [..."two", enter], [..."think", enter], [down, down, enter], [esc]);
 	assert.deepEqual(read(), { ...defaults, model: "two/reviewer", thinking: "minimal" });
-	await run([enter], [..."session", enter], [down, enter], ["\x1b[A", "\x1b[A", enter], [esc]);
+	await run([enter], [..."session", enter], [..."think", enter], ["\x1b[A", "\x1b[A", enter], [esc]);
 	assert.deepEqual(read(), defaults);
 	assert.deepEqual(errors, []);
 });
@@ -145,6 +145,51 @@ test("model picker opens on scoped models, Tab shows all, and an out-of-scope pi
 	await run([enter], ["\t", "\t", ..."session", enter], [esc]);
 	assert.match(screens[1], /→ ✓ reviewer \[two\]/);
 	assert.doesNotMatch(screens[2], /\[two\]/);
+	assert.deepEqual(read(), defaults);
+	assert.deepEqual(errors, []);
+});
+
+test("fallbackModel is optional and requires a provider/model identity", () => {
+	assert.deepEqual(parseSettings("{}"), defaults);
+	assert.equal(parseSettings('{"fallbackModel":"local/team/reviewer"}').fallbackModel, "local/team/reviewer");
+	for (const fallbackModel of ["", "Off", "reviewer", "/reviewer", "local/", "local/team reviewer", "local team/reviewer", null, 12]) {
+		assert.throws(() => parseSettings(JSON.stringify({ fallbackModel })), /fallbackModel \(provider\/id\)/);
+	}
+});
+
+test("fallback picker defaults to Off, respects model scope, and saves independently", async t => {
+	const { path, run, screens, read, errors } = setup(t, undefined, [{ provider: "one", id: "reviewer" }]);
+	const fallback = [..."fallback", enter];
+	writeFileSync(path, '{"model":"one/reviewer"}');
+	await run(fallback, [esc], [esc]);
+	assert.match(screens.at(-1)!, /→ Fallback model\s+Off/);
+	assert.match(screens.at(-2)!, /→ ✓ Off/);
+	assert.match(screens.at(-2)!, /reviewer \[one\]/);
+	assert.doesNotMatch(screens.at(-2)!, /\[two\]|Follow the session model/);
+	assert.equal(readFileSync(path, "utf8"), '{"model":"one/reviewer"}');
+
+	await run(fallback, ["\t", ..."two", enter], [esc]);
+	assert.deepEqual(read(), { ...defaults, model: "one/reviewer", fallbackModel: "two/reviewer" });
+	assert.match(screens.at(-1)!, /→ Fallback model\s+two\/reviewer/);
+
+	await run(fallback, ["\t", enter], [esc]);
+	assert.match(screens.at(-3)!, /→ ✓ reviewer \[two\]/);
+	assert.match(screens.at(-2)!, /→\s+Off/);
+	assert.doesNotMatch(screens.at(-2)!, /\[two\]/);
+	assert.deepEqual(read(), { ...defaults, model: "one/reviewer" });
+	assert.doesNotMatch(readFileSync(path, "utf8"), /fallbackModel/);
+	assert.deepEqual(errors, []);
+});
+
+test("a missing fallback pin remains visible and reset turns it off", async t => {
+	const { path, run, ui, screens, read, errors } = setup(t, []);
+	writeFileSync(path, '{"fallbackModel":"missing/model"}');
+	await run([..."fallback", enter], [esc], [esc]);
+	assert.match(screens.at(-2)!, /→ ✓ model \(unavailable\) \[missing\]/);
+	assert.match(screens.at(-2)!, /\/login/);
+	assert.equal(read().fallbackModel, "missing/model");
+	ui.select = async (_title, options) => options[1];
+	await run([..."reset", enter], [esc]);
 	assert.deepEqual(read(), defaults);
 	assert.deepEqual(errors, []);
 });

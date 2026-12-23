@@ -33,13 +33,15 @@ export const issue = Type.Object({
 	title: text(180), evidence: text(6000), file: Type.Optional(text(1024)), line: Type.Optional(Type.Integer({ minimum: 1 })),
 }, strict);
 export type Issue = Static<typeof issue>;
+const sessionId = Type.Optional(Type.String({ pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]*$" }));
+const fallback = Type.Optional(Type.Object({ from: Type.String(), reason: Type.String(), sessionId }, strict));
 const finding = Type.Object({ ...issue.properties, id: text(64), resolution: Type.Optional(text()) }, strict);
 export const result = Type.Object({
 	round: Type.Integer(), scope: StringEnum(["full", "fix"] as const),
 	status: StringEnum(["completed", "failed", "cancelled"] as const),
 	outcome: StringEnum(["clean", "changes_required", "incomplete", "failed"] as const),
 	rereview: Type.Boolean(), blocked: Type.Optional(Type.Boolean()), base: Type.String(), head: Type.String(),
-	sessionId: Type.Optional(Type.String({ pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]*$" })),
+	sessionId, fallback,
 	model: Type.String(), summary: Type.String(), findings: Type.Array(finding), limits: Type.Array(Type.String()), report: Type.String(),
 }, strict);
 export type Result = Static<typeof result>;
@@ -50,7 +52,7 @@ export const cardResult = Type.Object({ ...result.properties, thinking: Type.Opt
 export type CardResult = Static<typeof cardResult>;
 export const progress = Type.Object({
 	status: Type.Literal("running"), round: result.properties.round, scope: result.properties.scope,
-	head: Type.String(), model: Type.String(), thinking: Type.String(), count: Type.Integer(), toolCalls: Type.Integer(), elapsed: Type.String(),
+	head: Type.String(), model: Type.String(), fallback, thinking: Type.String(), count: Type.Integer(), toolCalls: Type.Integer(), elapsed: Type.String(),
 }, strict);
 export type Progress = Static<typeof progress>;
 
@@ -60,6 +62,7 @@ export const legacyValidation = Type.Array(Type.Object({
 }, strict), { maxItems: 64 });
 
 export interface Run extends Omit<Result, "report"> {
+	interruptedFindings?: Result["findings"];
 	branch: string;
 	target: string;
 	tip: string;
@@ -83,6 +86,7 @@ export const settingsSchema = Type.Object({
 	}), strict)),
 	bashOnly: Type.Optional(Type.Boolean()),
 	model: Type.Optional(Type.String({ pattern: "^[^/\\s]+/\\S+$" })),
+	fallbackModel: Type.Optional(Type.String({ pattern: "^[^/\\s]+/\\S+$" })),
 	thinking: Type.Optional(StringEnum(thinkingLevels)),
 	fullRounds: Type.Integer({ minimum: 1, maximum: 100 }),
 	mediumLimit: Type.Integer({ minimum: 0, maximum: 100 }),

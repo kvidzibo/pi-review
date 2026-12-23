@@ -132,6 +132,7 @@ Defaults use Pi's current model and thinking level (clamped to supported levels)
 ```json
 {
   "model": "provider/model-id",
+  "fallbackModel": "other-provider/backup-id",
   "thinking": "high",
   "fullRounds": 9,
   "mediumLimit": 2,
@@ -139,11 +140,21 @@ Defaults use Pi's current model and thinking level (clamped to supported levels)
 }
 ```
 
-Use a real provider/model available in Pi. Thinking levels: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (provider support varies). `fullRounds` accepts 1–100, `mediumLimit` 0–100. No model fallback. Nested usage is recorded in Pi.
+Use a real provider/model available in Pi. Thinking levels: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (provider support varies). `fullRounds` accepts 1–100, `mediumLimit` 0–100. Nested usage is recorded in Pi.
+
+### Fallback reviewer
+
+**Fallback model** is off by default. Set it in `/pi-review` or use `fallbackModel` in `review.json`. Choose a different model, ideally one with a separate credit balance. Choose **Off** to clear it. This does not change Pi’s session model.
+
+- On a recognized credit or quota error, or if the primary model is unavailable, pi-review switches immediately. With fallback enabled, it skips models that reported exhausted quota for the rest of this Pi session. Reload to try them again after topping up.
+- For temporary provider errors such as throttling or outages, pi-review retries the failed primary request using Pi’s `retry` settings before switching. Cancellation, Git errors, context overflow and invalid review output do not trigger a switch.
+- The backup starts **one fresh review** of the same pinned commits in the same round. It gets its own transcript and must inspect the diff itself. Only its findings count toward the verdict. Any interrupted findings stay in local history. The card and report show the switch; the result’s `model` names the final reviewer. If both fail, the result reports both errors.
+
+Both attempts can incur charges. Only configure a fallback provider you trust with the same review data and tool access, including Bash if enabled.
 
 ## Data and limits
 
-The selected provider receives the absolute worktree path, target, pinned commit IDs, review scope, requirements and prior findings. It also receives requested Git results and committed source excerpts. Only review repositories you trust and are authorized to share with that provider.
+Each selected provider receives the absolute worktree path, target, pinned commit IDs, review scope, requirements and prior findings. It also receives requested Git results and committed source excerpts. Only review repositories you trust and are authorized to share with that provider.
 
 With **Bash only** off, the following inspection and reporting rules apply. At either pinned commit (default head), the reviewer can read files (`read_file`), search text with `grep` (POSIX extended regex by default, or `literal: true` for a substring), find files recursively by glob (`find`) and list a directory (`ls`). `grep`, `find` and `ls` accept a repository-relative path. Both `grep` modes support `ignoreCase: true`. `find` matches basenames unless the glob contains `/`, in which case it matches paths relative to the selected directory. Use simple globs like `*.ts` or `src/**/*.ts` (at most four stars, no braces or extglobs, explicit leading dots).
 

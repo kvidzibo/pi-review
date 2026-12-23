@@ -12,7 +12,7 @@ import { defaults, settingsSchema, summaryModes, thinkingLevels, type Settings }
 export function parseSettings(raw: string): Settings {
 	const obj = JSON.parse(raw);
 	if (!obj || typeof obj !== "object" || Array.isArray(obj) || !Value.Check(settingsSchema, { ...defaults, ...obj })) {
-		throw new Error("Invalid review.json. Expected optional model (provider/id), thinking, fullRounds (1–100), mediumLimit (0–100), taskSummary (compact, detailed, issues, off), statusIcon (boolean), bottomBar (short, round, elapsed, findings, result, runs, total as booleans), bashOnly (boolean).");
+		throw new Error("Invalid review.json. Expected optional model and fallbackModel (provider/id), thinking, fullRounds (1–100), mediumLimit (0–100), taskSummary (compact, detailed, issues, off), statusIcon (boolean), bottomBar (short, round, elapsed, findings, result, runs, total as booleans), bashOnly (boolean).");
 	}
 	return { ...defaults, ...obj };
 }
@@ -51,12 +51,13 @@ function sessionModel(ctx: ExtensionContext) {
 const summaryLabels = { compact: "Compact", detailed: "Detailed", issues: "Only when issues remain", off: "Off" };
 
 function menu(ctx: ExtensionContext, settings: Settings, selected: string) {
-	const { model, thinking, fullRounds, mediumLimit } = settings;
+	const { model, fallbackModel, thinking, fullRounds, mediumLimit } = settings;
 	// Single-value rows act as buttons: open the dialog before changing the stored value.
 	const row = (id: string, label: string, currentValue: string, description: string) =>
 		({ id, label, currentValue, description, values: [currentValue] });
 	const items = [
 		row("model", "Reviewer model", model ? plain(model) : `session (${sessionModel(ctx)})`, "Use the session model or choose a different model for reviews."),
+		row("fallbackModel", "Fallback model", fallbackModel ? plain(fallbackModel) : "Off", "Restart once with this model on quota or availability errors. Its provider receives review data."),
 		row("thinking", "Thinking level", thinking ?? `session (${ctx.thinkingLevel ?? "off"})`, "Follow the session or set a thinking level just for reviews."),
 		row("fullRounds", "Full review rounds", String(fullRounds), "Review the full diff for this many rounds, then focus on new changes."),
 		row("mediumLimit", "Medium finding limit", String(mediumLimit), `Require another review for ${mediumLimit + 1}+ medium findings or any high or critical finding.`),
@@ -93,25 +94,28 @@ function hintLine(keys: KeybindingsManager) {
 	return `  ${keys.getKeys("tui.select.confirm").join("/")} to select · ${keys.getKeys("tui.select.cancel").join("/")} to go back`;
 }
 
-function pickModel(ctx: ExtensionContext, current?: string) {
+function pickModel(ctx: ExtensionContext, key: "model" | "fallbackModel", current?: string) {
 	const registry = ctx.modelRegistry;
 	const name = ({ provider, id }: PickerModel) => `${provider}/${id}`;
 	// review.json splits at the first slash. Only offer identities it can round-trip.
 	const savable = (model: PickerModel) => !model.provider.includes("/") && plain(name(model)) === name(model) &&
-		Value.Check(settingsSchema.properties.model, name(model));
+		Value.Check(settingsSchema.properties[key], name(model));
 	// Extra rows for Pi's selector. It only reads their provider, id and name.
 	const row = (provider: string, id: string, label: string) => ({ provider, id, name: label }) as PickerModel;
-	const session = row(sessionModel(ctx), "session", "Follow the session model");
+	const fallback = key === "fallbackModel";
+	const title = fallback ? "Fallback model" : "Reviewer model";
+	// The synthetic Off row uses a provider name that no savable model can have.
+	const unset = fallback ? row("review settings", "Off", "No fallback model") : row(sessionModel(ctx), "session", "Follow the session model");
 	const slash = current?.indexOf("/") ?? -1;
 	const missing = current ? row(plain(current.slice(0, slash)), plain(current.slice(slash + 1)), "unavailable") : undefined;
 	const available = () => registry.getAvailable().filter(savable);
-	const pinned = current ? available().find(model => name(model) === current) ?? missing : session;
+	const pinned = current ? available().find(model => name(model) === current) ?? missing : unset;
 	const offered = new Set(available().map(name));
 	const scoped = ctx.scopedModels.filter(({ model }) => offered.has(name(model)));
 	const runtime = {
 		getAvailableSnapshot() {
 			const models = available();
-			return [session, ...models, ...(missing && !models.some(model => name(model) === current) ? [missing] : [])];
+			return [unset, ...models, ...(missing && !models.some(model => name(model) === current) ? [missing] : [])];
 		},
 		getModel(provider: string, id: string) {
 			const model = registry.find(provider, id);
@@ -121,14 +125,14 @@ function pickModel(ctx: ExtensionContext, current?: string) {
 		refresh: (options: Parameters<typeof registry.refresh>[0]) => registry.refresh(options),
 	} as unknown as SelectorArgs[2];
 	return ctx.ui.custom<string | undefined>((tui, theme, keys, done) => {
-		const selector = new ModelSelectorComponent(tui, pinned, runtime, ctx.scopedModels.length ? [{ model: session }, ...scoped] : [],
-			model => done(model === session ? "" : model === missing ? current : name(model)), () => done(undefined),
-			undefined, undefined, session);
+		const selector = new ModelSelectorComponent(tui, pinned, runtime, ctx.scopedModels.length ? [{ model: unset }, ...scoped] : [],
+			model => done(model === unset ? "" : model === missing ? current : name(model)), () => done(undefined),
+			undefined, undefined, unset);
 		// Pi opens on the scoped list. Show all when the saved model would be hidden. Its setter is private, and Tab can be rebound.
 		if (current && !scoped.some(({ model }) => name(model) === current)) {
 			(selector as unknown as { setScope?(scope: "all"): void }).setScope?.("all");
 		}
-		selector.children.splice(1, 0, new Text(theme.bold(theme.fg("accent", "Reviewer model")), 0, 0));
+		selector.children.splice(1, 0, new Text(theme.bold(theme.fg("accent", title)), 0, 0));
 		selector.children.splice(-1, 0, new Text(theme.fg("dim", hintLine(keys)), 0, 0));
 		return selector;
 	}, blocked);
@@ -233,12 +237,12 @@ async function change(ctx: ExtensionContext, key: string, settings: Settings, ra
 		return edited === undefined ? undefined : parseSettings(edited);
 	}
 	if (key === "reset") {
-		const summary = `Use session settings, turn off Bash only, and use ${defaults.fullRounds} full rounds, a limit of ${defaults.mediumLimit} medium findings, compact task summaries and all bottom bar fields in full format.`;
+		const summary = `Use session settings, turn off the fallback model and Bash only, and use ${defaults.fullRounds} full rounds, a limit of ${defaults.mediumLimit} medium findings, compact task summaries and all bottom bar fields in full format.`;
 		const choice = await ctx.ui.select(`Restore review defaults for all projects?\n${summary}`, ["Keep current settings", "Restore defaults"]);
 		return choice === "Restore defaults" ? defaults : undefined;
 	}
-	if (key === "model" || key === "thinking") {
-		const value = await (key === "model" ? pickModel : pickThinking)(ctx, settings[key]);
+	if (key === "model" || key === "fallbackModel" || key === "thinking") {
+		const value = await (key === "thinking" ? pickThinking(ctx, settings.thinking) : pickModel(ctx, key, settings[key]));
 		return value === undefined ? undefined : { ...settings, [key]: value || undefined };
 	}
 	if (key === "fullRounds" || key === "mediumLimit") {
