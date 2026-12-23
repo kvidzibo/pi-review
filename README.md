@@ -51,7 +51,7 @@ Pi’s terminal uses borderless cards for live reviews, results, saved summaries
 
 The `review` card shows the reviewer model and effective thinking level. While running, it shows elapsed time, reviewer tool calls and findings. The call count starts at zero for each review and includes reads, searches, issue logging, retries and the final submission. When finished, it shows the final duration and up to four findings with severity labels and file locations. Expand tool output (default **Ctrl+O**) to see all findings, evidence, the summary and report path. Coverage limits stay visible when collapsed. The `/review` command still shows the full result as a notification.
 
-Call `review` again after committing fixes. Requirements are retained on the same branch. The reviewer independently reassesses previous findings, not earlier verdicts.
+Call `review` again after committing fixes. Requirements are retained on the same branch. The reviewer independently reassesses previous findings, not earlier verdicts. Even with custom checks or a fix-only diff, the reviewer must log unresolved findings again; they do not carry over automatically.
 
 ### Bash and Codemode
 
@@ -156,6 +156,10 @@ Each attempt runs the host’s bundled `pi --print` in a fresh process. Standalo
 The worker must be able to load the exact model, thinking level and credentials independently. It does not inherit session-only keys or provider registrations. A missing provider extension fails the review rather than silently routing to a built-in provider with the same name.
 
 **Optional presets:** With [Pi Context](https://github.com/kvidzibo/pi-context) 0.28.0+ enabled, open **/pi-review → Pi Context** and choose a preset such as **Bundled · Reviewer**. The row is hidden when the picker is unavailable. Pi Context saves the same assignment as **/pi-context → Presets → Agent assignments → pi-review**, not a copy in `review.json`. **Default** removes the reviewer override and follows the model assignment, if any.
+
+**Custom review checks:** With Pi Context 0.29.0+, explicitly assigning **Bundled · Reviewer** replaces the built-in review checks. In Pi Context, **Customize** the preset, toggle checks under **Instructions → Reviewer** and assign the copy to `pi-review`. Pi-review still supplies the read-only and safety rules, pinned diff coverage, severity definitions, reporting and completion protocol.
+
+Pi Context sends `reviewMethodology: "replace"` only for an explicitly assigned provider-only preset with replacement enabled and active Reviewer checks. Older Pi Context versions, generic presets, model-only assignments and copies with every Reviewer check off or excluded keep pi-review’s defaults alongside any preset instructions.
 
 Each attempt, including fallback, resolves the preset for its model and worktree. Without Pi Context or a matching preset, the reviewer stays standalone. No launcher command is needed. Remove `launchArgsCommand` from `review.json` if you tried the earlier preview.
 

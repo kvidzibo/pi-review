@@ -17,6 +17,7 @@ export function contextRequest<T>(events: EventBus | undefined, channel: string,
 interface Preset {
 	fingerprint: string;
 	extensions?: string[];
+	reviewMethodology?: "replace";
 }
 
 // Pi discovery can return a symlink while a mapping names its target.
@@ -43,23 +44,26 @@ export async function launchOptions(events: EventBus, model: string, cwd: string
 	env.PI_CODING_AGENT_DIR = resolve(getAgentDir());
 	if (process.env.PI_PACKAGE_DIR) env.PI_PACKAGE_DIR = resolve(getPackageDir());
 	const preset = await lookup();
-	if (preset === undefined) return { args: ["--no-extensions"], env };
+	const replaceMethodology = preset?.reviewMethodology === "replace";
+	if (preset === undefined) return { args: ["--no-extensions"], env, replaceMethodology };
 	if (typeof preset?.fingerprint !== "string" || !preset.fingerprint) throw new Error("Missing pi-context preset fingerprint.");
 	// pi-context rejects provider mappings on Default. Ask it to authorize
 	// missing paths only for a filtered preset, never enable paths ourselves.
 	env.PI_CONTEXT_ROLE = role;
 	env.PI_CONTEXT_FINGERPRINT = preset.fingerprint;
-	if (!preset.extensions) return { args: [], env };
+	if (!preset.extensions) return { args: [], env, replaceMethodology };
 	let extensions = preset.extensions;
 	const prefix = model.split("/")[0] + "=";
 	const loaded = providerExtensions?.length ? extensions.map(real) : [];
 	const missing = providerExtensions?.filter(entry => entry.startsWith(prefix) && !loaded.includes(real(entry.slice(prefix.length))));
 	if (missing?.length) {
 		const filtered = await lookup(missing);
-		if (!filtered?.extensions || filtered.fingerprint !== preset.fingerprint) throw new Error("pi-context preset changed during launch.");
+		if (!filtered?.extensions || filtered.fingerprint !== preset.fingerprint || filtered.reviewMethodology !== preset.reviewMethodology) {
+			throw new Error("pi-context preset changed during launch.");
+		}
 		extensions = filtered.extensions;
 	}
-	return { args: ["--no-extensions", ...extensions.flatMap(path => ["-e", path])], env };
+	return { args: ["--no-extensions", ...extensions.flatMap(path => ["-e", path])], env, replaceMethodology };
 }
 
 // Kill the worker's POSIX process group if a descendant keeps its pipes open.
