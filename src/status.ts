@@ -2,7 +2,6 @@ import { FooterComponent, type ExtensionContext, type Theme } from "@earendil-wo
 import { Container, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { duration, findingCount, verdictColor, verdictLabel, type ReviewDisplay } from "./card.ts";
 import { plain } from "./history.ts";
-import type { Run } from "./schema.ts";
 import { showReview } from "./settings.ts";
 
 interface Attempt {
@@ -39,7 +38,7 @@ export class ReviewStatus {
 	private current?: Attempt;
 	private text = "";
 
-	start(ctx: ExtensionContext, cwd: string, prior: Run[], icon: boolean) {
+	start(ctx: ExtensionContext, cwd: string, prior: { durationMs: number }[], icon: boolean) {
 		const runs = prior.length + 1;
 		const priorMs = prior.reduce((sum, r) => sum + r.durationMs, 0);
 		let item: Attempt;

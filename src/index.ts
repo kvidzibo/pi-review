@@ -7,10 +7,10 @@ import { worktree } from "./git.ts";
 import { describe, history, plain } from "./history.ts";
 import { review } from "./review.ts";
 import { bashInspection, createReviewer } from "./reviewer.ts";
-import { cardResult, progress, result, reviewArgs, type CardResult, type Input, type Progress, type Run } from "./schema.ts";
+import { cardResult, progress, result, reviewArgs, type CardResult, type Input, type Progress, type Run, type Settings } from "./schema.ts";
 import { openSettings, readSettings } from "./settings.ts";
 import { ReviewStatus } from "./status.ts";
-import { historyNotice, notice, reviewNotice, taskSummary, type ReviewGroup } from "./summary.ts";
+import { historyNotice, notice, reviewNotice, showRecap, taskSummary, type ReviewGroup } from "./summary.ts";
 export { parseSettings } from "./settings.ts";
 
 export default function piReview(pi: ExtensionAPI) {
@@ -20,24 +20,27 @@ export default function piReview(pi: ExtensionAPI) {
 	const status = new ReviewStatus();
 	const lifetime = new AbortController();
 	const pending = new Map<string, ReviewGroup>();
+	let latest: ReviewGroup[] = [];
 	pi.on("session_shutdown", () => {
 		lifetime.abort();
 		pending.clear();
+		latest = [];
 	});
 	// agent_end can precede retries and queued follow-ups. Only notify once Pi is idle.
 	pi.on("agent_settled", (_event, ctx) => {
 		if (!pending.size) return;
-		const groups = [...pending.values()];
+		latest = [...pending.values()];
 		pending.clear();
 		if (ctx.mode !== "tui") return;
 		try {
-			const message = taskSummary(groups, readSettings(config).taskSummary, ctx.ui.theme);
+			const message = taskSummary(latest, readSettings(config).taskSummary, ctx.ui.theme, process.stdout.rows);
 			if (message) ctx.ui.notify(message);
 		} catch (error) { ctx.ui.notify(plain(String(error)), "error"); }
 	});
 
 	async function start(ctx: ExtensionContext, args: Input, signal: AbortSignal | undefined,
-		update: (line: string, details?: Progress) => void, settings = readSettings(config), bash?: ReturnType<typeof bashInspection>) {
+		update: (line: string, details?: Progress) => void, tool?: { settings: Settings; bash?: ReturnType<typeof bashInspection> }) {
+		const { settings, bash } = tool ?? { settings: readSettings(config) };
 		// Slash commands lack executeTool. Never bypass Pi's Bash permissions with a local shell.
 		if (settings.bashOnly && !bash) throw new Error("Bash only requires Pi’s review tool. Ask Pi to call review or turn off Bash only in /pi-review.");
 		const started = performance.now();
@@ -54,13 +57,20 @@ export default function piReview(pi: ExtensionAPI) {
 		const controller = new AbortController();
 		const cancel = AbortSignal.any([lifetime.signal, controller.signal, ...(signal ? [signal] : [])]);
 		active.set(tree.dir, controller);
+		// Count attempts in this task, not completed passes against the current Git base.
+		// Manual commands don't participate in a task recap and retain their cycle history.
+		const taskPrior = tool && ctx.mode === "tui"
+			? [...pending.values()].filter(group => group.cwd === tree.cwd).flatMap(group => group.rounds)
+			: undefined;
+		const taskRound = taskPrior && taskPrior.length + 1;
 		let current: Run | undefined;
 		let display: ReturnType<ReviewStatus["start"]> | undefined;
 		const refresh = () => {
 			if (cancel.aborted) return;
 			const elapsed = duration(performance.now() - started, true);
 			if (!current) return update(`Starting review · ${elapsed} elapsed`);
-			const { round, scope, head, findings } = current;
+			const { scope, head, findings } = current;
+			const round = taskRound ?? current.round;
 			const count = findings.length;
 			const line = `Reviewing round ${round} · ${scope} · ${toolCallCount(toolCalls)} · ${findingCount(count)}`;
 			const target = `${head.slice(0, 10)} · ${plain(model)}`;
@@ -73,18 +83,19 @@ export default function piReview(pi: ExtensionAPI) {
 		try {
 			const r = await review(tree, args, { ...settings, thinking }, model, cancel, reviewer, (run, prior) => {
 				current = run;
-				if (ctx.mode === "tui") display ??= status.start(ctx, tree.cwd, prior, settings.statusIcon ?? true);
+				if (ctx.mode === "tui") display ??= status.start(ctx, tree.cwd, taskPrior ?? prior, settings.statusIcon ?? true);
 				refresh();
 			});
 			// The status can outlive comment.md, which is replaced on the next attempt.
-			if (!lifetime.signal.aborted) display?.({ ...r, thinking, report: "" }, current?.durationMs);
+			const shown = taskRound ? { ...r, round: taskRound } : r;
+			if (!lifetime.signal.aborted) display?.({ ...shown, thinking, report: "" }, current?.durationMs);
 			// Link back without adding model context. Write the working session last for
 			// --continue; Pi decides ties when the filesystem gives both files the same mtime.
 			if (r.sessionId && !lifetime.signal.aborted) pi.appendEntry("pi-review", { sessionId: r.sessionId });
-			return { r, thinking, durationMs: performance.now() - started, cwd: tree.cwd, run: current };
+			return { r, shown, thinking, durationMs: current?.durationMs ?? performance.now() - started, cwd: tree.cwd, run: current };
 		} catch (error) {
 			// A persistence error can escape after a live row has already been published.
-			if (current && !lifetime.signal.aborted) display?.({ ...current, report: "", status: "failed", outcome: "failed",
+			if (current && !lifetime.signal.aborted) display?.({ ...current, round: taskRound ?? current.round, report: "", status: "failed", outcome: "failed",
 				summary: plain(String(error)) }, performance.now() - started);
 			throw error;
 		} finally {
@@ -105,15 +116,16 @@ export default function piReview(pi: ExtensionAPI) {
 		async execute(_id, args, signal, update, ctx) {
 			reviewArgs.validate(args);
 			const settings = readSettings(config);
-			const { r, thinking, durationMs, cwd, run } = await start(ctx, args, signal,
-				(line, details) => update?.({ content: [{ type: "text", text: line }], details }), settings, settings.bashOnly ? bashInspection(ctx) : undefined);
+			const { r, shown, thinking, durationMs, cwd, run } = await start(ctx, args, signal,
+				(line, details) => update?.({ content: [{ type: "text", text: line }], details }),
+				{ settings, bash: settings.bashOnly ? bashInspection(ctx) : undefined });
 			if (ctx.mode === "tui" && run && !lifetime.signal.aborted) {
 				const key = `${cwd}:${run.cycle}`;
 				const group = pending.get(key) ?? { cwd, target: run.target, rounds: [] };
-				group.rounds.push({ r, durationMs });
+				group.rounds.push({ r: shown, durationMs });
 				pending.set(key, group);
 			}
-			return { content: [{ type: "text", text: JSON.stringify(r) }], details: { ...r, thinking }, structuredContent: r, isError: r.status !== "completed" };
+			return { content: [{ type: "text", text: JSON.stringify(r) }], details: { ...shown, thinking }, structuredContent: r, isError: r.status !== "completed" };
 		},
 		renderShell: "self",
 		renderCall(args, theme, context) {
@@ -146,7 +158,7 @@ export default function piReview(pi: ExtensionAPI) {
 		handler: (_args, ctx) => openSettings(ctx, config),
 	});
 	pi.registerCommand("review", {
-		description: "Review committed changes: /review [base | history | settings | stop]",
+		description: "Review committed changes: /review [base | recap | history | settings | stop]",
 		async handler(args, ctx) {
 			const action = args.trim();
 			try {
@@ -156,6 +168,9 @@ export default function piReview(pi: ExtensionAPI) {
 					ctx.ui.notify(active.size ? "Cancelling review…" : "No active review.");
 				} else if (action === "settings") {
 					await openSettings(ctx, config);
+				} else if (action === "recap") {
+					if (!latest.length) return ctx.ui.notify("No completed review task in this session.");
+					await showRecap(ctx, latest);
 				} else if (action === "history") {
 					const runs = history((await worktree(ctx.cwd)).dir).reverse();
 					if (!runs.length) return ctx.ui.notify("No reviews in this worktree.");
