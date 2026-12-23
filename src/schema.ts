@@ -52,6 +52,7 @@ export const cardResult = Type.Object({ ...result.properties, thinking: Type.Opt
 export type CardResult = Static<typeof cardResult>;
 export const sessionReview = Type.Object({
 	parentId: Type.String(), cwd: Type.String(), durationMs: Type.Number({ minimum: 0 }), result: cardResult,
+	attempt: Type.Optional(Type.Integer({ minimum: 1 })),
 });
 export const progress = Type.Object({
 	pace: Type.Optional(Type.Object({ usage: Type.String(), saving: Type.Boolean(), reason: Type.String() }, strict)),

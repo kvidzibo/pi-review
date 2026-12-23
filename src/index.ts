@@ -82,25 +82,21 @@ export default function piReview(pi: ExtensionAPI) {
 		}, exhausted, adaptive, tool?.bash);
 		const controller = new AbortController();
 		const cancel = AbortSignal.any([lifetime.signal, controller.signal, ...(signal ? [signal] : [])]);
-		// Count attempts in this task, not completed passes against the current Git base.
-		// Manual commands don't participate in a task recap and retain their cycle history.
-		const taskPrior = tool && ctx.mode === "tui"
-			? [...pending.values()].filter(group => group.cwd === tree.cwd).flatMap(group => group.rounds)
-			: undefined;
-		const taskRound = taskPrior && taskPrior.length + 1;
+		// Terminal rounds match finding IDs. The model still sees the policy round.
+		let attempt: number;
 		let current: Run | undefined;
 		let shown: Result | undefined;
 		let failedDuration: number | undefined;
 		let display: ReturnType<ReviewStatus["start"]> | undefined;
 		const interrupted = (run: Run, status: "failed" | "cancelled", summary: string): Result => ({
 			base: run.base, head: run.head, scope: run.scope, model: run.model, findings: run.findings,
-			limits: run.limits, fallback: run.fallback, sessionId: run.sessionId, round: taskRound ?? run.round,
+			limits: run.limits, fallback: run.fallback, sessionId: run.sessionId, round: attempt,
 			report: "", status, outcome: "failed", blocked: false, rereview: true, summary,
 		});
 		const saveAttempt = (result: CardResult, durationMs: number) => {
 			// Keep the child link and write the working session last for --continue.
 			pi.appendEntry("pi-review", { sessionId: result.sessionId, parentId: ctx.sessionManager.getSessionId(),
-				cwd: tree.cwd, durationMs, result });
+				cwd: tree.cwd, durationMs, attempt, result });
 		};
 		active.set(tree.dir, { controller, checkpoint() {
 			if (!current) return;
@@ -112,7 +108,7 @@ export default function piReview(pi: ExtensionAPI) {
 			const elapsed = duration(performance.now() - started, true);
 			if (!current) return update(`Starting review · ${elapsed} elapsed`);
 			const { scope, head, findings, model, thinking, fallback } = current;
-			const round = taskRound ?? current.round;
+			const round = ctx.mode === "tui" ? attempt : current.round;
 			const count = findings.length;
 			const line = `Reviewing round ${round} · ${scope} · ${toolCallCount(toolCalls)} · ${findingCount(count)}`;
 			const target = `${head.slice(0, 10)} · ${plain(model)}` + (fallback ? ` (fallback: ${fallback.reason})` : "");
@@ -124,12 +120,13 @@ export default function piReview(pi: ExtensionAPI) {
 		};
 		const timer = ctx.mode === "tui" ? setInterval(refresh, 1000).unref() : undefined;
 		try {
-			const r = await review(tree, args, { ...settings, thinking }, model, cancel, reviewer, run => {
+			const r = await review(tree, args, { ...settings, thinking }, model, cancel, reviewer, (run, number) => {
 				current = run;
+				attempt = number;
 				if (ctx.mode === "tui") display ??= status.start(ctx, tree.cwd);
 				refresh();
 			});
-			shown = taskRound ? { ...r, round: taskRound } : r;
+			shown = ctx.mode === "tui" ? { ...r, round: attempt! } : r;
 			return { r, shown, thinking: current!.thinking, durationMs: performance.now() - started };
 		} catch (error) {
 			// A persistence error after the first progress update still consumed a visible round.
@@ -141,7 +138,7 @@ export default function piReview(pi: ExtensionAPI) {
 			active.delete(tree.dir);
 			if (current && shown && !lifetime.signal.aborted) {
 				const durationMs = failedDuration ?? current.durationMs;
-				if (taskRound) {
+				if (tool && ctx.mode === "tui") {
 					const key = `${tree.cwd}:${current.cycle}`;
 					const group = pending.get(key) ?? { cwd: tree.cwd, target: current.target, rounds: [] };
 					group.rounds.push({ r: shown, durationMs });
@@ -227,16 +224,16 @@ export default function piReview(pi: ExtensionAPI) {
 					const statusKey = ctx.mode === "tui" ? "pi-review-starting" : "pi-review";
 					let textStatus = false;
 					try {
-						const { r, durationMs, thinking } = await start(ctx, { base: action || undefined }, undefined, (line, progress) => {
+						const { shown, durationMs, thinking } = await start(ctx, { base: action || undefined }, undefined, (line, progress) => {
 							// Keep the text status for Git setup and non-TUI clients only.
 							if (!progress || textStatus) ctx.ui.setStatus(statusKey, progress ? undefined : ctx.mode === "tui" ? status.starting(line) : line);
 							textStatus = !progress;
 						});
 						const message = ctx.mode === "tui"
-							? notice(reviewCard({ ...r, thinking }, ctx.ui.theme, { durationMs, expanded: true, outputPad: 1, key: "" }))
-							: reviewNotice(r, durationMs);
+							? notice(reviewCard({ ...shown, thinking }, ctx.ui.theme, { durationMs, expanded: true, outputPad: 1, key: "" }))
+							: reviewNotice(shown, durationMs);
 						// Pi prefixes errors with "Error: "; start the full-width card on its own line.
-						const failed = r.status !== "completed";
+						const failed = shown.status !== "completed";
 						ctx.ui.notify(failed && ctx.mode === "tui" ? "\n" + message : message, failed ? "error" : "info");
 					} finally { if (textStatus) ctx.ui.setStatus(statusKey, undefined); }
 				}

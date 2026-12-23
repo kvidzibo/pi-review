@@ -37,8 +37,8 @@ export interface ReviewGroup {
 export function historyNotice(runs: Run[], theme: Theme) {
 	return notice(panel(theme, "customMessageBg", 1, width => {
 		const lines = [label(theme, "review history")];
-		for (const r of runs) {
-			lines.push("", verdict(r, theme) + theme.fg("muted", ` · Round ${r.round} · ${r.scope} · ${plain(r.head.slice(0, 10))} · ${findingCount(r.findings.length)}`));
+		for (const [i, r] of runs.entries()) {
+			lines.push("", verdict(r, theme) + theme.fg("muted", ` · Round ${runs.length - i} · ${r.scope} · ${plain(r.head.slice(0, 10))} · ${findingCount(r.findings.length)}`));
 			const action = reviewAction(r);
 			if (action) lines.push(theme.fg("warning", action));
 			lines.push(...findingRows(r.findings, theme, width));
@@ -86,7 +86,6 @@ function earlierGaps(groups: ReviewGroup[]) {
 	return { rechecked, limits: [...unconfirmed] };
 }
 
-// Task numbering advances even when the reviewer needs to retry a partial pass.
 function needsRetry(previous?: Result) {
 	return previous && (previous.status !== "completed" || previous.limits.length > 0);
 }
@@ -115,8 +114,6 @@ function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof e
 	const path = muted(`${plain(cwd)} vs ${plain(target)}`);
 	const total = attempts.reduce((sum, a) => sum + a.durationMs, 0);
 	const stats = `${attempts.length} review${attempts.length === 1 ? "" : "s"} · ${duration(total)}`;
-	// IDs are per attempt. A smaller count alone doesn't establish which issues disappeared.
-	const earlier = last.outcome === "clean" && last.scope === "full" ? rounds.flatMap(({ r }) => r.findings) : [];
 	if (mode === "overview") {
 		const dir = plain(cwd);
 		const gap = width - visibleWidth(title) - visibleWidth(dir) - visibleWidth(stats) - 2;
@@ -169,7 +166,6 @@ function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof e
 				else lines.push(heading, count);
 				lines.push(muted(`${range(r)} · ${r.scope} · ${plain(r.model)} · ${duration(durationMs)}`), "", theme.fg("text", plain(r.summary)));
 				for (const limit of r.limits) lines.push("", warning("Coverage limit"), warning(plain(limit)));
-				if (r === last && earlier.length) lines.push(muted(`Not reported again: ${earlier.map(f => plain(f.id)).join(", ")}`));
 				if (r.findings.length) lines.push("", ...findingRows(r.findings, theme, width, true));
 			}
 		}
@@ -186,12 +182,6 @@ function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof e
 	if (last.findings.length > 3) lines.push(muted(`… ${last.findings.length - 3} more`));
 	if (last.limits.length) lines.push(warning(preview(`Limit: ${last.limits[0]}`, width)));
 	if (last.limits.length > 1) lines.push(muted(`… ${last.limits.length - 1} more coverage limits`));
-	if (earlier.length) {
-		const shown = earlier.slice(-3);
-		lines.push("", muted("Not reported again"));
-		for (const f of shown) lines.push(muted(plain(f.id)) + "  " + theme.fg("text", plain(f.title)));
-		if (earlier.length > shown.length) lines.push(muted(`… ${earlier.length - shown.length} more`));
-	}
 	lines.push("");
 	for (const group of groups) {
 		const { r: end } = group.rounds.at(-1)!;

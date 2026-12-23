@@ -23,7 +23,7 @@ function decide(run: Run, settings: Settings) {
 }
 
 export async function review({ cwd, dir }: Worktree, input: Input, settings: Settings, model: string,
-	signal: AbortSignal, reviewer: Reviewer, progress?: (run: Run) => void): Promise<Result> {
+	signal: AbortSignal, reviewer: Reviewer, progress?: (run: Run, attempt: number) => void): Promise<Result> {
 	return locked(dir, async runs => {
 		const name = await branch(cwd);
 		const last = runs.at(-1)?.branch === name ? runs.at(-1) : undefined;
@@ -32,7 +32,8 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 		const head = await commit(cwd, "HEAD");
 		const mergeBase = (await git(cwd, ["merge-base", tip, head])).trim();
 		const continuing = last && last.tip === tip && last.mergeBase === mergeBase && await ancestor(cwd, last.head, head);
-		const cycle = continuing ? last.cycle : runs.length + 1;
+		const attempt = runs.length + 1;
+		const cycle = continuing ? last.cycle : attempt;
 		const prior = runs.filter(r => r.cycle === cycle);
 		// Older runs could record coverage limits without setting partial.
 		const completed = prior.filter(r => r.status === "completed" && !r.partial && !r.limits.length);
@@ -54,7 +55,7 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 		runs.push(run);
 		save(dir, runs);
 		writeReport(dir, runs);
-		progress?.(run);
+		progress?.(run, attempt);
 		let recordFailure: ((message: string) => void) | undefined;
 		try {
 			const report = await reviewer({ cwd, run, signal, previous: prior.flatMap(r => r.findings),
@@ -69,7 +70,7 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 					run.thinking = thinking;
 					save(dir, runs);
 					writeReport(dir, runs);
-					progress?.(run);
+					progress?.(run, attempt);
 				},
 				recordSession(id, onFailure) {
 					recordFailure = onFailure;
@@ -78,9 +79,9 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 				},
 				log(item) {
 					const number = (run.interruptedFindings?.length ?? 0) + run.findings.length + 1;
-					run.findings.push({ ...item, id: `R${runs.length}-F${number}` });
+					run.findings.push({ ...item, id: `R${attempt}-F${number}` });
 					save(dir, runs);
-					progress?.(run);
+					progress?.(run, attempt);
 				},
 			});
 			signal.throwIfAborted();

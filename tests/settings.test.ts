@@ -103,12 +103,12 @@ test("review summary reads the latest worktree attempt, scrolls and returns with
 		model: "test/review", thinking: "high", durationMs: 2000, requirements: "", partial: false,
 		status: "completed", outcome: "clean", rereview: false, summary: "Old summary", limits: [], findings: [],
 	};
-	save(tree.dir, [first, { ...first, round: 2, outcome: "changes_required", rereview: true, summary: "Checked sessions",
+	save(tree.dir, [first, { ...first, cycle: 2, branch: "next", outcome: "changes_required", rereview: true, summary: "Checked sessions",
 		findings: [{ id: "R2-F1", severity: "high", title: "Missing expiry check", evidence: "Evidence ".repeat(140) }],
 		limits: ["Missing context"] }]);
 	const before = readFileSync(join(tree.dir, "history.json"));
 	await run(summary, ["\x1b[6~", "\x1b[6~", esc], [esc]);
-	assert.ok(screens.some(s => /\[review summary\].*Round 2.*Checked sessions.*Missing expiry check/s.test(s)));
+	assert.ok(screens.some(s => /\[review summary\].*Round 2.*Checked sessions.*R2-F1.*Missing expiry check/s.test(s)));
 	assert.ok(screens.some(s => /Limit: Missing context.*comment.md/s.test(s)));
 	assert.match(screens.at(-1)!, /→ Review summary/);
 	assert.doesNotMatch(screens.join("\n"), /Old summary/);

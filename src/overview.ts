@@ -6,10 +6,11 @@ import { plain } from "./history.ts";
 export interface Entry {
 	cwd: string;
 	result: ReviewDisplay;
+	attempt?: number;
 	durationMs?: number;
 }
 
-function details({ cwd, result: r, durationMs }: Entry, theme: Theme, width: number) {
+function details({ cwd, result: r, durationMs, attempt }: Entry, theme: Theme, width: number) {
 	const muted = (text: string) => theme.fg("muted", text);
 	const wrap = (text: string, indent = 1) => {
 		const pad = " ".repeat(Math.min(indent, Math.max(0, width - 2)));
@@ -18,7 +19,7 @@ function details({ cwd, result: r, durationMs }: Entry, theme: Theme, width: num
 	const lines: string[] = [];
 	const meta = [plain(r.head.slice(0, 10)), plain(r.model)];
 	if (r.thinking) meta.push("thinking: " + plain(r.thinking));
-	const indent = r.status === "running" ? 1 : String(r.round).length + 4;
+	let indent = 1;
 	if (r.status === "running") {
 		const title = label(theme) + " " + theme.style("● Running", { fg: "accent", bold: true });
 		const dot = muted(" · ");
@@ -29,7 +30,10 @@ function details({ cwd, result: r, durationMs }: Entry, theme: Theme, width: num
 		else lines.push(...wrap(round), ...wrap(stats));
 	} else {
 		const time = duration(durationMs ?? 0);
-		const title = theme.fg("accent", "#" + r.round) + "  " + plain(cwd)
+		// Older sessions saved a task-local round. Only a finding can recover its worktree ID.
+		const id = attempt ? "R" + attempt : r.findings[0]?.id.match(/^R\d+(?=-F\d+$)/)?.[0] ?? "—";
+		indent = id.length + 3;
+		const title = theme.fg("accent", id) + "  " + plain(cwd)
 			+ " · " + verdict(r, theme) + " · " + findingCount(r.findings.length);
 		const gap = width - visibleWidth(title) - time.length - 2;
 		if (gap > 0) lines.push(" " + title + " ".repeat(gap) + muted(time));

@@ -70,7 +70,7 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	assert.ok(heading >= 0 && editor > heading, running.join("\n"));
 	assert.equal(running.filter(line => line.includes("Running reviews")).length, 1);
 	const details = running.slice(heading + 1, editor).join("\n");
-	for (const field of [/(?:Round |#)1\b/, /\bfull\b/, /\bRunning\b/, /7 tool calls/, /0 findings/,
+	for (const field of [/Round 1\b/, /\bfull\b/, /\bRunning\b/, /7 tool calls/, /0 findings/,
 		/\b5s\b/, /\b1234\b/, /\btest\b/, /\bthinking:\s*off\b/]) assert.match(details, field);
 	assert.ok(details.includes(cwd));
 	update({ ...progress, elapsed: "6s", toolCalls: 8 });
@@ -177,7 +177,7 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 		assert.doesNotMatch(reviewText(), /Running reviews\s+[1-9]/);
 		const list = reviewText().split(/Finished reviews\s+\d+\b/)[1] ?? "";
 		assert.match(reviewText(), new RegExp(`Finished reviews\\s+${count}\\b`));
-		assert.match(list, new RegExp(`(?:Round |#)${count}\\b`));
+		assert.match(list, new RegExp(`R${count}\\b`));
 		assert.match(list, /\b5s\b/);
 		assert.match(list, /\bfinished-model\b/);
 		statusBar.configure(ctx, { bottomBar: { short: true, total: false } });
@@ -216,7 +216,13 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	assert.match(reviewText(), /Finished reviews\s+6\b/);
 	await press("\x1b");
 	assert.doesNotMatch(reviewText(), /Finished reviews/);
-	const prior = Array.from({ length: 12 }, (_, i) => ({ cwd, result: { ...r, round: i + 1 }, durationMs: 5000 }));
+	// Older session entries only have a task-local round; don't present it as a worktree ID.
+	const prior = [
+		...Array.from({ length: 10 }, (_, i) => ({ cwd, attempt: i + 1, result: { ...r, round: i + 1 }, durationMs: 5000 })),
+		{ cwd, durationMs: 5000, result: r },
+		{ cwd, durationMs: 5000, result: { ...r, outcome: "changes_required" as const,
+			findings: [{ id: "R12-F1", title: "Timeout", severity: "high" as const, evidence: "No limit" }] } },
+	];
 	statusBar.restore(ctx, prior, {});
 	statusBar.start(ctx, cwd)({ ...r, round: 13 }, 7000);
 	statusBar.configure(ctx, { bottomBar: { short: true } });
@@ -225,9 +231,11 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	assertColor("success", "1:07");
 	const shortTime = shortFooter.indexOf("1:07") + 1;
 	assert.match(await click(shortTime), /Finished reviews\s+13\b/);
-	const newest = /(?:Round |#)13\b/, oldest = /(?:Round |#)1\b/;
+	const newest = /\bR13\b/, oldest = /\bR1\b/;
 	const initial = reviewText();
 	assert.match(initial, newest);
+	assert.ok(initial.includes(`R12  ${cwd}`));
+	assert.ok(initial.includes(`—  ${cwd}`));
 	assert.doesNotMatch(initial, oldest);
 	const first = frame().findIndex(line => newest.test(line));
 	const wheel = (direction: 64 | 65) => press(`\x1b[<${direction};8;${first + 1}M`);

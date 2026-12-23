@@ -63,7 +63,9 @@ Reviewer `codemode` runs JavaScript in a fresh QuickJS sandbox to batch and filt
 
 ### Review status
 
-Once a review starts in Pi’s terminal, its status appears alongside other extensions on the bottom line of Pi’s footer. Both the tool and `/review` show elapsed time and the current round here. The finding count appears only when it’s greater than zero. When the review finishes, the row shows total recorded review time, number of attempts and latest result. The finished count and time include all tool and manual reviews across tasks and worktrees in this Pi session. Pi Review saves each attempt’s duration, worktree and result in the session, outside model context. Totals survive reload and resume, but start fresh in a new or forked session. Pi writes a new session to disk only after the conversation starts. For tool reviews, round numbers in the footer, cards and recap count attempts in the current task separately per worktree. Retries and base changes advance the displayed round. After Pi settles, the next task starts at Round 1. Manual `/review` commands still use the worktree’s review cycle. A running review takes priority over a finished one.
+Once a review starts in Pi’s terminal, its status appears alongside other extensions on the bottom line of Pi’s footer. Both the tool and `/review` show elapsed time and the current round here. The finding count appears only when it’s greater than zero. When the review finishes, the row shows total recorded review time, number of attempts and latest result. The finished count and time include all tool and manual reviews across tasks and worktrees in this Pi session. Pi Review saves each attempt’s duration, worktree and result in the session, outside model context. Totals survive reload and resume, but start fresh in a new or forked session. Pi writes a new session to disk only after the conversation starts. A running review takes priority over a finished one.
+
+Terminal round numbers count recorded attempts in each worktree, including manual reviews and retries. They continue across tasks, sessions and base changes. For example, `R4` in **Finished reviews** is Round 4, and its first finding is `R4-F1`. The panel only lists this session’s attempts, so numbers can have gaps or repeat for different worktrees. For older session entries without a finding ID, it shows `—` rather than guessing the review number.
 
 In fullscreen mode with Pi’s built-in footer, click anywhere on the review status to toggle a panel above the editor. It stays open as reviews start and finish. Live progress appears above this session’s finished runs, newest first. Each run shows its worktree, timing, commit, model and findings without a separate expand step. Scroll with the mouse wheel; click the status again or press Esc to close. Custom footers handle their own clicks. For full evidence or without mouse support, use `/pi-review` → **Review summary** in the reviewed worktree for the latest saved attempt.
 
@@ -103,14 +105,14 @@ When a multi-round recap would overflow the terminal, Pi shows a shorter overvie
 
 Choose **After task** in `/pi-review` or set `taskSummary` in `review.json`:
 
-- `compact` (default): latest summary, up to three finding titles, review history and up to three distinct earlier unconfirmed limits. Across cycles, the history shows pinned ranges and groups identical retries. After a clean full review, it highlights findings not reported again within that cycle. This isn't proof of a fix.
-- `detailed`: every round and retry in chronological order, each with its own verdict, finding count, commit range, scope, model, duration, full summary, coverage limits and all findings with evidence. If a new cycle starts, the recap shows each cycle’s target without restarting the displayed round number. If the final review is clean and full, it lists earlier finding IDs from that cycle that weren’t reported again. Only the latest review sets the next step.
+- `compact` (default): latest summary, up to three finding titles, review history and up to three distinct earlier unconfirmed limits. Across cycles, the history shows pinned ranges and groups identical retries.
+- `detailed`: every round and retry in chronological order, each with its own verdict, finding count, commit range, scope, model, duration, full summary, coverage limits and all findings with evidence. If a new cycle starts, the recap shows each cycle’s target without restarting the displayed round number. Only the latest review sets the next step.
 - `issues`: compact summary for worktrees with unconfirmed gaps or any cycle ending with findings, coverage limits, failure or cancellation.
 - `off`: no automatic summary. Inline cards and the saved **Review summary** remain available.
 
 ## Inspect a review session
 
-The model-facing result, reviewer session, saved worktree history and report use the review policy’s round number, not the task display number. Only complete passes advance the policy round; a new cycle resets it.
+The model-facing result, reviewer session, saved worktree history and report use the review policy’s round number, not the terminal’s attempt number. Only complete passes advance the policy round; a new cycle resets it.
 
 Each attempt that reaches the reviewer gets a separate native Pi session named `Review · <commit> · Round <n> · <scope>`. From the directory where you ran the review (the tool's `cwd` if specified), use `/resume` or copy the `pi --session <id>` command from `/review history`, the command result or the expanded review card. If you use a custom session directory, use the same directory when reopening. The tool result and worktree history include the saved `sessionId`; the generated report does not.
 
