@@ -39,7 +39,7 @@ test("Pi fullscreen routes clicks on the shared bottom row to the review only", 
 	ctx.ui.setStatus("tasks", "Tasks 2");
 	ctx.ui.setStatus("cache", "Cache  92%"); // Pi collapses adjacent spaces before measuring.
 	const statusBar = new ReviewStatus();
-	const update = statusBar.start(ctx, cwd, []);
+	const update = statusBar.start(ctx, cwd);
 	const progress = { status: "running", round: 1, scope: "full", model: "test",
 		head: "1234", thinking: "off", toolCalls: 7, count: 0, elapsed: "5s" } as const;
 	update(progress);
@@ -128,6 +128,7 @@ test("Pi fullscreen routes clicks on the shared bottom row to the review only", 
 	assert.equal(frame().at(-1)!.trim(), bottom);
 	assert.ok(screen!.getScreenLines().at(-1)!.includes(mark("accent")));
 	assert.match(await click(timer), /Running reviews/);
+	let count = 0;
 	for (const [status, outcome, fg, label] of [
 		["completed", "clean", "success", "✔ Clean"],
 		["completed", "changes_required", "warning", "1 finding"],
@@ -135,23 +136,25 @@ test("Pi fullscreen routes clicks on the shared bottom row to the review only", 
 		["failed", "failed", "error", "✖ Failed"],
 		["cancelled", "failed", "muted", "✖ Cancelled"],
 	] as const) {
-		update({ status, outcome, round: 1, scope: "full", model: "test", head: "1234", base: "0123",
+		const finish = ++count === 1 ? update : statusBar.start(ctx, cwd);
+		finish({ status, outcome, round: count, scope: "full", model: "test", head: "1234", base: "0123",
 			rereview: false, summary: "", report: "", limits: [], findings: outcome === "changes_required"
 				? [{ id: "F1", title: "Timeout", evidence: "No limit", severity: "high" }] : [] }, 5000);
-		assert.equal(frame().at(-1)!.trim(), `Cache 92% \uf4af  ${label} · 1 run · 5s Tasks 2`);
+		assert.equal(frame().at(-1)!.trim(), `Cache 92% \uf4af  ${label} · ${count} run${count === 1 ? "" : "s"} · ${count * 5}s Tasks 2`);
 		assert.ok(screen!.getScreenLines().at(-1)!.includes(mark(fg)), label);
 		assert.doesNotMatch(frame().join("\n"), /Running reviews|Finished reviews/);
-		const total = frame().at(-1)!.indexOf("5s") + 1;
-		assert.match(await click(total), /Finished reviews\s+1[\s\S]*#1 .*5s/);
+		const total = frame().at(-1)!.indexOf(`${count * 5}s`) + 1;
+		assert.match(await click(total), new RegExp(`Finished reviews\\s+${count}[\\s\\S]*#${count} .*5s`));
 		statusBar.configure(ctx, { bottomBar: { short: true, total: false } });
 		const short = { clean: "✔", changes_required: "⚠ 1", incomplete: "Incomplete", failed: status === "failed" ? "✖" : "✖ Cancelled" };
-		assert.equal(frame().at(-1)!.trim(), `Cache 92% \uf4af  ${short[outcome]} · ×1 Tasks 2`);
+		assert.equal(frame().at(-1)!.trim(), `Cache 92% \uf4af  ${short[outcome]} · ×${count} Tasks 2`);
 		statusBar.configure(ctx, {});
 	}
 	const r: Result = { status: "completed", outcome: "clean", round: 1, scope: "full", model: "test", head: "1234", base: "0123",
 		rereview: false, summary: "", report: "", limits: [], findings: [] };
-	const prior = Array.from({ length: 12 }, (_, i) => ({ r: { ...r, round: i + 1 }, durationMs: 5000 }));
-	statusBar.start(ctx, cwd, prior)({ ...r, round: 13 }, 7000);
+	const prior = Array.from({ length: 12 }, (_, i) => ({ cwd, result: { ...r, round: i + 1 }, durationMs: 5000 }));
+	statusBar.restore(ctx, prior, {});
+	statusBar.start(ctx, cwd)({ ...r, round: 13 }, 7000);
 	statusBar.configure(ctx, { bottomBar: { short: true } });
 	const shortTime = frame().at(-1)!.indexOf("1:07") + 1;
 	assert.match(await click(shortTime), /Finished reviews\s+13\s+↕/);
