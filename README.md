@@ -149,6 +149,26 @@ The model picker works like Pi's `/model`: it opens on your scoped models, Tab s
 
 Use a real provider/model available in Pi. Thinking levels: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (provider support varies). `fullRounds` accepts 1–100, `mediumLimit` 0–100. Nested usage is recorded in Pi.
 
+### Reviewer process and optional pi-context preset
+
+Each attempt runs the host’s bundled `pi --print` in a fresh process. Standalone reviews disable extension discovery, project context files, skills, prompt templates, MCP and built-in tools. Pi in the worker calls the provider, handles retries, runs the reviewer tools and saves its own transcript. The parent checkpoints findings, accounts for usage and handles Bash through the original permission hooks. The reviewer must submit a valid `finish_review`; text or a successful process exit alone never counts.
+
+The worker must be able to load the exact model, thinking level and credentials independently. It does not inherit session-only keys or provider registrations. A missing provider extension fails the review rather than silently routing to a built-in provider with the same name.
+
+**Optional presets:** With [Pi Context](https://github.com/kvidzibo/pi-context) 0.28.0+ enabled, open **/pi-review → Pi Context** and choose a preset such as **Bundled · Reviewer**. The row is hidden when the picker is unavailable. Pi Context saves the same assignment as **/pi-context → Presets → Agent assignments → pi-review**, not a copy in `review.json`. **Default** removes the reviewer override and follows the model assignment, if any.
+
+Each attempt, including fallback, resolves the preset for its model and worktree. Without Pi Context or a matching preset, the reviewer stays standalone. No launcher command is needed. Remove `launchArgsCommand` from `review.json` if you tried the earlier preview.
+
+A filtered preset loads only its selected extensions alongside the reviewer. Other presets allow Pi’s normal extension discovery. Use trusted extensions only. If the plan fails or the worker cannot verify the same preset before the first model request, the review stops.
+
+For a provider-only preset like **Bundled · Reviewer**, list any extension-backed providers in `review.json` via **Edit raw JSON**. Use an absolute path to each enabled user extension. Pi-context selects the matching provider for each attempt. Built-in providers need no entry.
+
+```json
+{
+  "providerExtensions": ["claude-bridge=/absolute/path/to/pi-claude-bridge/index.ts"]
+}
+```
+
 ### Adaptive reviewer
 
 To start on Opus and conserve Claude quota when usage runs ahead of schedule, choose a **Claude Bridge Opus** reviewer and enable **/pi-review → Adaptive model**. This is off by default. It affects both manual and tool reviews, not your chat model. Example `review.json`:
@@ -176,7 +196,7 @@ The fallback model is off by default. Set it in `/pi-review` or use `fallbackMod
 By default, the fallback follows the `reviewer` thinking setting (omit `fallbackThinking` in JSON). Choose `session` to follow Pi’s active level instead, or pin a level such as `low`. Pi adjusts the requested level separately for each model.
 
 - On a recognized credit or quota error, or if the primary model is unavailable, pi-review switches immediately. With fallback enabled, it skips models that reported exhausted quota for the rest of this Pi session. Reload to try them again after topping up.
-- For temporary provider errors such as throttling or outages, pi-review retries the failed primary request using Pi’s `retry` settings before switching. Cancellation, Git errors, context overflow and invalid review output do not trigger a switch.
+- For temporary provider errors such as throttling or outages, Pi retries the failed request using the worker’s `retry` settings. This applies with or without a fallback and to the backup itself. Cancellation, Git errors, context overflow and invalid review output do not trigger a switch.
 - The backup starts **one fresh review** of the same pinned commits in the same round. It gets its own transcript and must inspect the diff itself. Only its findings count toward the verdict. Any interrupted findings stay in local history. The card and report show the switch; the result’s `model` names the final reviewer. If both fail, the result reports both errors.
 
 Both attempts can incur charges. Only configure a fallback provider you trust with the same review data and tool access, including Bash if enabled.
@@ -224,7 +244,7 @@ For a regular conversation comment instead, use `gh pr comment 123 --body-file "
 
 ## Development and releases
 
-Run `npm ci --ignore-scripts`, `npm test` and `npm pack --dry-run`. Tests use temporary repositories, an isolated Pi loader and a scripted provider; no live model requests. The tarball contains the extension, optional icon font, manifest, licenses and docs, with Pi libraries supplied by the host.
+Run `npm ci --ignore-scripts`, `npm test` and `npm pack --dry-run`. Tests use temporary repositories, isolated Pi processes and a scripted loopback provider; no live model requests. The tarball contains the extension, optional icon font, manifest, licenses and docs, with Pi libraries supplied by the host.
 
 The font uses [Octicons](https://github.com/primer/octicons)' `code-review-16.svg` from `@primer/octicons` 19.44.0 ([MIT](fonts/LICENSE-Octicons.txt)). Rebuild it with `uv run --with fonttools==4.69.1 fonts/build.py`. No Python dependency is needed at runtime.
 

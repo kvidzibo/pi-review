@@ -1,0 +1,254 @@
+import { StringEnum, type validateToolArguments, type AssistantMessage, type Tool, type ToolCall } from "@earendil-works/pi-ai";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Type } from "typebox";
+import { shortThrottle } from "./fallback.ts";
+import { runCode } from "./codemode.ts";
+import { gitInspector, grep, inspectionLimit, listTree, readBlob } from "./git.ts";
+import { issue, text, type Issue } from "./schema.ts";
+import type { Reviewer } from "./review.ts";
+
+const side = Type.Optional(StringEnum(["head", "base"] as const));
+const path = Type.Optional(text(1024));
+const strict = { additionalProperties: false };
+const reportFields = { summary: text(), limits: Type.Array(text(512), { maxItems: 20 }), blocked: Type.Optional(Type.Boolean()) };
+
+function invalidLocation({ file, line }: { file?: string; line?: number }) {
+	return (line && !file) || file?.split("/").some(s => !s || s === ".." || s === ".");
+}
+
+const reads: Tool[] = [
+	{ name: "read_file", description: "Read up to 200 lines of a committed text file, default head.",
+		parameters: Type.Object({ path: text(1024), start: Type.Optional(Type.Integer({ minimum: 1 })), side }, strict) },
+	{ name: "grep", description: "Search committed text by POSIX extended regex or literal substring (literal: true). Optional repository-relative file or directory path. Default head.",
+		parameters: Type.Object({ pattern: text(256), path, literal: Type.Optional(Type.Boolean()), ignoreCase: Type.Optional(Type.Boolean()), side }, strict) },
+	{ name: "find", description: "Find committed files recursively by basename glob (*.ts) or path glob (src/**/*.ts) relative to path. Default repository root, head. Match leading dots explicitly. No braces or extglobs; at most four stars.",
+		parameters: Type.Object({ pattern: text(256), path, side }, strict) },
+	{ name: "ls", description: "List immediate committed entries, directories end in /. Default repository root, head.",
+		parameters: Type.Object({ path, side }, strict) },
+];
+
+const direct: Tool[] = [
+	{ name: "git", description: "Pinned range. changes: list changed paths and status. diff: patch with optional context lines (default 3). Both accept optional path and page (default 1). log: commit subjects, optional path. blame: path required, up to 200 head lines from start (default 1); blank hashes mark boundaries.",
+		parameters: Type.Object({ operation: StringEnum(["changes", "diff", "log", "blame"] as const), path,
+			page: Type.Optional(Type.Integer({ minimum: 1, maximum: 2147483647 })),
+			context: Type.Optional(Type.Integer({ minimum: 0, maximum: 200 })),
+			start: Type.Optional(Type.Integer({ minimum: 1, maximum: 2147483647 })) }, strict) },
+	{ name: "log_an_issue", description: "Record a confirmed defect. Only include retryId when correcting that specific rejected finding.",
+		parameters: Type.Object({ ...issue.properties, retryId: Type.Optional(Type.Integer({ minimum: 1 })) }, strict) },
+	{ name: "finish_review", description: "Complete the review. Call alone. Include skippedDiffReason only if diffs remain. Use limits for other gaps, otherwise [].",
+		parameters: Type.Object({ ...reportFields, skippedDiffReason: Type.Optional(text(512)) }, strict) },
+];
+
+const bashTool: Tool = {
+	name: "bash", description: "Inspect the live worktree. 15s timeout; returns the last 16,000 characters.",
+	parameters: Type.Object({ command: text() }, strict),
+};
+
+function diffProgress(remaining: Set<string>) {
+	// Keep names usable as literal Git paths without repeating a large listing on every page.
+	const sample: string[] = [];
+	let budget = 600;
+	for (const path of remaining) {
+		const name = JSON.stringify(path);
+		if (name.length > budget) break;
+		sample.push(name);
+		budget -= name.length;
+		if (sample.length === 5) break;
+	}
+	return `Paths needing a complete git diff: ${remaining.size}` +
+		(sample.length ? ` [${sample.join(",")}]` : "") + (remaining.size > sample.length ? " …" : "");
+}
+
+export type Event = { type: "ready" | "started" | "call" } | { type: "failure"; error: string }
+	| { type: "pace"; headers: Record<string, string> }
+	| { type: "bash"; command: string; id: number } | { type: "finding"; finding: Issue }
+	| { type: "answer"; message: AssistantMessage } | { type: "report"; report: Awaited<ReturnType<Reviewer>> };
+
+function send(event: Event) { process.send!(event); }
+function result(text: string, terminate = false) {
+	return { content: [{ type: "text" as const, text }], details: {}, terminate };
+}
+
+export function reviewTools(bash: boolean) {
+	const inspections = bash ? [...reads, bashTool] : reads;
+	const tools: Tool[] = [...inspections, ...direct, {
+		name: "codemode",
+		description: `Run async JavaScript in a fresh sandbox. Batch up to 16 reads with await tools.<name>(args) (${inspections.map(t => t.name).join(", ")}); returns text, throws on failure. Use text(value) or return. Call git and reporting tools directly.`,
+		parameters: Type.Object({ code: text(inspectionLimit) }, strict),
+	}];
+	return { inspections, tools };
+}
+
+export default async function worker(pi: ExtensionAPI) {
+	if (!process.send || !process.env.PI_REVIEW_WORKER) throw new Error("Expected review worker.");
+	process.once("disconnect", () => process.exit(1));
+	const { base, head, model, thinking, bash, provider } = JSON.parse(process.env.PI_REVIEW_WORKER);
+	const cwd = process.cwd();
+	const inspection = await gitInspector(cwd, base, head).catch(error => {
+		send({ type: "failure", error: error.message });
+	});
+	if (!inspection) return;
+	const { inspect, remaining } = inspection;
+	const { inspections, tools } = reviewTools(bash);
+	const pending = new Set<number>();
+	let nextRetry = 1, corrections = 0, turns = 0, sequence = 0;
+	let calls: ToolCall[] = [];
+	let report: Awaited<ReturnType<Reviewer>> | undefined;
+
+	// Only Bash crosses the process boundary for execution, including parallel
+	// calls from Codemode. The parent retains its original Pi permission hooks.
+	const jobs = new Map<number, (value: string | PromiseLike<string>) => void>();
+	process.on("message", ({ id, output, isError }) => {
+		const callback = jobs.get(id);
+		jobs.delete(id);
+		callback?.(isError ? Promise.reject(new Error(output)) : output);
+	});
+	async function read(name: string, args: ReturnType<typeof validateToolArguments>, signal: AbortSignal) {
+		signal.throwIfAborted();
+		const sha = args.side === "base" ? base : head;
+		switch (name) {
+			case "read_file": return readBlob(cwd, sha, args.path, args.start ?? 1);
+			case "grep": return grep(cwd, sha, args);
+			case "find": return listTree(cwd, sha, args.path, args.pattern);
+			case "ls": return listTree(cwd, sha, args.path);
+			case "bash": return new Promise<string>(resolve => {
+				const id = ++sequence;
+				jobs.set(id, resolve);
+				send({ type: "bash", command: args.command, id });
+			});
+			default: throw new Error("Unknown tool.");
+		}
+	}
+
+	for (const tool of tools) {
+		const { name } = tool;
+		pi.registerTool({ ...tool, label: name, exposure: "model-only", executionMode: "sequential",
+			async execute(_id, args: ReturnType<typeof validateToolArguments>, signal = new AbortController().signal) {
+				if (name === "log_an_issue") {
+					const { retryId, ...finding } = args;
+					if (retryId !== undefined && !pending.has(retryId)) throw new Error("Unknown retryId.");
+					if (invalidLocation(finding)) throw new Error("Use a repository-relative file with line, or omit both.");
+					send({ type: "finding", finding: finding as Issue });
+					if (retryId !== undefined) pending.delete(retryId);
+					return result("Logged");
+				}
+				if (name === "finish_review") {
+					if (calls.length !== 1) throw new Error("Call finish_review alone.");
+					if (pending.size) throw new Error(`Correct log_an_issue for each pending retryId before finishing: ${[...pending].join(", ")}`);
+					if (remaining.size && !args.skippedDiffReason) {
+						throw new Error(`Missing complete git diff. Read the remaining diffs or explain why in skippedDiffReason. ${diffProgress(remaining)}`);
+					}
+					if (!remaining.size && args.skippedDiffReason) throw new Error("All diffs delivered. Omit skippedDiffReason.");
+					if (remaining.size || args.limits.length) {
+						if (args.blocked === undefined) throw new Error("Set blocked: true for missing sources or other gaps needing intervention, false for transient gaps only.");
+					} else if (args.blocked) throw new Error("Explain the blocker in limits or omit blocked.");
+					const limits = args.skippedDiffReason
+						? [`${diffProgress(remaining)}. Reason: ${args.skippedDiffReason}`, ...args.limits] : args.limits;
+					report = { summary: args.summary, limits, blocked: args.blocked };
+					return result("Review submitted.", true);
+				}
+				if (name === "codemode") {
+					const { output, isError } = await runCode(args.code, inspections, read, signal);
+					if (isError) throw new Error(output);
+					return result(output);
+				}
+				if (name === "git") {
+					if (args.operation === "blame" && !args.path) throw new Error("Supply a repository-relative path for blame.");
+					if (args.page !== undefined && !["changes", "diff"].includes(args.operation)) throw new Error("Only changes and diff accept page.");
+					if (args.context !== undefined && args.operation !== "diff") throw new Error("Only diff accepts context.");
+					if (args.start !== undefined && args.operation !== "blame") throw new Error("Only blame accepts start.");
+				}
+				try {
+					let output = name === "git" ? await inspect(args) : await read(name, args, signal);
+					if (output.length > inspectionLimit && name !== "bash") output = output.slice(0, inspectionLimit) + "\n[Truncated. Narrow path or pattern, or request later lines.]";
+					if (name === "git" && args.operation === "diff") output += `\n[${diffProgress(remaining)}]`;
+					return result(output);
+				} catch (error) {
+					if (name === "bash") throw error;
+					throw new Error("Read failed. Check path, pattern, revision side or result size; disclose material gaps.");
+				}
+			},
+		});
+	}
+
+	// Stop before auth or a provider request, even when the parent has not
+	// received the failure yet.
+	function rejectInput(error: string) {
+		send({ type: "failure", error });
+		return { action: "handled" as const };
+	}
+	const expected = process.env.PI_CONTEXT_FINGERPRINT;
+	pi.on("input", (_, ctx) => {
+		if (expected) {
+			let active: string | undefined;
+			pi.events.emit("pi-context:active-v1", { reply(id: string) { active = id; } });
+			if (active !== expected) return rejectInput("pi-context preset changed or did not load. Check /pi-context.");
+		}
+		if (provider && !ctx.modelRegistry.getRegisteredProviderIds().includes(provider)) {
+			return rejectInput(`Enable the ${provider} provider extension in the reviewer preset.`);
+		}
+		if (!ctx.model || ctx.model.provider + "/" + ctx.model.id !== model || ctx.thinkingLevel !== thinking) {
+			return rejectInput("Review model or thinking level unavailable in worker: " + model);
+		}
+		const active = pi.getActiveTools();
+		if (tools.length !== active.length || tools.some(t => !active.includes(t.name))) {
+			return rejectInput("Unexpected review worker tools: " + active.join(", "));
+		}
+	});
+	pi.on("agent_start", () => send({ type: "started" }));
+	pi.on("after_provider_response", ({ headers }, ctx) => {
+		if (ctx.model?.provider !== "claude-bridge") return;
+		// Only pass pacing inputs to the parent, never unrelated provider headers.
+		const usage = Object.entries(headers).filter(([key]) => /^anthropic-ratelimit-unified-(5h|7d)-(utilization|reset)$/.test(key));
+		if (usage.length) send({ type: "pace", headers: Object.fromEntries(usage) });
+	});
+	pi.on("message_end", ({ message }) => {
+		// Pi validates the schema before execute. Tag every rejected finding,
+		// including malformed calls, in the result seen by the next turn.
+		if (message.role === "toolResult" && message.isError) {
+			if ((message.durationMs === undefined || message.toolName === "finish_review" || message.toolName === "log_an_issue")
+				&& ++corrections > 5) send({ type: "failure", error: "Reviewer exceeded the tool correction limit." });
+			if (message.toolName !== "log_an_issue") return;
+			const raw = calls.find(call => call.id === message.toolCallId)?.arguments?.retryId;
+			const id = typeof raw === "string" ? Number(raw) : raw;
+			const retryId = typeof id === "number" && pending.has(id) ? id : nextRetry++;
+			pending.add(retryId);
+			const error = message.content[0];
+			const detail = error?.type === "text" ? error.text.split("Received arguments:")[0].slice(0, 800) : "Invalid issue.";
+			const text = `Resubmit this finding with retryId: ${retryId}. Correct the error: ${detail}`;
+			return { message: { ...message, content: [{ type: "text", text }] } };
+		}
+		if (message.role !== "assistant") return;
+		// Pi normally treats "quota exceeded" and "billing" as permanent.
+		// A per-minute or per-second throttle still needs native turn retries.
+		if (message.stopReason === "error" && message.errorMessage && shortThrottle(message.errorMessage)) {
+			return { message: { ...message, errorMessage: "429 rate limit: short-window throttle" } };
+		}
+		// Account completed responses before any tools can fail or be cancelled.
+		if (message.stopReason !== "error") send({ type: "answer", message: { ...message, content: [] } });
+		calls = message.content.filter(c => c.type === "toolCall");
+		if (message.stopReason === "length") send({ type: "failure", error: "Reviewer stopped: length" });
+	});
+	pi.on("turn_end", ({ message, toolResults }) => {
+		if (message.role !== "assistant") return;
+		// Provider failures have no tools. Let Pi persist them before a hard limit
+		// can stop this worker and start the fallback.
+		if (message.stopReason === "error") return send({ type: "answer", message: { ...message, content: [] } });
+		if (report && toolResults.length === 1 && toolResults[0].toolName === "finish_review" && !toolResults[0].isError) {
+			send({ type: "report", report });
+		} else if (++turns >= 60 && calls.length) {
+			send({ type: "failure", error: "Reviewer reached the 60-turn limit." });
+		}
+		report = undefined;
+	});
+	pi.on("tool_execution_start", () => send({ type: "call" }));
+	pi.on("session_before_compact", () => ({ cancel: true }));
+	pi.on("session_shutdown", ({ reason }) => {
+		if (reason !== "quit") return;
+		process.channel?.unref();
+		// Let Pi finish disposal and credential writes. Print mode otherwise waits
+		// forever if a provider or preset leaves a referenced watcher behind.
+		setTimeout(() => process.exit(), 5_000).unref();
+	});
+	send({ type: "ready" });
+}

@@ -83,6 +83,7 @@ export const thinkingLevels = ["off", "minimal", "low", "medium", "high", "xhigh
 export const summaryModes = ["compact", "detailed", "issues", "off"] as const;
 export const adaptiveDefaults = { enabled: false, switchAt: 15, returnAt: 5 };
 export const settingsSchema = Type.Object({
+	providerExtensions: Type.Optional(Type.Array(Type.String({ pattern: "^[^=/\\s]+=.+$" }))),
 	adaptive: Type.Optional(Type.Refine(Type.Object({
 		enabled: Type.Boolean(),
 		switchAt: Type.Integer({ minimum: 1, maximum: 100 }),

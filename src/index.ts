@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Container, Text } from "@earendil-works/pi-tui";
 import { Value } from "typebox/value";
 import { AdaptiveReviewer } from "./adaptive.ts";
@@ -15,7 +15,7 @@ import { historyNotice, notice, reviewNotice, showRecap, taskSummary, type Revie
 export { parseSettings } from "./settings.ts";
 
 export default function piReview(pi: ExtensionAPI) {
-	if (process.env.PI_DELEGATE_CHILD === "1" || process.env.PI_REVIEW_WRAPPER_ACTIVE === "1") return;
+	if (process.env.PI_REVIEW_WORKER || process.env.PI_DELEGATE_CHILD === "1" || process.env.PI_REVIEW_WRAPPER_ACTIVE === "1") return;
 	const config = join(getAgentDir(), "review.json");
 	const active = new Map<string, { controller: AbortController; checkpoint: () => void }>();
 	const exhausted = new Set<string>();
@@ -24,7 +24,7 @@ export default function piReview(pi: ExtensionAPI) {
 		if (ctx.model?.provider === "claude-bridge") adaptive.observe(event);
 	});
 	const status = new ReviewStatus();
-	const settingsMenu = (ctx: ExtensionContext) => openSettings(ctx, config, settings => status.configure(ctx, settings));
+	const settingsMenu = (ctx: ExtensionCommandContext) => openSettings(ctx, config, settings => status.configure(ctx, settings), pi.events);
 	const lifetime = new AbortController();
 	const pending = new Map<string, ReviewGroup>();
 	let latest: ReviewGroup[] = [];
@@ -74,12 +74,12 @@ export default function piReview(pi: ExtensionAPI) {
 		lifetime.signal.throwIfAborted();
 		if (active.has(tree.dir)) throw new Error("Review already in progress in this worktree.");
 		let toolCalls = 0;
-		const { reviewer, model, thinking, pace } = createReviewer(ctx, settings, tree.sessionCwd, message => {
+		const { reviewer, model, thinking, pace } = createReviewer(pi.events, ctx, settings, tree.sessionCwd, message => {
 			pi.appendUsage({ kind: "review", model: message.model, provider: message.provider, usage: message.usage });
 		}, () => {
 			toolCalls++;
 			refresh();
-		}, exhausted, adaptive, settings.fallbackModel ? pi.getSettings().retry : undefined, tool?.bash);
+		}, exhausted, adaptive, tool?.bash);
 		const controller = new AbortController();
 		const cancel = AbortSignal.any([lifetime.signal, controller.signal, ...(signal ? [signal] : [])]);
 		// Count attempts in this task, not completed passes against the current Git base.

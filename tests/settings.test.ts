@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { stripVTControlCharacters } from "node:util";
-import { initTheme, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { createEventBus, initTheme, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getKeybindings, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { worktree } from "../src/git.ts";
 import { save } from "../src/history.ts";
@@ -19,6 +19,7 @@ function setup(t: TestContext, models = [{ provider: "one", id: "reviewer" }, { 
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	const path = join(dir, "review.json");
 	initTheme("system");
+	const events = createEventBus();
 	const screens: string[] = [], errors: string[] = [], saved: Settings[] = [];
 	const theme = { appearance: "dark", bg: (_: string, text: string) => text, fg: (_: string, text: string) => text, bold: (text: string) => text, style: (text: string) => text };
 	type Factory = (tui: { terminal: { rows: number }; requestRender(): void }, palette: typeof theme, keys: ReturnType<typeof getKeybindings>, done: (value: unknown) => void) => Component;
@@ -58,11 +59,11 @@ function setup(t: TestContext, models = [{ provider: "one", id: "reviewer" }, { 
 			try { return drive(factory); }
 			catch (error) { failure = error; throw error; }
 		};
-		await openSettings(ctx, path, settings => saved.push(settings));
+		await openSettings(ctx, path, settings => saved.push(settings), events);
 		if (failure) throw failure;
 		assert.deepEqual(dialogs, [], errors.join("\n"));
 	}
-	return { dir, path, ui, run, screens, errors, saved, read: () => readSettings(path) };
+	return { dir, path, ctx, events, ui, run, screens, errors, saved, read: () => readSettings(path) };
 }
 
 test("unavailable review history leaves the settings menu open", async t => {
@@ -161,6 +162,29 @@ test("fallbackModel is optional and requires a provider/model identity", () => {
 	for (const fallbackModel of ["", "Off", "reviewer", "/reviewer", "local/", "local/team reviewer", "local team/reviewer", null, 12]) {
 		assert.throws(() => parseSettings(JSON.stringify({ fallbackModel })), /fallbackModel \(provider\/id\)/);
 	}
+});
+
+test("Pi Context appears after fallback only when available and retries a failed edit without saving", async t => {
+	const { path, ctx, events, run, screens, errors } = setup(t);
+	await run([esc]);
+	assert.doesNotMatch(screens[0], /Pi Context/);
+
+	const requests: unknown[] = [];
+	events.on("pi-context:assignment-v1", (data: any) => {
+		const { reply, ...params } = data;
+		requests.push(params);
+		reply(requests.length === 2 ? Promise.reject(new Error("Picker failed")) : Promise.resolve(params.edit ? "Focused" : "Default"));
+	});
+	await run([down, down, down, enter], [enter], [esc]);
+	assert.deepEqual(requests, [false, true, true].map(edit => ({ role: "pi-review", ctx, edit })));
+	assert.match(screens.at(-6)!, /→ Reviewer model & thinking/);
+	assert.match(screens.at(-5)!, /→ Adaptive model/);
+	assert.match(screens.at(-4)!, /→ Fallback model & thinking/);
+	assert.match(screens.at(-3)!, /→ Pi Context\s+Default/);
+	assert.deepEqual(errors, ["Picker failed"]);
+	assert.match(screens.at(-2)!, /→ Pi Context\s+Default/);
+	assert.match(screens.at(-1)!, /→ Pi Context\s+Focused/);
+	assert.ok(!existsSync(path));
 });
 
 test("fallback thinking accepts session or a valid thinking level", () => {
