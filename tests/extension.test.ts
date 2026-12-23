@@ -456,7 +456,10 @@ test("Bash only lets the reviewer fetch pinned changes without injected diffs an
 	const context = transcripts.at(-2)!;
 	assert.deepEqual(context.tools?.map(tool => tool.name), ["bash"]);
 	assert.doesNotMatch(context.systemPrompt!, /finish_review|log_an_issue|No shell/);
-	assert.match(context.systemPrompt!, /git diff/);
+	assert.match(context.systemPrompt!, /git diff --stat/);
+	assert.match(context.systemPrompt!, /split.*by path or line range/);
+	assert.match(context.systemPrompt!, /separate Bash calls from contextual reads/);
+	assert.match(context.systemPrompt!, /Recover truncated output.*or report.*in limits/);
 	assert.equal(transcripts[0].messages.length, 1);
 	const users = context.messages.filter(m => m.role === "user");
 	assert.equal(users.length, 1);
