@@ -3,8 +3,7 @@ import { join } from "node:path";
 import { DynamicBorder, ExtensionInputComponent, getSelectListTheme, getSettingsListTheme, ModelSelectorComponent, type EventBus, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Container, SelectList, SettingsList, Spacer, Text, truncateToWidth, type KeybindingsManager, type SelectItem } from "@earendil-works/pi-tui";
 import { Value } from "typebox/value";
-import { isOpus } from "./adaptive.ts";
-import { editAdaptive } from "./adaptive-settings.ts";
+import { adaptiveModels, editAdaptive, type AdaptiveChoice } from "./adaptive-settings.ts";
 import { editBottomBar } from "./bottom-bar.ts";
 import { reviewCard } from "./card.ts";
 import { worktree } from "./git.ts";
@@ -21,7 +20,7 @@ export function parseSettings(raw: string): Settings {
 	}
 	const settings = { ...defaults, ...current };
 	if (!Value.Check(settingsSchema, settings)) {
-		throw new Error("Invalid review.json. Expected optional model and fallbackModel (provider/id), providerExtensions (PROVIDER=PATH strings), thinking, fallbackThinking, fullRounds (1–100), mediumLimit (0–100), taskSummary (compact, detailed, issues, off), adaptive (enabled boolean, integer points 0 ≤ returnAt < switchAt ≤ 100), statusIcon (boolean), bottomBar (short, round, elapsed, findings, result, runs, total as booleans).");
+		throw new Error("Invalid review.json. Expected optional model and fallbackModel (provider/id), providerExtensions (PROVIDER=PATH strings), thinking, fallbackThinking, fullRounds (1–100), mediumLimit (0–100), taskSummary (compact, detailed, issues, off), adaptive (enabled boolean, optional savingModel claude-bridge/id, integer points 0 ≤ returnAt < switchAt ≤ 100), statusIcon (boolean), bottomBar (short, round, elapsed, findings, result, runs, total as booleans).");
 	}
 	return settings;
 }
@@ -61,12 +60,6 @@ function modelLabel(ctx: ExtensionContext, model?: string) {
 	return model ? plain(model) : `session (${sessionModel(ctx)})`;
 }
 
-function adaptiveReviewer(ctx: ExtensionContext, model?: string) {
-	const supported = isOpus(model ?? sessionModel(ctx));
-	const primary = modelLabel(ctx, model).replace(/^claude-bridge\/claude-opus-(\d+)-(\d+)$/, "Opus $1.$2");
-	return { primary, supported };
-}
-
 const summaryLabels = { compact: "Compact", detailed: "Detailed", issues: "Only when issues remain", off: "Off" };
 
 function menu(ctx: ExtensionContext, settings: Settings, selected: string, preset?: string) {
@@ -76,11 +69,12 @@ function menu(ctx: ExtensionContext, settings: Settings, selected: string, prese
 	// Single-value rows act as buttons: open the dialog before changing the stored value.
 	const row = (id: string, label: string, currentValue: string, description: string) =>
 		({ id, label, currentValue, description, values: [currentValue] });
+	const pair = adaptiveModels(settings, sessionModel(ctx));
 	const adaptive = !settings.adaptive?.enabled ? "Off"
-		: adaptiveReviewer(ctx, model).supported ? "On · Opus → Sonnet" : "On · inactive (requires Claude Bridge Opus)";
+		: pair.supported ? `On · ${pair.primary} → ${pair.saving}` : "On · inactive";
 	const items = [
 		row("model", "Reviewer model & thinking", `${modelLabel(ctx, model)} · ${thinking ?? session}`, "Choose the reviewer model, then its thinking level."),
-		row("adaptive", "Adaptive model", adaptive, "Use Sonnet when quota runs ahead of schedule. Adjust switching thresholds."),
+		row("adaptive", "Adaptive model", adaptive, "Choose two Claude Bridge models and set when to switch based on quota usage."),
 		row("fallbackModel", "Fallback model & thinking", fallbackModel ? `${plain(fallbackModel)} · ${backupLevel}` : "Off",
 			"Restart once with this model on quota or availability errors. Its provider receives review data."),
 		...(preset === undefined ? [] : [row("context", "Pi Context", plain(preset),
@@ -119,28 +113,32 @@ function hintLine(keys: KeybindingsManager) {
 	return `  ${keys.getKeys("tui.select.confirm").join("/")} to select · ${keys.getKeys("tui.select.cancel").join("/")} to go back`;
 }
 
-function pickModel(ctx: ExtensionContext, key: "model" | "fallbackModel", current?: string) {
+function pickModel(ctx: ExtensionContext, key: "model" | "fallbackModel" | AdaptiveChoice, current?: string) {
 	const registry = ctx.modelRegistry;
 	const name = ({ provider, id }: PickerModel) => `${provider}/${id}`;
 	// review.json splits at the first slash. Only offer identities it can round-trip.
-	const savable = (model: PickerModel) => !model.provider.includes("/") && plain(name(model)) === name(model) &&
-		Value.Check(settingsSchema.properties[key], name(model));
+	const bridgeOnly = key === "primary" || key === "savingModel";
+	const savable = (model: PickerModel) => (!bridgeOnly || model.provider === "claude-bridge") &&
+		!model.provider.includes("/") && plain(name(model)) === name(model) && Value.Check(settingsSchema.properties.model, name(model));
 	// Extra rows for Pi's selector. It only reads their provider, id and name.
 	const row = (provider: string, id: string, label: string) => ({ provider, id, name: label }) as PickerModel;
-	const fallback = key === "fallbackModel";
-	const title = fallback ? "Fallback model" : "Reviewer model";
-	// The synthetic Off row uses a provider name that no savable model can have.
-	const unset = fallback ? row("review settings", "Off", "No fallback model") : row(sessionModel(ctx), "session", "Follow the session model");
+	const title = { model: "Reviewer model", fallbackModel: "Fallback model", primary: "Primary reviewer", savingModel: "Conserve quota with" }[key];
+	// The saving model always has a concrete default, never a session or Off row.
+	const unset = key === "savingModel" ? undefined : key === "fallbackModel"
+		? row("review settings", "Off", "No fallback model") : row(sessionModel(ctx), "session", "Follow the session model");
 	const slash = current?.indexOf("/") ?? -1;
-	const missing = current ? row(plain(current.slice(0, slash)), plain(current.slice(slash + 1)), "unavailable") : undefined;
+	const missing = current && (!bridgeOnly || current.startsWith("claude-bridge/"))
+		? row(plain(current.slice(0, slash)), plain(current.slice(slash + 1)), "unavailable") : undefined;
 	const available = () => registry.getAvailable().filter(savable);
 	const pinned = current ? available().find(model => name(model) === current) ?? missing : unset;
 	const offered = new Set(available().map(name));
 	const scoped = ctx.scopedModels.filter(({ model }) => offered.has(name(model)));
+	// Don't open a Bridge picker with only the session row when the scope has no Bridge models.
+	if (unset && (bridgeOnly ? scoped.length : ctx.scopedModels.length)) scoped.unshift({ model: unset });
 	const runtime = {
 		getAvailableSnapshot() {
 			const models = available();
-			return [unset, ...models, ...(missing && !models.some(model => name(model) === current) ? [missing] : [])];
+			return [...(unset ? [unset] : []), ...models, ...(missing && !models.some(model => name(model) === current) ? [missing] : [])];
 		},
 		getModel(provider: string, id: string) {
 			const model = registry.find(provider, id);
@@ -150,7 +148,7 @@ function pickModel(ctx: ExtensionContext, key: "model" | "fallbackModel", curren
 		refresh: (options: Parameters<typeof registry.refresh>[0]) => registry.refresh(options),
 	} as unknown as SelectorArgs[2];
 	return ctx.ui.custom<string | undefined>((tui, theme, keys, done) => {
-		const selector = new ModelSelectorComponent(tui, pinned, runtime, ctx.scopedModels.length ? [{ model: unset }, ...scoped] : [],
+		const selector = new ModelSelectorComponent(tui, pinned, runtime, scoped,
 			model => done(model === unset ? "" : model === missing ? current : name(model)), () => done(undefined),
 			undefined, undefined, unset);
 		// Pi opens on the scoped list. Show all when the saved model would be hidden. Its setter is private, and Tab can be rebound.
@@ -313,7 +311,7 @@ export async function openSettings(ctx: ExtensionContext, path: string, onSave?:
 				onSave?.(next);
 			};
 			if (key === "adaptive" && settings) {
-				await editAdaptive(ctx, settings, adaptiveReviewer(ctx, settings.model), save);
+				await editAdaptive(ctx, settings, sessionModel(ctx), pickModel, save);
 			} else if (key === "bottomBar" && settings) {
 				await editBottomBar(ctx, settings, save);
 			} else {

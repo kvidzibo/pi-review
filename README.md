@@ -171,23 +171,30 @@ For a provider-only preset like **Bundled · Reviewer**, list any extension-back
 
 ### Adaptive reviewer
 
-To start on Opus and conserve Claude quota when usage runs ahead of schedule, choose a **Claude Bridge Opus** reviewer and enable **/pi-review → Adaptive model**. This is off by default. It affects both manual and tool reviews, not your chat model. Example `review.json`:
+In **/pi-review → Adaptive model**, select **Primary reviewer** and **Conserve quota with**, then turn on **Automatic switching**. Choose two different Claude Bridge models. The primary is the same reviewer as in **Reviewer model & thinking** and can follow the session. Changing either model here keeps your thinking and error fallback settings.
+
+Switching is off by default. It affects manual and tool reviews, not your chat model. The quota-saving model defaults to Sonnet 5.6, including for existing settings without `adaptive.savingModel`. Example `review.json`:
 
 ```json
 {
   "model": "claude-bridge/claude-opus-5-6",
-  "adaptive": { "enabled": true, "switchAt": 15, "returnAt": 5 }
+  "adaptive": {
+    "enabled": true,
+    "savingModel": "claude-bridge/claude-sonnet-5-6",
+    "switchAt": 15,
+    "returnAt": 5
+  }
 }
 ```
 
 Pi Review compares the percentage used with the percentage of time elapsed in Claude’s five-hour and weekly windows. With the defaults:
 
-- If either window is at least **15 percentage points ahead**, the next review uses `claude-bridge/claude-sonnet-5-5`. For example, after one hour (20% of five hours), 35% used triggers Sonnet.
-- Return to Opus when **both** windows are at most **5 points ahead**. The gap prevents frequent switches. Use ←/→ to adjust whole points (`0 ≤ returnAt < switchAt ≤ 100`).
+- If either window is at least **15 percentage points ahead**, the next review uses the quota-saving model. For example, after one hour (20% of five hours), 35% used triggers the switch.
+- Return to the primary when **both** windows are at most **5 points ahead**. The gap prevents frequent switches. Use ←/→ to adjust whole points (`0 ≤ returnAt < switchAt ≤ 100`).
 
-The running card and live details show the readings used for that decision. Pi Review observes Claude Bridge usage headers from chat and review responses in this Pi session only. It doesn't poll Claude. Readings can arrive late; each expires at its reset or 30 minutes after receipt, whichever comes first. With no fresh readings (including at startup or after reload), or if Sonnet isn't registered, it uses the configured reviewer. One fresh window can trigger Sonnet; while only one is available, a return requires the other reading too.
+The running card and live details show the readings used for that decision. Pi Review observes Claude Bridge usage headers from chat and review responses in this Pi session only. It doesn't poll Claude. Readings can arrive late; each expires at its reset or 30 minutes after receipt, whichever comes first. With no fresh readings (including at startup or after reload), or if the saving model isn't registered, Pi Review uses the primary. One fresh window can trigger a switch; while only one is available, a return requires the other reading too.
 
-Pacing never changes an in-progress review. Sonnet uses the reviewer’s thinking setting and shares Claude quota. Keep a separate [fallback reviewer](#fallback-reviewer) for actual quota or availability errors. If Sonnet 5.5 is itself the configured fallback, conserving quota reverses the order: Sonnet goes first, with Opus as backup. Thinking levels still follow the reviewer and fallback roles.
+Pacing never changes an in-progress review. Both models use the reviewer’s thinking setting and share Claude quota. Keep a separate [fallback reviewer](#fallback-reviewer) for actual quota or availability errors. If the saving model is also the configured fallback, conserving quota reverses the order: the saving model goes first, with the primary as backup. Thinking levels still follow the reviewer and fallback roles.
 
 ### Fallback reviewer
 

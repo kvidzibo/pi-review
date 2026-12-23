@@ -86,6 +86,7 @@ export const settingsSchema = Type.Object({
 	providerExtensions: Type.Optional(Type.Array(Type.String({ pattern: "^[^=/\\s]+=.+$" }))),
 	adaptive: Type.Optional(Type.Refine(Type.Object({
 		enabled: Type.Boolean(),
+		savingModel: Type.Optional(Type.String({ pattern: "^claude-bridge/\\S+$" })),
 		switchAt: Type.Integer({ minimum: 1, maximum: 100 }),
 		returnAt: Type.Integer({ minimum: 0, maximum: 99 }),
 	}, strict), value => value.returnAt < value.switchAt)),

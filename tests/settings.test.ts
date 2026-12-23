@@ -339,6 +339,7 @@ test("adaptive thresholds require a complete, strictly ordered pair of integer p
 		{ enabled: undefined }, { switchAt: undefined }, { returnAt: undefined }, { enabled: 1 },
 		{ switchAt: 5 }, { returnAt: 17 }, { returnAt: -1 }, { switchAt: 101 },
 		{ switchAt: 12.5 }, { returnAt: 1.5 }, { model: "other/model" },
+		{ savingModel: "other/model" }, { savingModel: "claude-bridge/" }, { savingModel: "claude-bridge/bad id" },
 	].map(change => ({ ...adaptiveDefaults, ...change }))]) {
 		assert.throws(() => parseSettings(JSON.stringify({ adaptive })), /adaptive/);
 	}
@@ -353,19 +354,46 @@ test("adaptive model saves each change independently of reviewer thinking and fa
 	await run(open, [esc], [esc]);
 	assert.match(screens.at(-1)!, /→ Adaptive model\s+Off/);
 	assert.equal(readFileSync(path, "utf8"), JSON.stringify(primary));
-	await run(open, [" ", down, "\x1b[C", down, "\x1b[D", esc], [esc]);
+	await run(open, [" ", down, down, down, "\x1b[C", down, "\x1b[D", esc], [esc]);
 	assert.deepEqual(saved.map(s => s.adaptive), [
 		{ enabled: true, switchAt: 15, returnAt: 5 },
 		{ enabled: true, switchAt: 16, returnAt: 5 },
 		{ enabled: true, switchAt: 16, returnAt: 4 },
 	]);
-	assert.match(screens.at(-1)!, /→ Adaptive model\s+On · Opus → Sonnet/);
+	assert.match(screens.at(-1)!, /→ Adaptive model\s+On · Opus 5\.6 → Sonnet 5\.6/);
 	assert.match(screens.at(-2)!, /Primary reviewer\s+Opus 5\.6/);
-	assert.match(screens.at(-2)!, /Conserve quota with\s+Sonnet 5\.5/);
+	assert.match(screens.at(-2)!, /Conserve quota with\s+Sonnet 5\.6/);
 	assert.match(screens.at(-2)!, /Switch at 36% used\. Return at 24% or less/);
 	assert.deepEqual(read(), { ...primary, adaptive: { enabled: true, switchAt: 16, returnAt: 4 } });
 	await run(open, [enter, esc], [esc]);
 	assert.deepEqual(read(), { ...primary, adaptive: { enabled: false, switchAt: 16, returnAt: 4 } });
+	assert.deepEqual(errors, []);
+});
+
+test("adaptive pickers change both models without losing thresholds, thinking or fallback", async t => {
+	const models = ["claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5"].map(id => ({ provider: "claude-bridge", id }));
+	const other = { provider: "other", id: "unrelated" };
+	const { path, run, read, screens, errors, saved } = setup(t, [...models, other], [other]);
+	const initial = { ...defaults, model: "claude-bridge/claude-opus-5-6", thinking: "low", fallbackModel: "other/unrelated",
+		adaptive: { enabled: true, switchAt: 12, returnAt: 4 } };
+	writeFileSync(path, JSON.stringify(initial));
+	const open = [down, enter];
+	await run(open, [down, enter], [esc], [down, enter], [esc], [esc], [esc]);
+	assert.deepEqual(saved, []);
+	assert.match(screens.at(-2)!, /→ Conserve quota with\s+Sonnet 5\.6/);
+	assert.doesNotMatch(screens.filter(s => s.includes("[claude-bridge]")).join("\n"), /unrelated/);
+
+	await run(open, [down, enter], [..."sonnet", enter], [down, enter], [..."haiku", enter], [down, "\x1b[C", esc], [esc]);
+	assert.ok(screens.some(s => s.includes("Inactive: choose two different Claude Bridge models")));
+	assert.match(screens.at(-1)!, /On · Sonnet 5\.6 → Haiku 5\.5/);
+	assert.deepEqual(read(), { ...initial, model: "claude-bridge/claude-sonnet-5-6",
+		adaptive: { ...initial.adaptive, savingModel: "claude-bridge/claude-haiku-5-5", switchAt: 13 } });
+	await run(open, [down, enter], [..."session", enter], [esc], [esc]);
+	assert.equal(read().model, undefined);
+	assert.equal(read().adaptive?.savingModel, "claude-bridge/claude-haiku-5-5");
+	// With no Bridge models in scope and no pin, the primary picker must still offer Bridge models.
+	await run(open, [down, enter], [..."opus", enter], [esc], [esc]);
+	assert.equal(read().model, initial.model);
 	assert.deepEqual(errors, []);
 });
 
@@ -375,11 +403,11 @@ test("adaptive settings identify unsupported session reviewers and respect thres
 	for (const [switchAt, returnAt] of [[1, 0], [100, 99]]) {
 		const adaptive = { enabled: true, switchAt, returnAt };
 		writeFileSync(path, JSON.stringify({ adaptive }));
-		await run(open, [down, switchAt === 1 ? "\x1b[D" : "\x1b[C", down, "\x1b[C", esc], [esc]);
+		await run(open, [down, down, down, switchAt === 1 ? "\x1b[D" : "\x1b[C", down, "\x1b[C", esc], [esc]);
 		assert.deepEqual(read().adaptive, adaptive);
 		assert.match(screens.at(-1)!, /Adaptive model\s+On · inactive/);
 		assert.match(screens.at(-2)!, /Primary reviewer\s+session \(one\/active\)/);
-		assert.match(screens.at(-2)!, /Inactive: requires a claude-bridge\/claude-opus-/);
+		assert.match(screens.at(-2)!, /Inactive: choose two different Claude Bridge models/);
 	}
 	assert.match(screens.at(-2)!, /Switch at 100% used\. Return at 99% or less/);
 	assert.deepEqual(errors, []);

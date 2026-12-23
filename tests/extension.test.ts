@@ -429,7 +429,11 @@ async function mockProvider(t: TestContext, cwd: string, backupReasoning = false
 		fake: [{ id: "test", reasoning: true }],
 		one: [{ id: "main", reasoning: true }],
 		two: [{ id: "team/backup", reasoning: backupReasoning, thinkingLevelMap: { xhigh: "xhigh" } }],
-		"claude-bridge": [{ id: "claude-opus-5-6", reasoning: true }, { id: "claude-sonnet-5-5", reasoning: true }],
+		"claude-bridge": [
+			{ id: "claude-opus-5-6", reasoning: true }, { id: "custom", reasoning: true },
+			{ id: "team/saver", reasoning: true }, { id: "claude-sonnet-5-5", reasoning: true },
+			{ id: "claude-sonnet-5-6", reasoning: true },
+		],
 	};
 	const modelsPath = join(cwd, "models.json");
 	writeFileSync(modelsPath, JSON.stringify({ providers: Object.fromEntries(Object.entries(definitions).map(([provider, models]) => [provider, {
@@ -619,7 +623,7 @@ test("pi-context plan errors and missing or mismatched verification fail before 
 
 const adaptive = { enabled: true, switchAt: 15, returnAt: 5 };
 const opus = "claude-bridge/claude-opus-5-6";
-const sonnet = "claude-bridge/claude-sonnet-5-5";
+const sonnet = "claude-bridge/claude-sonnet-5-6";
 function usage(five: number) {
 	const now = Math.floor(Date.now() / 1000);
 	return {
@@ -658,14 +662,14 @@ test("review responses select the next reviewer, not a mid-review switch or a fa
 	assert.deepEqual(requested().slice(-2), [opus, opus]);
 	const path = join(cwd, "models.json");
 	const catalog = JSON.parse(readFileSync(path, "utf8"));
-	catalog.providers["claude-bridge"].models.pop(); // registered Opus, missing Sonnet
+	catalog.providers["claude-bridge"].models.pop(); // Sonnet 5.5 remains registered, but not 5.6
 	writeFileSync(path, JSON.stringify(catalog));
 	await ctx.modelRegistry.refresh();
 	headers.push(usage(.6));
 	answers.push(diff, finish, diff, finish);
 	await run();
 	assert.equal((await run()).details.model, opus);
-	assert.match(view(), /Sonnet unavailable/);
+	assert.match(view(), /Saving model unavailable/);
 });
 
 test("Bridge chat usage can pace the session reviewer; exhaustion still restarts on the configured backup", async t => {
@@ -687,21 +691,23 @@ test("Bridge chat usage can pace the session reviewer; exhaustion still restarts
 	assert.equal(updates.at(-1).details.pace, undefined);
 });
 
-test("promoting a Sonnet fallback preserves retries and uses Opus for the fresh attempt", async t => {
+test("a custom Bridge pair switches on usage and reverses the promoted backup on retry exhaustion", async t => {
 	const { config, answers, run, requests, requested, diff, finish, ctx, model, chatUsage, events } = await fallbackReview(t);
 	const launches: string[] = [];
 	onLaunch(events, async ({ model }) => { launches.push(model); return undefined; });
 	ctx.model = model("claude-bridge");
-	config({ adaptive, fallbackModel: sonnet, thinking: "low", fallbackThinking: "medium" });
+	const primary = "claude-bridge/custom";
+	const savingModel = "claude-bridge/team/saver";
+	config({ model: primary, adaptive: { ...adaptive, savingModel }, fallbackModel: savingModel, thinking: "low", fallbackThinking: "medium" });
 	await chatUsage(.6);
 	answers.push("503 Service unavailable", "502 Bad Gateway", diff, finish);
 	const result = (await run()).details;
 	assert.equal(result.outcome, "clean");
-	assert.equal(result.model, opus);
-	assert.equal(result.fallback.from, sonnet);
+	assert.equal(result.model, primary);
+	assert.equal(result.fallback.from, savingModel);
 	assert.equal(result.fallback.reason, "provider retries exhausted");
-	assert.deepEqual(launches, [sonnet, opus]);
-	assert.deepEqual(requested(), [sonnet, sonnet, opus, opus]);
+	assert.deepEqual(launches, [savingModel, primary]);
+	assert.deepEqual(requested(), [savingModel, savingModel, primary, primary]);
 	assert.deepEqual(requests.map(r => r.reasoning_effort), ["low", "low", "medium", "medium"]);
 });
 

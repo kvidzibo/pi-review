@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AdaptiveReviewer, sonnet } from "../src/adaptive.ts";
+import { AdaptiveReviewer, canAdapt, defaultSavingModel } from "../src/adaptive.ts";
 import { adaptiveDefaults } from "../src/schema.ts";
 
 const opus = "claude-bridge/claude-opus-5-6";
@@ -29,7 +29,23 @@ test("either window can switch; both must recover, including the exact threshold
 	assert.equal(check(0, 0).saving, false);
 });
 
-test("recompute elapsed time, honor custom thresholds, never adapt other reviewers", () => {
+test("adaptive pairs require distinct Claude Bridge models", () => {
+	const primary = "claude-bridge/custom";
+	const saver = "claude-bridge/team/saver";
+	assert.equal(defaultSavingModel, "claude-bridge/claude-sonnet-5-6");
+	assert.ok(canAdapt(primary));
+	assert.ok(canAdapt(primary, saver));
+	for (const name of ["other/model", "claude-bridge/", "claude-bridge/bad id", "saver"]) {
+		assert.equal(canAdapt(primary, name), false);
+		assert.equal(canAdapt(name, saver), false);
+	}
+	const tracker = new AdaptiveReviewer();
+	tracker.observe(readings(.6, .4), now);
+	assert.equal(tracker.decide({ ...config, savingModel: saver }, saver, now), undefined);
+	assert.equal(tracker.decide({ ...config, savingModel: saver }, primary, now)?.saving, true);
+});
+
+test("recompute elapsed time and honor custom thresholds and reviewer eligibility", () => {
 	const tracker = new AdaptiveReviewer();
 	tracker.observe(readings(.3, .41), now);
 	const custom = { enabled: true, switchAt: 10, returnAt: 2 };
@@ -37,7 +53,7 @@ test("recompute elapsed time, honor custom thresholds, never adapt other reviewe
 	assert.equal(tracker.decide(custom, opus, now)?.saving, true);
 	assert.equal(tracker.decide(custom, opus, now + 1439)?.saving, true);
 	assert.equal(tracker.decide(custom, opus, now + 1440)?.saving, false);
-	for (const name of [sonnet, "anthropic/claude-opus-5-6", "other/model"]) {
+	for (const name of [defaultSavingModel, "anthropic/claude-opus-5-6", "other/model"]) {
 		assert.equal(tracker.decide(custom, name, now), undefined);
 	}
 	assert.equal(tracker.decide(undefined, opus, now), undefined);
