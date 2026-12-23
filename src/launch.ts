@@ -1,4 +1,5 @@
 import type { ChildProcess } from "node:child_process";
+import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { aborted } from "node:util";
 import { getAgentDir, getPackageDir, type EventBus } from "@earendil-works/pi-coding-agent";
@@ -6,6 +7,11 @@ import { getAgentDir, getPackageDir, type EventBus } from "@earendil-works/pi-co
 interface Preset {
 	fingerprint: string;
 	extensions?: string[];
+}
+
+// Pi discovery can return a symlink while a mapping names its target.
+function real(path: string) {
+	try { return realpathSync(path); } catch { return path; }
 }
 
 export async function launchOptions(events: EventBus, model: string, cwd: string, signal: AbortSignal, providerExtensions?: string[]) {
@@ -41,7 +47,8 @@ export async function launchOptions(events: EventBus, model: string, cwd: string
 	if (!preset.extensions) return { args: [], env };
 	let extensions = preset.extensions;
 	const prefix = model.split("/")[0] + "=";
-	const missing = providerExtensions?.filter(entry => entry.startsWith(prefix) && !extensions.includes(entry.slice(prefix.length)));
+	const loaded = providerExtensions?.length ? extensions.map(real) : [];
+	const missing = providerExtensions?.filter(entry => entry.startsWith(prefix) && !loaded.includes(real(entry.slice(prefix.length))));
 	if (missing?.length) {
 		const filtered = await lookup(missing);
 		if (!filtered?.extensions || filtered.fingerprint !== preset.fingerprint) throw new Error("pi-context preset changed during launch.");

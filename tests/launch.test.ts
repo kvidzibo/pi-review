@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { resolve } from "node:path";
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { test } from "node:test";
 import { createEventBus } from "@earendil-works/pi-coding-agent";
 import { launchOptions, watchWorker } from "../src/launch.ts";
@@ -48,6 +50,19 @@ test("configured provider mappings do not interfere with Default or unfiltered p
 		const { args } = await launchOptions(events, model, cwd, new AbortController().signal, ["fixture=/unused"]);
 		assert.deepEqual(args, preset ? [] : ["--no-extensions"]);
 	}
+});
+
+test("a filtered preset already including the provider through a symlink needs no mappings", async t => {
+	const dir = mkdtempSync(join(tmpdir(), "pi-review-links-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const link = join(dir, "provider");
+	symlinkSync(cwd, link, "junction");
+	const events = createEventBus();
+	events.on("pi-context:launch-v1", (data: any) => data.reply(data.providerExtensions?.length
+		? Promise.reject(new Error("requires a provider-only preset"))
+		: Promise.resolve({ fingerprint: "normal", extensions: [join(link, "src/index.ts")] })));
+	const { args } = await launchOptions(events, model, cwd, new AbortController().signal, ["fixture=" + resolve("src/index.ts")]);
+	assert.deepEqual(args, ["--no-extensions", "-e", join(link, "src/index.ts")]);
 });
 
 test("authorizing a provider cannot silently change the selected preset", async () => {
