@@ -127,6 +127,19 @@ test("fuzzy label filtering survives a cancelled picker and Ctrl+U restores the 
 	assert.deepEqual(saved, []);
 });
 
+test("Enter prioritizes the best label over earlier thinking levels and aliases", async t => {
+	const { path, run, read, ui, screens } = setup(t);
+	writeFileSync(path, '{"thinking":"medium"}');
+	await run([..."medium", enter, "5", enter], [esc]);
+	assert.equal(read().mediumLimit, 5);
+	assert.match(screens.at(-1)!, /Reviewer model.*→ Medium finding limit/s);
+
+	ui.select = async (_title, choices) => choices[1];
+	await run([..."recap", enter], [esc]);
+	assert.equal(read().taskSummary, "detailed");
+	assert.match(screens.at(-1)!, /Review summary.*→ After-task recap/s);
+});
+
 test("clicking a numeric row starts inline editing on that row", async t => {
 	const { run, read, screens } = setup(t);
 	await run([{ click: "Medium finding limit" }, "7", enter], [esc]);

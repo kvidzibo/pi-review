@@ -21,11 +21,12 @@ export interface MenuChoice {
 
 function filter(items: MenuItem[], query: string) {
 	const term = query.toLowerCase().trim();
-	if (!term) return items;
-	// Keep groups together even when Pi ranks fuzzy matches out of order.
+	if (!term) return { list: items, index: 0 };
+	// Preserve group order, but select Pi’s best label match ahead of incidental value or alias matches.
 	const matches = fuzzyFilter(items, term, item => item.label + (item.thinking ? " & thinking" : ""));
-	return items.filter(item => matches.includes(item) || [item.value, item.aliases, item.group, item.thinking]
+	const list = items.filter(item => matches.includes(item) || [item.value, item.aliases, item.group, item.thinking]
 		.some(text => text?.toLowerCase().includes(term)));
+	return { list, index: Math.max(0, list.indexOf(matches[0])) };
 }
 
 function valueLines(item: MenuItem, width: number) {
@@ -78,7 +79,7 @@ export function settingsMenu(ctx: ExtensionContext, items: MenuItem[], previous?
 	return ctx.ui.custom<MenuChoice | undefined>((tui, theme, keys, done) => {
 		const muted = (text: string) => theme.fg("muted", text);
 		const search = new Input({ placeholder: "  Type to filter settings", placeholderStyle: muted });
-		let list = filter(items, previous?.query ?? "");
+		let { list } = filter(items, previous?.query ?? "");
 		// A value-based filter may stop matching after a save. Keep the edited row visible.
 		if (previous && list.some(item => item.id === previous.id)) search.setValue(previous.query);
 		else list = items;
@@ -95,8 +96,9 @@ export function settingsMenu(ctx: ExtensionContext, items: MenuItem[], previous?
 		};
 		function update() {
 			const selected = list[index];
-			list = filter(items, search.getValue());
-			index = search.getValue() ? 0 : Math.max(0, list.indexOf(selected));
+			const result = filter(items, search.getValue());
+			list = result.list;
+			index = search.getValue() ? result.index : Math.max(0, list.indexOf(selected));
 		}
 		function clear() {
 			search.setValue("");
