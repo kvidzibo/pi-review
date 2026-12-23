@@ -1,17 +1,50 @@
-import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionUIContext, Theme } from "@earendil-works/pi-coding-agent";
 import { Container, isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { duration, findingCount, toolCallCount, verdictLabel } from "./card.ts";
+import { duration, findingCount, findingRows, label, type ReviewDisplay, toolCallCount, verdict } from "./card.ts";
 import { plain } from "./history.ts";
-import type { Progress, Result } from "./schema.ts";
 
 export interface Entry {
 	cwd: string;
-	result: Progress | Omit<Result, "report">;
+	result: ReviewDisplay;
 	durationMs?: number;
 }
 
+function details({ cwd, result: r, durationMs }: Entry, theme: Theme, width: number) {
+	const muted = (text: string) => theme.fg("muted", text);
+	const wrap = (text: string, indent = 1) => {
+		const pad = " ".repeat(Math.min(indent, Math.max(0, width - 2)));
+		return wrapTextWithAnsi(text, Math.max(2, width - pad.length)).map(line => pad + line);
+	};
+	const lines: string[] = [];
+	const meta = [plain(r.head.slice(0, 10)), plain(r.model)];
+	if (r.thinking) meta.push("thinking: " + plain(r.thinking));
+	const indent = r.status === "running" ? 1 : String(r.round).length + 4;
+	if (r.status === "running") {
+		const title = label(theme) + " " + theme.style("● Running", { fg: "accent", bold: true });
+		const dot = muted(" · ");
+		const round = title + dot + muted("Round " + r.round + " · " + r.scope);
+		const stats = [plain(r.elapsed), toolCallCount(r.toolCalls), findingCount(r.count)].join(dot);
+		const line = round + dot + stats;
+		if (visibleWidth(line) < width) lines.push(" " + line);
+		else lines.push(...wrap(round), ...wrap(stats));
+	} else {
+		const time = duration(durationMs ?? 0);
+		const title = theme.fg("accent", "#" + r.round) + "  " + plain(cwd)
+			+ " · " + verdict(r, theme) + " · " + findingCount(r.findings.length);
+		const gap = width - visibleWidth(title) - time.length - 2;
+		if (gap > 0) lines.push(" " + title + " ".repeat(gap) + muted(time));
+		else lines.push(...wrap(title + " · " + muted(time)));
+		meta.splice(1, 0, r.scope);
+	}
+	lines.push(...wrap(muted(meta.join(" · ")), indent));
+	if (r.fallback) lines.push(...wrap(theme.fg("warning", "Fallback from " + plain(r.fallback.from) + ": " + plain(r.fallback.reason)), indent));
+	if (r.status === "running") lines.push(...wrap(muted(plain(cwd))));
+	for (const row of findingRows(r.findings ?? [], theme, width - indent)) lines.push(...wrap(row, indent));
+	return lines;
+}
+
 // Adapted from pi-child (see LICENSE-pi-child.txt). Keep the prompt usable and leave Escape to dialogs and autocomplete first.
-export function overview(ui: ExtensionUIContext, entries: () => Entry[]) {
+export function overview(ui: ExtensionUIContext, active: ReadonlySet<Entry>, getFinished: () => readonly Entry[]) {
 	const key = "pi-review-overview";
 	let open = false;
 	const close = () => {
@@ -25,6 +58,7 @@ export function overview(ui: ExtensionUIContext, entries: () => Entry[]) {
 			open = true;
 			ui.setWidget(key, tui => {
 				let offset = 0, maxOffset = 0;
+				let history: { width: number; entries: readonly Entry[]; count: number; lines: string[] } | undefined;
 				const unsubscribe = ui.onTerminalInput(data => {
 					if (isKeyRelease(data) || !matchesKey(data, "escape") || tui.hasOverlay()) return;
 					const slot = tui.children.at(-3);
@@ -36,7 +70,7 @@ export function overview(ui: ExtensionUIContext, entries: () => Entry[]) {
 					return { consume: true };
 				});
 				return {
-					invalidate() {},
+					invalidate() { history = undefined; },
 					dispose: unsubscribe,
 					handleMouse(event) {
 						if (event.type !== "wheel" || !event.wheelDelta || !maxOffset) return;
@@ -45,32 +79,32 @@ export function overview(ui: ExtensionUIContext, entries: () => Entry[]) {
 					},
 					render(width) {
 						const { theme } = ui;
-						const items = entries();
-						const title = items[0]?.result.status === "running" ? " Running reviews" : " Finished reviews";
-						const row = (left: string, right: string) => {
-							const space = width - visibleWidth(right) - 2;
-							if (space < 1) return truncateToWidth(right, width);
-							return truncateToWidth(left, space, "…", true) + " " + theme.fg("muted", right);
-						};
-						const lines = items.flatMap(({ cwd, result: r, durationMs }) => {
-							const running = r.status === "running";
-							const time = running ? r.elapsed : duration(durationMs ?? 0);
-							const state = running ? toolCallCount(r.toolCalls) : verdictLabel(r);
-							const count = findingCount(running ? r.count : r.findings.length);
-							const label = theme.fg("accent", ` #${r.round}  `);
-							const detail = `${plain(cwd)} · ${state} · ${count}`;
-							const indent = visibleWidth(label);
-							const available = width - indent - visibleWidth(time) - 2;
-							if (available < 2) return [row(label, time), ...wrapTextWithAnsi(detail, Math.max(2, width))];
-							const [first, ...rest] = wrapTextWithAnsi(detail, available);
-							return [row(label + first, time), ...rest.map(line => " ".repeat(indent) + line)];
-						});
-						const size = Math.max(1, Math.floor(tui.terminal.rows / 2) - 3);
-						maxOffset = Math.max(0, lines.length - size);
+						// Completed entries are immutable. Don't rewrap the entire session on every timer tick.
+						const finished = getFinished();
+						const render = (entry: Entry) => details(entry, theme, width);
+						if (!history || history.width !== width || history.count !== finished.length || history.entries !== finished) {
+							history = { width, entries: finished, count: finished.length, lines: [...finished].reverse().flatMap(render) };
+						}
+						const live = [...active].reverse().flatMap(render);
+						const size = Math.max(1, Math.floor(tui.terminal.rows / 2) - 2);
+						const heading = (title: string, count: number) => theme.bold(" " + title) + theme.fg("accent", "  " + count);
+						const done = heading("Finished reviews", finished.length);
+						const title = active.size ? heading("Running reviews", active.size) : done;
+						const pinned: string[] = [];
+						let lines = history.lines;
+						if (live.length) {
+							if (finished.length) live.push(done);
+							// Pin live progress when there's room; otherwise let the whole list scroll.
+							if (live.length + 2 <= size) pinned.push(...live);
+							else lines = live.concat(lines);
+						}
+						const available = size - pinned.length;
+						maxOffset = Math.max(0, lines.length - available);
 						offset = Math.min(offset, maxOffset);
-						const count = theme.fg("accent", `  ${items.length}${maxOffset ? "  ↕" : ""}`);
-						return [theme.fg("dim", "─".repeat(width)), row(theme.bold(title) + count, "Esc  close"), "",
-							...lines.slice(offset, offset + size)].map(line => truncateToWidth(line, width));
+						const left = title + (maxOffset ? theme.fg("accent", "  ↕") : "");
+						const header = left + " ".repeat(Math.max(1, width - visibleWidth(left) - 11)) + theme.fg("muted", "Esc  close");
+						return [theme.fg("dim", "─".repeat(width)), header, ...pinned,
+							...lines.slice(offset, offset + available)].map(line => truncateToWidth(line, width));
 					},
 				};
 			});

@@ -705,7 +705,8 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	}, on(event: string, handler: any) { events[event] = handler; }, appendUsage() {},
 	appendEntry(type: string, data: unknown) { ctx.sessionManager.appendCustomEntry(type, data); } } as any);
 	initTheme("dark");
-	let details: Component | undefined, overview: Component | undefined, opened = 0;
+	type Widget = Component & { dispose?(): void };
+	let overview: Widget | undefined, modalCalls = 0;
 	const statuses = new Map([["first", "界  cache"], ["tasks", "Tasks 2"]]);
 	const dock = new Container();
 	const sessionDir = join(cwd, "sessions");
@@ -715,26 +716,24 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	const data = { getExtensionStatuses: () => statuses, getGitBranch: () => "feature", getAvailableProviderCount: () => 0, onBranchChange: () => () => {} };
 	let original = new FooterComponent(session as any, data);
 	dock.addChild(original);
-	const tui = { children: [dock], terminal: { rows: 30 }, requestRender() {} };
+	const tui = { children: [dock], terminal: { rows: 160 }, requestRender() {} };
 	const ui = {
 		theme, notify() {},
 		setStatus(key: string, text?: string) { if (text === undefined) statuses.delete(key); else statuses.set(key, text); },
 		onTerminalInput() { return () => {}; },
-		setWidget(key: string, factory?: (t: typeof tui, palette: typeof theme) => Component) {
-			if (key === "pi-review-overview") overview = factory?.(tui, theme);
-			else if (factory) assert.deepEqual(factory(tui, theme).render(80), []);
+		setWidget(key: string, factory?: (t: typeof tui, palette: typeof theme) => Widget,
+			options?: { placement?: string }) {
+			if (key === "pi-review-overview") {
+				if (factory) assert.equal(options?.placement ?? "aboveEditor", "aboveEditor");
+				overview?.dispose?.();
+				overview = factory?.(tui, theme);
+			} else if (factory) assert.deepEqual(factory(tui, theme).render(80), []);
 		},
 		setFooter(factory: (t: typeof tui, palette: typeof theme, footerData: typeof data) => Component) {
 			dock.clear();
 			dock.addChild(factory(tui, theme, data));
 		},
-		custom(factory: any, options: { overlay: boolean }) {
-			assert.ok(options.overlay);
-			opened++;
-			return new Promise<void>(resolve => {
-				details = factory(tui, theme, getKeybindings(), () => { details = undefined; resolve(); });
-			});
-		},
+		async custom() { modalCalls++; assert.fail("The review status must not open a modal"); },
 	};
 	const line = (width = 80) => {
 		const lines = dock.render(width);
@@ -742,7 +741,10 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 		assert.equal(lines.length, 3);
 		return stripTerminalSequences(lines[2]);
 	};
-	const screen = () => stripTerminalSequences(details!.render(100).join("\n"));
+	const screen = () => {
+		assert.ok(overview, "expected the review overview widget to be open");
+		return stripTerminalSequences(overview.render(160).join("\n"));
+	};
 	const click = (x: number, button = "left", y = 2, width = 80) => dock.handleMouse({ type: "click", button, x, y, width, height: 3 } as TuiMouseEvent);
 	const diff = call("git", { operation: "diff" });
 	const finish = (count = 0) => call("finish_review", { count, summary: "Checked", limits: [] });
@@ -762,16 +764,17 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 			assert.equal(click(10, "right"), undefined);
 			const timer = visibleWidth(running.slice(0, running.indexOf("\uf4af") + 3));
 			assert.ok(click(timer)?.handled);
-			assert.match(stripTerminalSequences(overview!.render(80).join("\n")), /Running reviews\s+1\b/);
-			assert.ok(click(9)?.handled);
+			assert.match(screen(), /Running reviews\s+1\b/);
+			assert.ok(click(9)?.handled); // Icon closes the same widget.
 			assert.equal(overview, undefined);
+			assert.ok(click(visibleWidth(running) - " Tasks 2".length - 1)?.handled); // Trailing finding count.
 		}
 		live.push(screen());
 	}, { ...ctx, cwd: tmpdir() });
-	assert.equal(opened, 1);
-	assert.match(live[0], /Running.*0 tool calls · 0 findings/);
-	assert.match(live.at(-1)!, /3 tool calls · 1 finding.*Missing timeout.*code:1/s);
-	assert.match(screen(), /\[review summary\].*Changes required.*Checked.*code:1.*Never expires/s);
+	assert.match(live[0], /Running reviews\s+1\b[\s\S]*0 tool calls.*0 findings/);
+	assert.match(live.at(-1)!, /3 tool calls.*1 finding[\s\S]*high\s+Missing timeout/);
+	assert.match(screen(), /Finished reviews\s+1\b[\s\S]*Changes required[\s\S]*high\s+Missing timeout/);
+	assert.doesNotMatch(screen(), /Running reviews\s+[1-9]/);
 	assert.ok(screen().includes(cwd));
 	assert.doesNotMatch(screen(), /comment\.md/);
 	assert.match(line(), /\uf4af  .+ · 1 run · 1 finding Tasks 2$/);
@@ -779,8 +782,9 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	await events.agent_settled({ type: "agent_settled" }, ctx);
 	assert.equal(line(), firstFooter);
 	for (const width of [1, 8, 23]) assert.ok(visibleWidth(line(width)) <= width);
-	details!.handleInput!("\x1b");
-	assert.equal(details, undefined);
+	line();
+	assert.ok(click(9)?.handled);
+	assert.equal(overview, undefined);
 	await command.handler("", ctx);
 	assert.match(line(), / · 2 runs · Failed Tasks 2$/);
 	answers.push(diff, finish());
@@ -792,25 +796,35 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	assert.equal(click(4, "left", 2, 7), undefined);
 	line(18);
 	assert.ok(click(4, "left", 2, 18)?.handled);
-	assert.match(screen(), /✓ Clean · Round 2/);
+	assert.match(screen(), /Finished reviews\s+3\b[\s\S]*Clean[\s\S]*Failed[\s\S]*Changes required[\s\S]*high\s+Missing timeout/);
 	git("checkout", "-qb", "another-cycle");
 	writeFileSync(join(cwd, "review.json"), JSON.stringify({ statusIcon: false }));
 	answers.push(diff, finish());
 	await command.handler("", ctx);
 	assert.match(line(), /^New \[review\] .+ · 4 runs · Clean Tasks 2$/);
+	assert.equal(line(9), "New [r...");
+	assert.equal(click(6, "left", 2, 9), undefined); // The truncation marker is not part of the status.
+	assert.ok(click(5, "left", 2, 9)?.handled); // Only the beginning of [review] is visible.
+	assert.equal(overview, undefined);
+	assert.ok(click(4, "left", 2, 9)?.handled);
 	writeFileSync(join(cwd, "review.json"), JSON.stringify({ bottomBar: { short: true, total: false } }));
 	answers.push(diff, finish());
 	await command.handler("", ctx);
 	assert.equal(line(), "New \uf4af  ×5 Tasks 2");
-	assert.match(screen(), /✓ Clean · Round 2/); // An open view stays pinned to the clicked attempt.
-	details!.handleInput!("\x1b");
-	await Promise.resolve();
+	assert.match(screen(), /Finished reviews\s+5\b[\s\S]*high\s+Missing timeout/); // No timer is needed to stay open.
 
 	const other = join(cwd, "second-worktree");
 	git("worktree", "add", "--detach", "-q", other);
 	writeFileSync(join(cwd, "review.json"), "{}");
 	answers.push(diff, call("finish_review", { count: 0, summary: "Checked second worktree", limits: [] }));
-	const result = await tool.execute("id", { cwd: other }, undefined, undefined, ctx);
+	let sawRunning = false;
+	const result = await tool.execute("id", { cwd: other }, undefined, () => {
+		const list = screen();
+		assert.match(list, /Running reviews\s+1\b[\s\S]*Finished reviews\s+5\b[\s\S]*high\s+Missing timeout/);
+		assert.ok(list.indexOf(other) > list.indexOf("Running reviews") && list.indexOf(other) < list.indexOf("Finished reviews"));
+		sawRunning = true;
+	}, ctx);
+	assert.ok(sawRunning);
 	assert.equal(result.details.round, 1);
 	assert.equal(result.details.outcome, "clean");
 	const otherGitDir = git("-C", other, "rev-parse", "--absolute-git-dir").toString().trim();
@@ -821,19 +835,25 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	await events.agent_settled({ type: "agent_settled" }, ctx);
 	assert.equal(line(), fullFooter);
 
+	const checkFinishedReviews = () => {
+		const list = screen();
+		assert.match(list, /Finished reviews\s+6\b/);
+		assert.ok(list.includes(cwd));
+		assert.ok(list.includes(other));
+		assert.match(list, /high\s+Missing timeout/);
+		assert.ok(list.indexOf(other) < list.indexOf("Missing timeout"), "newest review should be above the oldest");
+	};
+	checkFinishedReviews(); // The same widget stays open through completion in another worktree.
+	assert.ok(click(4)?.handled);
+	assert.equal(overview, undefined);
 	const checkRestoredFooter = () => {
 		assert.equal(line(), fullFooter);
-		const time = visibleWidth(fullFooter.slice(0, fullFooter.indexOf("\uf4af") + 3));
-		assert.ok(click(time)?.handled);
-		const list = stripTerminalSequences(overview!.render(140).join("\n"));
-		assert.match(list, /Finished reviews\s+6\b/);
-		assert.ok(list.includes(`${cwd} ·`));
-		assert.ok(list.includes(`${other} ·`));
+		const runs = visibleWidth(fullFooter.slice(0, fullFooter.indexOf("6 runs")));
+		assert.ok(click(runs)?.handled);
+		checkFinishedReviews();
 		assert.ok(click(4)?.handled);
 		assert.equal(overview, undefined);
-		assert.match(screen(), /Checked second worktree/);
-		assert.ok(screen().includes(other));
-		details!.handleInput!("\x1b");
+		assert.equal(modalCalls, 0);
 	};
 	const restart = async (reason: "reload" | "fork" | "resume", manager: SessionManager) => {
 		const previousSessionFile = ctx.sessionManager.getSessionFile()!;

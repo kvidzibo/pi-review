@@ -8,7 +8,7 @@
 
 - Keep finished review counts and total review time across tasks, worktrees, reloads and resumes in the same Pi session.
 
-- Click the footer time to toggle a Pi Child–style review overview above the editor.
+- Click anywhere on the review status to toggle live details and expanded session history above the editor. The panel stays open through completion and scrolls without taking focus from the prompt.
 
 - Choose a model and then its thinking level for each reviewer in `/pi-review`. The fallback follows the main reviewer’s setting unless you set `fallbackThinking`.
 
