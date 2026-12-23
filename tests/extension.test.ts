@@ -854,11 +854,21 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	assert.deepEqual(fork.getEntries(), parent.getEntries());
 	await restart("fork", fork);
 	assert.equal(line(), "New Tasks 2");
+	writeFileSync(join(cwd, "review.json"), "{");
 	await restart("resume", SessionManager.open(file, sessionDir));
 	checkRestoredFooter();
+	writeFileSync(join(cwd, "review.json"), "{}");
 	answers.push(diff, finish());
 	await tool.execute("id", {}, undefined, undefined, ctx);
 	assert.match(line(), /✔ Clean · 7 runs ·/);
+
+	let reload: Promise<void> | undefined;
+	await tool.execute("id", {}, undefined, (update: any) => {
+		if (update.details?.status === "running") reload ??= restart("reload", ctx.sessionManager);
+	}, ctx);
+	assert.ok(reload);
+	await reload;
+	assert.match(line(), /✖ Cancelled · 8 runs ·/);
 });
 
 test("task rounds count retries across bases without advancing the review policy", async t => {

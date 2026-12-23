@@ -16,7 +16,7 @@ export { parseSettings } from "./settings.ts";
 export default function piReview(pi: ExtensionAPI) {
 	if (process.env.PI_DELEGATE_CHILD === "1" || process.env.PI_REVIEW_WRAPPER_ACTIVE === "1") return;
 	const config = join(getAgentDir(), "review.json");
-	const active = new Map<string, AbortController>();
+	const active = new Map<string, { controller: AbortController; checkpoint: () => void }>();
 	const exhausted = new Set<string>();
 	const status = new ReviewStatus();
 	const settingsMenu = (ctx: ExtensionContext) => openSettings(ctx, config, settings => status.configure(ctx, settings));
@@ -31,10 +31,17 @@ export default function piReview(pi: ExtensionAPI) {
 		const finished = ctx.sessionManager.getEntries().flatMap(entry =>
 			entry.type === "custom" && entry.customType === "pi-review" && Value.Check(sessionReview, entry.data) &&
 			entry.data.parentId === parentId ? [entry.data] : []);
-		if (finished.length) status.restore(ctx, finished, readSettings(config));
+		if (!finished.length) return;
+		let settings;
+		try { settings = readSettings(config); }
+		catch (error) { ctx.ui.notify(plain(String(error)), "error"); }
+		status.restore(ctx, finished, settings ?? {});
 	});
 	pi.on("session_shutdown", event => {
 		lifetime.abort();
+		// Record interrupted attempts while Pi still points at the outgoing session.
+		// Their async cleanup can finish after the extension has been replaced.
+		for (const attempt of active.values()) attempt.checkpoint();
 		// On quit Pi can leave the last footer in the terminal transcript.
 		// Deleting its Kitty placements would blank the printed verdict.
 		if (event.reason !== "quit") status.clear();
@@ -70,7 +77,6 @@ export default function piReview(pi: ExtensionAPI) {
 		}, exhausted, settings.fallbackModel ? pi.getSettings().retry : undefined, tool?.bash);
 		const controller = new AbortController();
 		const cancel = AbortSignal.any([lifetime.signal, controller.signal, ...(signal ? [signal] : [])]);
-		active.set(tree.dir, controller);
 		// Count attempts in this task, not completed passes against the current Git base.
 		// Manual commands don't participate in a task recap and retain their cycle history.
 		const taskPrior = tool && ctx.mode === "tui"
@@ -81,6 +87,21 @@ export default function piReview(pi: ExtensionAPI) {
 		let shown: Result | undefined;
 		let failedDuration: number | undefined;
 		let display: ReturnType<ReviewStatus["start"]> | undefined;
+		const interrupted = (run: Run, status: "failed" | "cancelled", summary: string): Result => ({
+			base: run.base, head: run.head, scope: run.scope, model: run.model, findings: run.findings,
+			limits: run.limits, fallback: run.fallback, sessionId: run.sessionId, round: taskRound ?? run.round,
+			report: "", status, outcome: "failed", blocked: false, rereview: true, summary,
+		});
+		const saveAttempt = (result: CardResult, durationMs: number) => {
+			// Keep the child link and write the working session last for --continue.
+			pi.appendEntry("pi-review", { sessionId: result.sessionId, parentId: ctx.sessionManager.getSessionId(),
+				cwd: tree.cwd, durationMs, result });
+		};
+		active.set(tree.dir, { controller, checkpoint() {
+			if (!current) return;
+			const result = interrupted(current, "cancelled", "Review cancelled by session shutdown.");
+			saveAttempt(structuredClone({ ...result, thinking: current.thinking }), performance.now() - started);
+		} });
 		const refresh = () => {
 			if (cancel.aborted) return;
 			const elapsed = duration(performance.now() - started, true);
@@ -107,10 +128,7 @@ export default function piReview(pi: ExtensionAPI) {
 		} catch (error) {
 			// A persistence error after the first progress update still consumed a visible round.
 			failedDuration = performance.now() - started;
-			if (current) shown = { base: current.base, head: current.head, scope: current.scope, model: current.model,
-				findings: current.findings, limits: current.limits, fallback: current.fallback, sessionId: current.sessionId,
-				round: taskRound ?? current.round, report: "", status: "failed", outcome: "failed",
-				blocked: false, rereview: true, summary: plain(String(error)) };
+			if (current) shown = interrupted(current, "failed", plain(String(error)));
 			throw error;
 		} finally {
 			clearInterval(timer);
@@ -126,9 +144,7 @@ export default function piReview(pi: ExtensionAPI) {
 				// The status can outlive comment.md, which is replaced on the next attempt.
 				const result = { ...shown, thinking: current.thinking, report: "" };
 				display?.(result, durationMs);
-				// Keep the child link and write the working session last for --continue.
-				pi.appendEntry("pi-review", { sessionId: shown.sessionId, parentId: ctx.sessionManager.getSessionId(),
-					cwd: tree.cwd, durationMs, result });
+				saveAttempt(result, durationMs);
 			}
 		}
 	}
@@ -186,7 +202,7 @@ export default function piReview(pi: ExtensionAPI) {
 			try {
 				if (action === "stop") {
 					if (active.size > 1) throw new Error("Multiple active reviews. Cancel the relevant tool call.");
-					for (const controller of active.values()) controller.abort();
+					for (const { controller } of active.values()) controller.abort();
 					ctx.ui.notify(active.size ? "Cancelling review…" : "No active review.");
 				} else if (action === "settings") {
 					await settingsMenu(ctx);
