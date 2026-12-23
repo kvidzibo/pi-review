@@ -9,10 +9,10 @@ const severityColors: Record<Issue["severity"], ThemeColor> = {
 
 type Outcome = Pick<Result, "status" | "outcome">;
 
-export function verdictLabel(r: Outcome, check = "✓", cross = "×") {
-	if (r.status === "cancelled") return `${cross} Cancelled`;
-	if (r.status === "failed" || r.outcome === "failed") return `${cross} Failed`;
-	if (r.outcome === "clean") return `${check} Clean`;
+export function verdictLabel(r: Outcome, symbols = true) {
+	if (r.status === "cancelled") return symbols ? "× Cancelled" : "Cancelled";
+	if (r.status === "failed" || r.outcome === "failed") return symbols ? "× Failed" : "Failed";
+	if (r.outcome === "clean") return symbols ? "✓ Clean" : "Clean";
 	return r.outcome === "incomplete" ? "Incomplete" : "Changes required";
 }
 

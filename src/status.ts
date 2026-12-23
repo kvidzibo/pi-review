@@ -77,7 +77,7 @@ export class ReviewStatus {
 		this.time = "";
 		this.text = statusLine(ctx.ui.theme, this.settings, result.status === "running" ? result : {
 			status: result.status, outcome: result.outcome, count: result.findings.length, runs: this.finished.length, total: this.total,
-		}, ctx.mode !== "tui" ? undefined : (color, glyph) => (this.icons ??= footerIcons(ctx.ui)).render(ctx.ui.theme, color, glyph),
+		}, ctx.mode !== "tui" ? undefined : color => (this.icons ??= footerIcons(ctx.ui)).render(ctx.ui.theme, color),
 		time => this.time = time);
 		if (!this.time) this.panel?.close();
 		ctx.ui.setStatus("pi-review", this.text || undefined);

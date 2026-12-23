@@ -1,4 +1,4 @@
-import { DynamicBorder, type ExtensionContext, type Theme, type ThemeColor } from "@earendil-works/pi-coding-agent";
+import { DynamicBorder, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import { matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
 import { duration, findingCount, verdictColor, verdictLabel } from "./card.ts";
 import type { Progress, Result, Settings } from "./schema.ts";
@@ -18,7 +18,7 @@ function clock(time: string) {
 }
 
 export function statusLine(theme: Theme, settings: BarSettings, r: BarState,
-	icon?: (color: ThemeColor, glyph: "✔" | "✖" | "⚠") => string | undefined,
+	icon?: (color: "warning" | "muted") => string | undefined,
 	onTime?: (text: string) => void) {
 	const bar = { ...defaults, ...settings.bottomBar };
 	const fg = r.status === "running" ? "accent" : r.status === "cancelled" ? "muted" : verdictColor(r);
@@ -26,43 +26,33 @@ export function statusLine(theme: Theme, settings: BarSettings, r: BarState,
 	const timer = (value: string) => {
 		const text = bar.short ? clock(value) : value;
 		onTime?.(text);
-		return muted(text);
+		return theme.fg(fg, text);
 	};
-	const findings = (color: ThemeColor) => {
-		const image = bar.short && icon?.(color, "⚠");
+	const findings = (color: "warning" | "muted") => {
+		const image = bar.short && icon?.(color);
 		if (image) return image + theme.fg(color, String(r.count));
 		return theme.fg(color, bar.short ? `⚠ ${r.count}` : findingCount(r.count));
 	};
 	const fields: string[] = [];
-	let compactIcon = "";
 	if (r.status === "running") {
-		if (bar.round) fields.push(theme.fg(fg, bar.short ? `R${r.round}` : `Round ${r.round}`));
 		if (bar.elapsed) fields.push(timer(r.elapsed));
+		if (bar.round) fields.push(theme.fg(fg, bar.short ? `R${r.round}` : `Round ${r.round}`));
 		if (bar.findings) fields.push(findings(r.count ? "warning" : "muted"));
 	} else {
+		if (bar.total) fields.push(timer(duration(r.total)));
+		if (bar.runs) fields.push(theme.fg(fg, bar.short ? `×${r.runs}` : `${r.runs} run${r.runs === 1 ? "" : "s"}`));
 		if (bar.result) {
-			if (r.status === "completed" && r.outcome === "changes_required") fields.push(findings(fg));
-			else {
-				let label = verdictLabel(r, "✔", "✖");
-				if (bar.short && r.status === "completed" && r.outcome === "clean") label = "✔";
-				if (bar.short && r.status === "failed") label = "✖";
-				// A two-cell image borrows the space before the label or first separator.
-				// A standalone short verdict has no spare cell: keep its text glyph.
-				const glyph = label[0];
-				const room = label.length > 1 || bar.runs || bar.total;
-				const image = room && (glyph === "✔" || glyph === "✖") && icon?.(fg, glyph);
-				if (image && label.length === 1) compactIcon = image + muted("· ");
-				else if (image) fields.push(image + theme.style(label.slice(2), { fg, bold: true }));
-				else fields.push(theme.style(label, { fg, bold: true }));
+			if (r.status === "completed" && r.outcome === "changes_required") fields.push(findings("warning"));
+			else if (!bar.short || r.status === "cancelled" || r.outcome === "incomplete") {
+				fields.push(theme.style(verdictLabel(r, false), { fg, bold: true }));
 			}
 		}
-		if (bar.runs) fields.push(theme.fg("text", bar.short ? `×${r.runs}` : `${r.runs} run${r.runs === 1 ? "" : "s"}`));
-		if (bar.total) fields.push(timer(duration(r.total)));
 	}
-	if (!fields.length) return "";
+	// A short clean or failed result can be just the coloured mark.
+	if (!fields.length && (r.status === "running" || !bar.result)) return "";
 	// Style the bubble's extra space so Pi's footer doesn't collapse it with the separator.
 	const mark = theme.fg(fg, settings.statusIcon === false ? "[review]" : "\uf4af ");
-	return mark + " " + compactIcon + fields.join(muted(" · "));
+	return fields.length ? mark + " " + fields.join(muted(" · ")) : mark;
 }
 
 const switches = [
