@@ -389,11 +389,12 @@ function featureRepo(t: TestContext) {
 	return { cwd, git };
 }
 
-function fallbackReview(t: TestContext) {
+function fallbackReview(t: TestContext, backupReasoning = false) {
 	const { cwd, git } = featureRepo(t);
 	const config = (settings: object) => writeFileSync(join(cwd, "review.json"), JSON.stringify(settings));
 	config({ fallbackModel: "two/team/backup" });
-	const models = [{ provider: "one", id: "main", reasoning: true }, { provider: "two", id: "team/backup", reasoning: false }];
+	const models = [{ provider: "one", id: "main", reasoning: true },
+		{ provider: "two", id: "team/backup", reasoning: backupReasoning, thinkingLevelMap: { xhigh: "xhigh" } }];
 	const requests: { provider: string; context: Context; reasoning?: string }[] = [];
 	const accounted: string[] = [], notices: string[] = [];
 	const answers: (string | Error | ReturnType<typeof call>[] | (() => string))[] = [];
@@ -465,6 +466,25 @@ test("quota fallback starts fresh against the same commits, records both session
 	await command.handler("", ctx);
 	assert.match(notices.at(-1)!, /Round 2.*Fallback from one\/main/s);
 	assert.deepEqual(accounted.slice(5), ["two", "two"]);
+});
+
+test("fallback thinking is resolved independently for provider options and review metadata", async t => {
+	for (const [name, settings, primary, backup] of [
+		["explicit level clamps on the fallback", { thinking: "low", fallbackThinking: "max" }, "low", "xhigh"],
+		["omitted level inherits before primary clamping", { thinking: "xhigh" }, "high", "xhigh"],
+		["session level overrides the pinned primary level", { thinking: "low", fallbackThinking: "session" }, "low", "high"],
+	] as const) {
+		await t.test(name, async t => {
+			const { config, answers, run, requests, updates, diff, finish } = fallbackReview(t, true);
+			config({ fallbackModel: "two/team/backup", ...settings });
+			answers.push("429 insufficient_quota", diff, finish);
+			const { details } = await run();
+			assert.equal(details.outcome, "clean", details.summary);
+			assert.deepEqual(requests.map(r => [r.provider, r.reasoning]), [["one", primary], ["two", backup], ["two", backup]]);
+			assert.equal(updates.at(-1).details.thinking, backup);
+			assert.equal(details.thinking, backup);
+		});
+	}
 });
 
 test("transient errors retry only the failed turn, then switch once without poisoning later reviews", async t => {

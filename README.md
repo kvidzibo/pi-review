@@ -125,15 +125,20 @@ Opening a transcript doesn't restart the review loop. Any follow-up uses normal 
 - For gaps or skipped diffs, the reviewer must say whether the same tools and files could cover them on retry. Missing source or inaccessible dependencies need intervention: the tool returns `blocked: true` and doesn't request a retry for that gap. A second consecutive partial review on the same HEAD also sets `blocked`. Serious findings can still require re-review after fixes and unblocking. These flags guide the agent; they don't disable manual reviews.
 - The first nine complete rounds cover the full diff. Later rounds review fixes since the last fully assessed head, falling back to the full range on an unchanged head. Partial or failed attempts don't move the baseline. A branch switch, moved target, changed merge base or rewritten head lineage starts a fresh cycle.
 
-Defaults use Pi's current model and thinking level (clamped to supported levels) in a new conversation, **not** the parent transcript. Use `/pi-review` to pin a reviewer without changing your session. Type to filter settings, then press Enter to edit. The model picker works like Pi's `/model`: it opens on your scoped models, Tab switches between scoped and all, and typing searches the current list. It opens on all models if none are scoped or your saved reviewer is outside the scope. The picker excludes provider names containing `/` because the first slash separates the provider from the model ID. Choose `session` to remove a model or thinking override. Each confirmed change saves immediately across projects; Escape goes back without undoing earlier changes. **Restore defaults** asks for confirmation. Saves briefly take a `review.json.lock` directory beside the file. If a crash leaves it behind, verify no other session is saving before removing the empty directory.
+Defaults use Pi's current model and thinking level (clamped to supported levels) in a new conversation, **not** the parent transcript. Use `/pi-review` to pin a reviewer without changing your session. Type to filter settings, then press Enter to edit.
+
+In **Reviewer model & thinking** or **Fallback model & thinking**, choose the model first, then its thinking level. Confirming the level saves both choices together. Escape cancels the pair. To change just the level, confirm the current model. The reviewer can follow the `session` model and thinking level independently.
+
+The model picker works like Pi's `/model`: it opens on your scoped models, Tab switches between scoped and all, and typing searches the current list. It opens on all models if none are scoped or your saved reviewer is outside the scope. The picker excludes provider names containing `/` because the first slash separates the provider from the model ID. Each confirmed change saves immediately across projects; Escape goes back without undoing earlier changes. **Restore defaults** asks for confirmation. Saves briefly take a `review.json.lock` directory beside the file. If a crash leaves it behind, verify no other session is saving before removing the empty directory.
 
 **Edit raw JSON** opens the original editor, also used for RPC clients or to repair an invalid file. All fields are optional:
 
 ```json
 {
   "model": "provider/model-id",
-  "fallbackModel": "other-provider/backup-id",
   "thinking": "high",
+  "fallbackModel": "other-provider/backup-id",
+  "fallbackThinking": "low",
   "fullRounds": 9,
   "mediumLimit": 2,
   "taskSummary": "compact"
@@ -144,7 +149,9 @@ Use a real provider/model available in Pi. Thinking levels: `off`, `minimal`, `l
 
 ### Fallback reviewer
 
-**Fallback model** is off by default. Set it in `/pi-review` or use `fallbackModel` in `review.json`. Choose a different model, ideally one with a separate credit balance. Choose **Off** to clear it. This does not change Pi’s session model.
+The fallback model is off by default. Set it in `/pi-review` or use `fallbackModel` in `review.json`. Choose a different model, ideally one with a separate credit balance. Choose **Off** in the model picker to clear both fallback settings. This does not change Pi’s session model.
+
+By default, the fallback follows the `reviewer` thinking setting (omit `fallbackThinking` in JSON). Choose `session` to follow Pi’s active level instead, or pin a level such as `low`. Pi adjusts the requested level separately for each model.
 
 - On a recognized credit or quota error, or if the primary model is unavailable, pi-review switches immediately. With fallback enabled, it skips models that reported exhausted quota for the rest of this Pi session. Reload to try them again after topping up.
 - For temporary provider errors such as throttling or outages, pi-review retries the failed primary request using Pi’s `retry` settings before switching. Cancellation, Git errors, context overflow and invalid review output do not trigger a switch.

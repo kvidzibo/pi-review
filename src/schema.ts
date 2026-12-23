@@ -88,6 +88,7 @@ export const settingsSchema = Type.Object({
 	model: Type.Optional(Type.String({ pattern: "^[^/\\s]+/\\S+$" })),
 	fallbackModel: Type.Optional(Type.String({ pattern: "^[^/\\s]+/\\S+$" })),
 	thinking: Type.Optional(StringEnum(thinkingLevels)),
+	fallbackThinking: Type.Optional(StringEnum(["session", ...thinkingLevels] as const)),
 	fullRounds: Type.Integer({ minimum: 1, maximum: 100 }),
 	mediumLimit: Type.Integer({ minimum: 0, maximum: 100 }),
 }, strict);

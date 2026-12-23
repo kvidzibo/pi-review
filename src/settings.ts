@@ -12,7 +12,7 @@ import { defaults, settingsSchema, summaryModes, thinkingLevels, type Settings }
 export function parseSettings(raw: string): Settings {
 	const obj = JSON.parse(raw);
 	if (!obj || typeof obj !== "object" || Array.isArray(obj) || !Value.Check(settingsSchema, { ...defaults, ...obj })) {
-		throw new Error("Invalid review.json. Expected optional model and fallbackModel (provider/id), thinking, fullRounds (1–100), mediumLimit (0–100), taskSummary (compact, detailed, issues, off), statusIcon (boolean), bottomBar (short, round, elapsed, findings, result, runs, total as booleans), bashOnly (boolean).");
+		throw new Error("Invalid review.json. Expected optional model and fallbackModel (provider/id), thinking, fallbackThinking, fullRounds (1–100), mediumLimit (0–100), taskSummary (compact, detailed, issues, off), statusIcon (boolean), bottomBar (short, round, elapsed, findings, result, runs, total as booleans), bashOnly (boolean).");
 	}
 	return { ...defaults, ...obj };
 }
@@ -48,17 +48,23 @@ function sessionModel(ctx: ExtensionContext) {
 	return plain(`${model.provider}/${model.id}`);
 }
 
+function modelLabel(ctx: ExtensionContext, model?: string) {
+	return model ? plain(model) : `session (${sessionModel(ctx)})`;
+}
+
 const summaryLabels = { compact: "Compact", detailed: "Detailed", issues: "Only when issues remain", off: "Off" };
 
 function menu(ctx: ExtensionContext, settings: Settings, selected: string) {
-	const { model, fallbackModel, thinking, fullRounds, mediumLimit } = settings;
+	const { model, fallbackModel, thinking, fallbackThinking, fullRounds, mediumLimit } = settings;
+	const session = `session (${ctx.thinkingLevel ?? "off"})`;
+	const backupLevel = fallbackThinking === "session" ? session : fallbackThinking ?? `reviewer (${thinking ?? ctx.thinkingLevel ?? "off"})`;
 	// Single-value rows act as buttons: open the dialog before changing the stored value.
 	const row = (id: string, label: string, currentValue: string, description: string) =>
 		({ id, label, currentValue, description, values: [currentValue] });
 	const items = [
-		row("model", "Reviewer model", model ? plain(model) : `session (${sessionModel(ctx)})`, "Use the session model or choose a different model for reviews."),
-		row("fallbackModel", "Fallback model", fallbackModel ? plain(fallbackModel) : "Off", "Restart once with this model on quota or availability errors. Its provider receives review data."),
-		row("thinking", "Thinking level", thinking ?? `session (${ctx.thinkingLevel ?? "off"})`, "Follow the session or set a thinking level just for reviews."),
+		row("model", "Reviewer model & thinking", `${modelLabel(ctx, model)} · ${thinking ?? session}`, "Choose the reviewer model, then its thinking level."),
+		row("fallbackModel", "Fallback model & thinking", fallbackModel ? `${plain(fallbackModel)} · ${backupLevel}` : "Off",
+			"Restart once with this model on quota or availability errors. Its provider receives review data."),
 		row("fullRounds", "Full review rounds", String(fullRounds), "Review the full diff for this many rounds, then focus on new changes."),
 		row("mediumLimit", "Medium finding limit", String(mediumLimit), `Require another review for ${mediumLimit + 1}+ medium findings or any high or critical finding.`),
 		row("summary", "Review summary", "latest", "View the latest saved review in this worktree without running another review."),
@@ -138,8 +144,12 @@ function pickModel(ctx: ExtensionContext, key: "model" | "fallbackModel", curren
 	}, blocked);
 }
 
-function pickThinking(ctx: ExtensionContext, current?: string) {
-	const options: SelectItem[] = [{ value: "", label: "session", description: `Follow the active level · ${ctx.thinkingLevel ?? "off"}` }];
+function pickThinking(ctx: ExtensionContext, settings: Settings, model: string, fallback: boolean) {
+	const current = fallback ? settings.fallbackThinking : settings.thinking;
+	const session = ctx.thinkingLevel ?? "off";
+	const options: SelectItem[] = [];
+	if (fallback) options.push({ value: "", label: "reviewer", description: `Follow the reviewer setting · ${settings.thinking ?? session}` });
+	options.push({ value: fallback ? "session" : "", label: "session", description: `Follow the active level · ${session}` });
 	for (const level of thinkingLevels) options.push({ value: level, label: level, description: thinkingDescriptions[level] });
 	for (const item of options) item.label = (item.value === (current ?? "") ? "✓ " : "  ") + item.label;
 	return ctx.ui.custom<string | undefined>((tui, theme, keys, done) => {
@@ -152,9 +162,10 @@ function pickThinking(ctx: ExtensionContext, current?: string) {
 			handleInput(data: string) { list.handleInput(data); tui.requestRender(); }
 		}();
 		view.addChild(new DynamicBorder(s => theme.fg("border", s)));
-		view.addChild(new Text(theme.bold(theme.fg("accent", "Thinking level")), 0, 0));
+		const title = `${fallback ? "Fallback" : "Reviewer"} thinking · ${modelLabel(ctx, model)}`;
+		view.addChild(new Text(theme.bold(theme.fg("accent", title)), 0, 0));
 		view.addChild(new Spacer(1));
-		view.addChild(new Text(theme.fg("muted", "Pi adjusts the level to what the reviewer model supports."), 0, 0));
+		view.addChild(new Text(theme.fg("muted", "Pi adjusts the level to what this model supports."), 0, 0));
 		view.addChild(new Spacer(1));
 		view.addChild(list);
 		view.addChild(new Spacer(1));
@@ -241,9 +252,14 @@ async function change(ctx: ExtensionContext, key: string, settings: Settings, ra
 		const choice = await ctx.ui.select(`Restore review defaults for all projects?\n${summary}`, ["Keep current settings", "Restore defaults"]);
 		return choice === "Restore defaults" ? defaults : undefined;
 	}
-	if (key === "model" || key === "fallbackModel" || key === "thinking") {
-		const value = await (key === "thinking" ? pickThinking(ctx, settings.thinking) : pickModel(ctx, key, settings[key]));
-		return value === undefined ? undefined : { ...settings, [key]: value || undefined };
+	if (key === "model" || key === "fallbackModel") {
+		const model = await pickModel(ctx, key, settings[key]);
+		if (model === undefined) return;
+		const fallback = key === "fallbackModel";
+		if (fallback && !model) return { ...settings, fallbackModel: undefined, fallbackThinking: undefined };
+		const level = await pickThinking(ctx, settings, model, fallback);
+		if (level === undefined) return;
+		return { ...settings, [key]: model || undefined, [fallback ? "fallbackThinking" : "thinking"]: level || undefined };
 	}
 	if (key === "fullRounds" || key === "mediumLimit") {
 		const rounds = key === "fullRounds";
