@@ -1,4 +1,7 @@
+import { lstatSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { ProviderResponse } from "@earendil-works/pi-ai";
+import { atomic } from "./history.ts";
 import type { Settings } from "./schema.ts";
 
 export const defaultSavingModel = "claude-bridge/claude-sonnet-5-6";
@@ -12,22 +15,59 @@ const windows = Object.entries({ "5h": 5 * 3600, "7d": 7 * 24 * 3600 });
 const freshness = 30 * 60; // seconds
 const now = () => Math.floor(Date.now() / 1000);
 
-// One in-memory snapshot per Pi session. Bridge events can arrive a turn late
-// or omit a window; never combine a utilization with another event's reset.
+type Reading = { used: number; reset: number; seen: number };
+
+function valid({ used, reset, seen }: Reading, duration: number) {
+	return Number.isFinite(used) && used >= 0 && used <= 1 && Number.isInteger(seen)
+		&& Number.isInteger(reset) && reset > seen && reset <= seen + duration;
+}
+
+function cachePath(dir: string, key: string) {
+	return join(dir, `review-usage-${key}.json`);
+}
+
 export class AdaptiveReviewer {
-	private readings = new Map<string, { used: number; reset: number; seen: number }>();
+	private readings = new Map<string, Reading>();
 	private saving = false;
+	private readonly cacheDir?: string;
+	private readonly shouldShare: () => boolean;
+
+	constructor(cacheDir?: string, shouldShare = () => true) {
+		this.cacheDir = cacheDir;
+		this.shouldShare = shouldShare;
+	}
 
 	observe({ headers }: Pick<ProviderResponse, "headers">, time = now()) {
+		let share: boolean | undefined;
 		for (const [key, duration] of windows) {
 			const prefix = `anthropic-ratelimit-unified-${key}-`;
 			const raw = headers[prefix + "utilization"]?.trim();
-			const used = Number(raw);
-			const reset = Number(headers[prefix + "reset"]);
-			if (raw && used >= 0 && used <= 1 && Number.isInteger(reset) && reset > time && reset <= time + duration) {
-				this.readings.set(key, { used, reset, seen: time });
-			}
+			const reading = { used: Number(raw), reset: Number(headers[prefix + "reset"]), seen: time };
+			if (!raw || !valid(reading, duration)) continue;
+			this.readings.set(key, reading);
+			// Bridge events can omit a window. Replace only the complete pair we
+			// received, never a snapshot of another session's other window.
+			try {
+				if (this.cacheDir && (share ??= this.shouldShare())) {
+					atomic(cachePath(this.cacheDir, key), JSON.stringify(reading));
+				}
+			} catch { /* Settings or cache unavailable: keep the session reading. */ }
 		}
+	}
+
+	// Refresh at decision time, including in sessions that were already open.
+	private reading(key: string, duration: number, time: number) {
+		const local = this.readings.get(key);
+		if (!this.cacheDir) return local;
+		try {
+			const path = cachePath(this.cacheDir, key);
+			const file = lstatSync(path);
+			if (!file.isFile() || file.size > 1024) return local;
+			const cached: Reading = JSON.parse(readFileSync(path, "utf8"));
+			if (!valid(cached, duration) || cached.seen > time || (local && local.seen > cached.seen && local.seen <= time)) return local;
+			this.readings.set(key, cached);
+			return cached;
+		} catch { return local; }
 	}
 
 	decide(config: Settings["adaptive"], reviewer: string, time = now()) {
@@ -37,7 +77,7 @@ export class AdaptiveReviewer {
 		}
 		const active = [];
 		for (const [key, duration] of windows) {
-			const reading = this.readings.get(key);
+			const reading = this.reading(key, duration, time);
 			if (!reading) continue;
 			const { used, reset, seen } = reading;
 			if (time >= reset || time - seen >= freshness || time < seen) continue;

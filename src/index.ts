@@ -16,10 +16,11 @@ export { parseSettings } from "./settings.ts";
 
 export default function piReview(pi: ExtensionAPI) {
 	if (process.env.PI_REVIEW_WORKER || process.env.PI_DELEGATE_CHILD === "1" || process.env.PI_REVIEW_WRAPPER_ACTIVE === "1") return;
-	const config = join(getAgentDir(), "review.json");
+	const agentDir = getAgentDir();
+	const config = join(agentDir, "review.json");
 	const active = new Map<string, { controller: AbortController; checkpoint: () => void }>();
 	const exhausted = new Set<string>();
-	const adaptive = new AdaptiveReviewer();
+	const adaptive = new AdaptiveReviewer(agentDir, () => !!readSettings(config).adaptive?.enabled);
 	pi.on("after_provider_response", (event, ctx) => {
 		if (ctx.model?.provider === "claude-bridge") adaptive.observe(event);
 	});

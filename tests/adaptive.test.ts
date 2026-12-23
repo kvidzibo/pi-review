@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { AdaptiveReviewer, canAdapt, defaultSavingModel } from "../src/adaptive.ts";
 import { adaptiveDefaults } from "../src/schema.ts";
@@ -58,6 +61,42 @@ test("recompute elapsed time and honor custom thresholds and reviewer eligibilit
 	}
 	assert.equal(tracker.decide(undefined, opus, now), undefined);
 	assert.equal(tracker.decide(adaptiveDefaults, opus, now), undefined);
+});
+
+test("sessions refresh each shared window independently without extending its lifetime", t => {
+	const dir = mkdtempSync(join(tmpdir(), "pi-review-usage-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const first = new AdaptiveReviewer(dir);
+	const second = new AdaptiveReviewer(dir);
+	first.observe(readings(.6, .41), now);
+	assert.equal(second.decide(config, opus, now)?.saving, true);
+	second.observe({ headers: { [header + "5h-utilization"]: ".2", [header + "5h-reset"]: String(now + 14400) } }, now + 100);
+	assert.equal(first.decide(config, opus, now + 100)?.usage, "5h 20% · 7d 41%");
+	assert.equal(new AdaptiveReviewer(dir).decide(config, opus, now + 1800)?.usage, "5h 20%");
+	assert.equal(first.decide(config, opus, now + 1900)?.usage, "");
+});
+
+test("sharing is opt-in, stores only pacing inputs and tolerates a broken cache", t => {
+	const dir = mkdtempSync(join(tmpdir(), "pi-review-usage-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	let enabled = false;
+	const tracker = new AdaptiveReviewer(dir, () => enabled);
+	const event = { headers: { [header + "5h-utilization"]: ".8", [header + "5h-reset"]: String(now + 14400), other: "private" } };
+	tracker.observe(event, now);
+	assert.deepEqual(readdirSync(dir), []);
+	enabled = true;
+	tracker.observe(event, now);
+	const path = join(dir, "review-usage-5h.json");
+	assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { used: .8, reset: now + 14400, seen: now });
+	for (const invalid of ["{", "null", JSON.stringify({ used: 2, reset: now + 14400, seen: now }),
+		JSON.stringify({ used: .8, reset: now + 14400, seen: now + 1 })]) {
+		writeFileSync(path, invalid);
+		assert.equal(new AdaptiveReviewer(dir).decide(config, opus, now)?.usage, "");
+		assert.equal(tracker.decide(config, opus, now)?.saving, true);
+	}
+	const unavailable = new AdaptiveReviewer(path);
+	unavailable.observe(event, now);
+	assert.equal(unavailable.decide(config, opus, now)?.saving, true);
 });
 
 test("reject invalid or mismatched pairs and expire windows independently", () => {

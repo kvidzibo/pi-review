@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Share fresh Claude Bridge usage readings across Pi sessions so the first review in a new session can switch to the quota-saving model.
+
 - Let explicitly assigned **Bundled · Reviewer** presets in Pi Context 0.29.0+ replace the default review checks while retaining pi-review’s safety, inspection and reporting protocol.
 
 - Run each review in a separate Pi process with its own provider, tools and transcript. With Pi Context 0.28.0+, choose a reviewer preset from `/pi-review → Pi Context` without a launcher command. Provider extensions must be enabled in the worker.
