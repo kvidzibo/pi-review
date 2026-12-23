@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reuse Pi Child’s check and cross in direct Kitty sessions without widening the review footer.
+
 - Choose a model and then its thinking level for each reviewer in `/pi-review`. The fallback follows the main reviewer’s setting unless you set `fallbackThinking`.
 
 - Add an optional fallback model in `/pi-review` to restart the same round once on exhausted credits, model unavailability or persistent provider errors.

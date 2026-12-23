@@ -2,6 +2,7 @@ import { FooterComponent, type ExtensionContext } from "@earendil-works/pi-codin
 import { Container, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { statusLine, type BarSettings } from "./bottom-bar.ts";
 import type { ReviewDisplay } from "./card.ts";
+import { footerIcons } from "./footer-icon.ts";
 import { plain } from "./history.ts";
 import { showReview } from "./settings.ts";
 
@@ -22,6 +23,12 @@ export class ReviewStatus {
 	private current?: Attempt;
 	private text = "";
 	private settings: BarSettings = {};
+	private icons?: ReturnType<typeof footerIcons>;
+
+	clear() {
+		this.icons?.clear();
+		this.icons = undefined;
+	}
 
 	configure(ctx: ExtensionContext, settings: BarSettings) {
 		this.settings = settings;
@@ -58,7 +65,7 @@ export class ReviewStatus {
 		const { result, runs, priorMs, durationMs } = this.current;
 		this.text = statusLine(ctx.ui.theme, this.settings, result.status === "running" ? result : {
 			status: result.status, outcome: result.outcome, count: result.findings.length, runs, total: priorMs + (durationMs ?? 0),
-		});
+		}, ctx.mode !== "tui" ? undefined : (color, glyph) => (this.icons ??= footerIcons(ctx.ui)).render(ctx.ui.theme, color, glyph));
 		ctx.ui.setStatus("pi-review", this.text || undefined);
 		if (this.text && !this.mounted) this.mount(ctx);
 	}

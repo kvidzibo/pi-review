@@ -25,6 +25,7 @@ export default function piReview(pi: ExtensionAPI) {
 	let latest: ReviewGroup[] = [];
 	pi.on("session_shutdown", () => {
 		lifetime.abort();
+		status.clear();
 		pending.clear();
 		latest = [];
 	});
