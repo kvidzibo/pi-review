@@ -18,6 +18,7 @@ export default function piReview(pi: ExtensionAPI) {
 	const config = join(getAgentDir(), "review.json");
 	const active = new Map<string, AbortController>();
 	const status = new ReviewStatus();
+	const settingsMenu = (ctx: ExtensionContext) => openSettings(ctx, config, settings => status.configure(ctx, settings));
 	const lifetime = new AbortController();
 	const pending = new Map<string, ReviewGroup>();
 	let latest: ReviewGroup[] = [];
@@ -43,6 +44,7 @@ export default function piReview(pi: ExtensionAPI) {
 		const { settings, bash } = tool ?? { settings: readSettings(config) };
 		// Slash commands lack executeTool. Never bypass Pi's Bash permissions with a local shell.
 		if (settings.bashOnly && !bash) throw new Error("Bash only requires Pi’s review tool. Ask Pi to call review or turn off Bash only in /pi-review.");
+		if (ctx.mode === "tui") status.configure(ctx, settings);
 		const started = performance.now();
 		const tree = await worktree(ctx.cwd, args.cwd);
 		lifetime.signal.throwIfAborted();
@@ -85,7 +87,7 @@ export default function piReview(pi: ExtensionAPI) {
 		try {
 			const r = await review(tree, args, { ...settings, thinking }, model, cancel, reviewer, (run, prior) => {
 				current = run;
-				if (ctx.mode === "tui") display ??= status.start(ctx, tree.cwd, taskPrior ?? prior, settings.statusIcon ?? true);
+				if (ctx.mode === "tui") display ??= status.start(ctx, tree.cwd, taskPrior ?? prior);
 				refresh();
 			});
 			// Link back without adding model context. Write the working session last for
@@ -161,7 +163,7 @@ export default function piReview(pi: ExtensionAPI) {
 	});
 	pi.registerCommand("pi-review", {
 		description: "View the latest review summary or change pi-review settings",
-		handler: (_args, ctx) => openSettings(ctx, config),
+		handler: (_args, ctx) => settingsMenu(ctx),
 	});
 	pi.registerCommand("review", {
 		description: "Review committed changes: /review [base | recap | history | settings | stop]",
@@ -173,7 +175,7 @@ export default function piReview(pi: ExtensionAPI) {
 					for (const controller of active.values()) controller.abort();
 					ctx.ui.notify(active.size ? "Cancelling review…" : "No active review.");
 				} else if (action === "settings") {
-					await openSettings(ctx, config);
+					await settingsMenu(ctx);
 				} else if (action === "recap") {
 					if (!latest.length) return ctx.ui.notify("No completed review task in this session.");
 					await showRecap(ctx, latest);
@@ -191,7 +193,7 @@ export default function piReview(pi: ExtensionAPI) {
 					try {
 						const { r, durationMs, thinking } = await start(ctx, { base: action || undefined }, undefined, (line, progress) => {
 							// Keep the text status for Git setup and non-TUI clients only.
-							if (!progress || textStatus) ctx.ui.setStatus(statusKey, progress ? undefined : line);
+							if (!progress || textStatus) ctx.ui.setStatus(statusKey, progress ? undefined : ctx.mode === "tui" ? status.starting(line) : line);
 							textStatus = !progress;
 						});
 						const message = ctx.mode === "tui"
