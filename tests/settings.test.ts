@@ -120,29 +120,35 @@ test("review summary reads the latest worktree attempt, scrolls and returns with
 	assert.match(notices.at(-1)!, /Review in progress/);
 });
 
-test("search, pin and clear independent model and thinking overrides", async t => {
+test("choose reviewer model then thinking, saving both only on confirmation", async t => {
 	const { path, run, read, screens, errors } = setup(t);
 	await run([enter], [..."nomatches", esc], [esc]);
 	assert.ok(!existsSync(path));
 	assert.match(screens[0], /session \(one\/active\)/);
 	assert.match(screens[0], /session \(high\)/);
-	await run([enter], [..."two", enter], [..."think", enter], [down, down, enter], [esc]);
+	await run([..."think", enter], [..."two", enter], [esc], [esc]);
+	assert.match(screens.at(-2)!, /Reviewer thinking · two\/reviewer/);
+	assert.ok(!existsSync(path));
+	await run([enter], [..."two", enter], [down, down, enter], [esc]);
 	assert.deepEqual(read(), { ...defaults, model: "two/reviewer", thinking: "minimal" });
-	await run([enter], [..."session", enter], [..."think", enter], ["\x1b[A", "\x1b[A", enter], [esc]);
+	assert.match(screens.at(-1)!, /Reviewer model & thinking\s+two\/reviewer · minimal/);
+	await run([enter], [..."session", enter], [enter], [esc]);
+	assert.deepEqual(read(), { ...defaults, thinking: "minimal" });
+	await run([enter], [enter], ["\x1b[A", "\x1b[A", enter], [esc]);
 	assert.deepEqual(read(), defaults);
 	assert.deepEqual(errors, []);
 });
 
 test("model picker opens on scoped models, Tab shows all, and an out-of-scope pin stays visible", async t => {
 	const { run, screens, read, errors } = setup(t, undefined, [{ provider: "one", id: "reviewer" }]);
-	await run([enter], [..."reviewer", "\t", down, enter], [esc]);
+	await run([enter], [..."reviewer", "\t", down, enter], [enter], [esc]);
 	assert.match(screens[1], /→ ✓ session/);
 	assert.match(screens[1], /reviewer \[one\]/);
 	assert.doesNotMatch(screens[1], /\[two\]/);
 	assert.match(screens[10], /> reviewer.*\[one\].*\[two\]/s);
 	assert.equal(read().model, "two/reviewer");
 	screens.length = 0;
-	await run([enter], ["\t", "\t", ..."session", enter], [esc]);
+	await run([enter], ["\t", "\t", ..."session", enter], [enter], [esc]);
 	assert.match(screens[1], /→ ✓ reviewer \[two\]/);
 	assert.doesNotMatch(screens[2], /\[two\]/);
 	assert.deepEqual(read(), defaults);
@@ -157,20 +163,33 @@ test("fallbackModel is optional and requires a provider/model identity", () => {
 	}
 });
 
+test("fallback thinking accepts session or a valid thinking level", () => {
+	for (const fallbackThinking of ["session", "off", "low", "max"]) {
+		assert.equal(parseSettings(JSON.stringify({ fallbackThinking })).fallbackThinking, fallbackThinking);
+	}
+	for (const fallbackThinking of ["", "extra", null, 1]) {
+		assert.throws(() => parseSettings(JSON.stringify({ fallbackThinking })), /fallbackThinking/);
+	}
+});
+
 test("fallback picker defaults to Off, respects model scope, and saves independently", async t => {
 	const { path, run, screens, read, errors } = setup(t, undefined, [{ provider: "one", id: "reviewer" }]);
 	const fallback = [..."fallback", enter];
 	writeFileSync(path, '{"model":"one/reviewer"}');
 	await run(fallback, [esc], [esc]);
-	assert.match(screens.at(-1)!, /→ Fallback model\s+Off/);
+	assert.match(screens.at(-1)!, /→ Fallback model & thinking\s+Off/);
 	assert.match(screens.at(-2)!, /→ ✓ Off/);
 	assert.match(screens.at(-2)!, /reviewer \[one\]/);
 	assert.doesNotMatch(screens.at(-2)!, /\[two\]|Follow the session model/);
 	assert.equal(readFileSync(path, "utf8"), '{"model":"one/reviewer"}');
 
-	await run(fallback, ["\t", ..."two", enter], [esc]);
+	await run(fallback, ["\t", ..."two", enter], [enter], [esc]);
 	assert.deepEqual(read(), { ...defaults, model: "one/reviewer", fallbackModel: "two/reviewer" });
-	assert.match(screens.at(-1)!, /→ Fallback model\s+two\/reviewer/);
+	assert.match(screens.at(-2)!, /Fallback thinking · two\/reviewer.*→ ✓ reviewer/s);
+	assert.match(screens.at(-1)!, /→ Fallback model & thinking\s+two\/reviewer · reviewer \(high\)/);
+	await run(fallback, [enter], [down, down, enter], [esc]);
+	assert.equal(read().fallbackThinking, "off");
+	assert.match(screens.at(-1)!, /two\/reviewer · off/);
 
 	await run(fallback, ["\t", enter], [esc]);
 	assert.match(screens.at(-3)!, /→ ✓ reviewer \[two\]/);
@@ -179,6 +198,26 @@ test("fallback picker defaults to Off, respects model scope, and saves independe
 	assert.deepEqual(read(), { ...defaults, model: "one/reviewer" });
 	assert.doesNotMatch(readFileSync(path, "utf8"), /fallbackModel/);
 	assert.deepEqual(errors, []);
+});
+
+test("fallback thinking can follow the reviewer, follow the session, or stay pinned", async t => {
+	const { path, run, screens, read } = setup(t);
+	const fallback = [down, enter];
+	const primary = { ...defaults, thinking: "low" };
+	writeFileSync(path, JSON.stringify(primary));
+	await run(fallback, [..."two", enter], [down, enter], [esc]);
+	const both = { ...primary, fallbackModel: "two/reviewer" };
+	assert.deepEqual(read(), { ...both, fallbackThinking: "session" });
+	assert.match(screens.at(-1)!, /two\/reviewer · session \(high\)/);
+	await run(fallback, [..."one", enter], [esc], [esc]);
+	assert.deepEqual(read(), { ...both, fallbackThinking: "session" });
+	await run(fallback, [enter], [down, down, enter], [esc]);
+	assert.deepEqual(read(), { ...both, fallbackThinking: "minimal" });
+	await run([enter], [enter], [down, enter], [esc]);
+	assert.deepEqual(read(), { ...both, thinking: "medium", fallbackThinking: "minimal" });
+	await run(fallback, [enter], ["\x1b[A", "\x1b[A", "\x1b[A", enter], [esc]);
+	assert.deepEqual(read(), { ...both, thinking: "medium" });
+	assert.match(screens.at(-1)!, /two\/reviewer · reviewer \(medium\)/);
 });
 
 test("a missing fallback pin remains visible and reset turns it off", async t => {
@@ -199,7 +238,7 @@ test("only model IDs, not provider names, can contain slashes in a saved pin", a
 		{ provider: "local/team", id: "review" },
 		{ provider: "local", id: "team/review" },
 	]);
-	await run([enter], [down, enter], [esc]);
+	await run([enter], [down, enter], [enter], [esc]);
 	assert.doesNotMatch(screens[1], /local\/team/);
 	assert.match(screens[1], /team\/review \[local\]/);
 	assert.equal(read().model, "local/team/review");
@@ -219,7 +258,7 @@ test("an unsavable or removed scope keeps the session row distinct from a collid
 	const { path, run, screens, read, errors } = setup(t, [collision, { provider: "two", id: "reviewer" }],
 		[collision, { provider: "gone", id: "removed" }]);
 	writeFileSync(path, '{"model":"two/reviewer"}');
-	await run([enter], ["\t", enter], [esc]);
+	await run([enter], ["\t", enter], [enter], [esc]);
 	assert.match(screens[1], /→ ✓ reviewer \[two\]/);
 	assert.match(screens[2], /→\s+session \(Follow/);
 	assert.doesNotMatch(screens[2], /\[two\]|removed/);
@@ -239,7 +278,7 @@ test("a stale pin does not hide login guidance when there are no available model
 test("a concurrent writer owns the settings lock until its save completes", async t => {
 	const { path, run, errors } = setup(t);
 	mkdirSync(`${path}.lock`);
-	await run([enter], [down, enter]);
+	await run([enter], [down, enter], [enter]);
 	assert.match(errors[0], /save in progress/);
 	assert.ok(!existsSync(path));
 	assert.ok(existsSync(`${path}.lock`));

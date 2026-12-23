@@ -111,7 +111,9 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 	const name = primary ? `${primary.provider}/${primary.id}` : settings.model ?? "session";
 	const fallback = settings.fallbackModel !== name ? settings.fallbackModel : undefined;
 	if (!primary && !fallback) throw new Error("No reviewer model available. Check /pi-review.");
-	const level = settings.thinking ?? ctx.thinkingLevel ?? "off";
+	const sessionLevel = ctx.thinkingLevel ?? "off";
+	const level = settings.thinking ?? sessionLevel;
+	const fallbackLevel = settings.fallbackThinking === "session" ? sessionLevel : settings.fallbackThinking ?? level;
 	const thinking = primary ? clampThinkingLevel(primary, level) : "off";
 	const reviewer: Reviewer = async task => {
 		if (!fallback && primary) return attempt(task, primary, thinking);
@@ -130,7 +132,7 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 			if (exhausted.has(fallback)) throw new Error("Quota exhausted earlier in this session");
 			const backup = find(fallback);
 			if (!backup) throw new Error("No fallback model available. Check /pi-review.");
-			const effective = clampThinkingLevel(backup, level);
+			const effective = clampThinkingLevel(backup, fallbackLevel);
 			const inspection = await task.restart(fallback, effective, failure.reason);
 			return await attempt({ ...task, inspection }, backup, effective);
 		} catch (error) {

@@ -2,7 +2,9 @@
 
 ## Unreleased
 
-- Add an optional **Fallback model** in `/pi-review` to restart the same round once on exhausted credits, model unavailability or persistent provider errors.
+- Choose a model and then its thinking level for each reviewer in `/pi-review`. The fallback follows the main reviewer’s setting unless you set `fallbackThinking`.
+
+- Add an optional fallback model in `/pi-review` to restart the same round once on exhausted credits, model unavailability or persistent provider errors.
 
 - Enlarge the review bubble, ✔, ✖ and the short-format ⚠ in Kitty without adding columns. Update both the optional Kitty font and its mapping.
 
