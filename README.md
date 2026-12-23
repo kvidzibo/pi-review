@@ -63,7 +63,7 @@ Reviewer `codemode` runs JavaScript in a fresh QuickJS sandbox to batch and filt
 
 ### Review status
 
-Once a review starts in Pi’s terminal, its status appears alongside other extensions on the bottom line of Pi’s footer. Both the tool and `/review` show the current round, elapsed time and finding count here. When the review finishes, the row shows the latest result, number of attempts and total recorded review time. The finished count and time include all tool and manual reviews across tasks and worktrees in this Pi session. Pi Review saves each attempt’s duration, worktree and result in the session, outside model context. Totals survive reload and resume, but start fresh in a new or forked session. Pi writes a new session to disk only after the conversation starts. For tool reviews, round numbers in the footer, cards and recap count attempts in the current task separately per worktree. Retries and base changes advance the displayed round. After Pi settles, the next task starts at Round 1. Manual `/review` commands still use the worktree’s review cycle. A running review takes priority over a finished one.
+Once a review starts in Pi’s terminal, its status appears alongside other extensions on the bottom line of Pi’s footer. Both the tool and `/review` show elapsed time, the current round and finding count here. When the review finishes, the row shows total recorded review time, number of attempts and latest result. The finished count and time include all tool and manual reviews across tasks and worktrees in this Pi session. Pi Review saves each attempt’s duration, worktree and result in the session, outside model context. Totals survive reload and resume, but start fresh in a new or forked session. Pi writes a new session to disk only after the conversation starts. For tool reviews, round numbers in the footer, cards and recap count attempts in the current task separately per worktree. Retries and base changes advance the displayed round. After Pi settles, the next task starts at Round 1. Manual `/review` commands still use the worktree’s review cycle. A running review takes priority over a finished one.
 
 In fullscreen mode with Pi’s built-in footer, click the elapsed or total time to toggle a panel above the editor. It lists active reviews or the runs behind the finished total, with individual times. Scroll with the mouse wheel; click the time again or press Esc to close. The panel closes when the last review finishes. Click the rest of the review status to see the reviewed worktree, live progress, findings, file locations and evidence. The view follows that attempt through completion. Use ↑/↓ or Page Up/Down to scroll and Esc to close it. Custom footers control how they display extension statuses and handle clicks. Without mouse support, use `/pi-review` → **Review summary** in the reviewed worktree for the latest saved attempt.
 
@@ -71,18 +71,18 @@ Open **/pi-review → Bottom bar** to choose the fields. Use ↑/↓ and Space o
 
 | Phase | Fields | Full (default) | Short format |
 | --- | --- | --- | --- |
-| During review | Round, elapsed time, finding count | `Round 2 · 45s · 3 findings` | `R2 · 45s · ⚠ 3` |
-| After review | Result, run count, total time | `✔ Clean · 3 runs · 2m 15s` | `✔ · ×3 · 2:15` |
+| During review | Elapsed time, round, finding count | `45s · Round 2 · 3 findings` | `45s · R2 · ⚠ 3` |
+| After review | Total time, run count, result | `2m 15s · 3 runs · Clean` | `2:15 · ×3` |
 
-**Short format** applies to both phases without changing field visibility. A completed review with findings shows the count as its result. Even in full format, Pi’s built-in footer shortens `Round 2` to `R2` when the shared line would overflow.
+**Short format** uses the status colour alone for clean and failed reviews. If only Result is enabled, the coloured review indicator stays visible. A completed review with findings shows the count as its result. Even in full format, Pi’s built-in footer shortens `Round 2` to `R2` when the shared line would overflow.
 
 In `review.json`, the optional `bottomBar` object accepts `short` (default `false`) and `round`, `elapsed`, `findings`, `result`, `runs`, `total` (default `true`). For example, `"bottomBar": { "short": true, "runs": false }` hides the run count and shortens the other fields.
 
-The Nerd Fonts code-review bubble (U+F4AF) follows the review state: accent while running, success for clean, warning for findings or incomplete reviews, error for failures and muted for cancellations. Set `"statusIcon": false` in `review.json` to use `[review]` instead.
+The Nerd Fonts code-review bubble (U+F4AF), time and round or run count follow the review state: accent while running, success for clean, warning for findings or incomplete reviews, error for failures and muted for cancellations. Set `"statusIcon": false` in `review.json` to use `[review]` instead.
 
 #### Larger icons in Kitty
 
-In direct, true-colour Kitty sessions, Pi Review uses [Pi Child](https://github.com/kvidzibo/pi-child) check and cross images for footer verdicts and a custom [warning triangle](fonts/warning.svg) for short finding counts. Each uses the symbol and its following space, so the rest of the row stays put. A standalone short verdict, multiplexers and other terminals keep the text symbols.
+In direct, true-colour Kitty sessions, Pi Review uses a custom [warning triangle](fonts/warning.svg) for short finding counts. It occupies the symbol and its following space, so the count stays put. Multiplexers and other terminals keep the text symbol.
 
 The optional **Pi Review Icons** font enlarges the bubble, ✔, ✖ and the short format’s ⚠ by using the space after each symbol. The finding count stays in the same column. If you already use the font, update both files. On Linux, run these commands from the package or checkout directory:
 
