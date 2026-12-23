@@ -4,15 +4,14 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
-import { stripVTControlCharacters } from "node:util";
 import { createEventBus, initTheme, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { getKeybindings, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { getKeybindings, stripTerminalSequences, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { worktree } from "../src/git.ts";
 import { save } from "../src/history.ts";
 import { adaptiveDefaults, defaults, type Run, type Settings } from "../src/schema.ts";
 import { openSettings, parseSettings, readSettings } from "../src/settings.ts";
 
-const enter = "\r", esc = "\x1b", down = "\x1b[B", backspace = "\x7f";
+const enter = "\r", esc = "\x1b", down = "\x1b[B", backspace = "\x7f", clear = "\x15";
 
 function setup(t: TestContext, models = [{ provider: "one", id: "reviewer" }, { provider: "two", id: "reviewer" }], scoped: typeof models = []) {
 	const dir = mkdtempSync(join(tmpdir(), "pi-review-menu-"));
@@ -22,7 +21,8 @@ function setup(t: TestContext, models = [{ provider: "one", id: "reviewer" }, { 
 	const events = createEventBus();
 	const screens: string[] = [], errors: string[] = [], saved: Settings[] = [];
 	const theme = { appearance: "dark", bg: (_: string, text: string) => text, fg: (_: string, text: string) => text, bold: (text: string) => text, style: (text: string) => text };
-	type Factory = (tui: { terminal: { rows: number }; requestRender(): void }, palette: typeof theme, keys: ReturnType<typeof getKeybindings>, done: (value: unknown) => void) => Component;
+	const terminal = { rows: 45, columns: 80 };
+	type Factory = (tui: { terminal: typeof terminal; requestRender(): void }, palette: typeof theme, keys: ReturnType<typeof getKeybindings>, done: (value: unknown) => void) => Component;
 	const ui = {
 		async custom(_factory: Factory): Promise<unknown> { throw new Error("Unexpected dialog"); },
 		async editor(_title: string, _text: string): Promise<string | undefined> { return undefined; },
@@ -36,19 +36,35 @@ function setup(t: TestContext, models = [{ provider: "one", id: "reviewer" }, { 
 			refresh: async () => ({ aborted: false, errors: new Map() }) },
 	} as unknown as ExtensionContext;
 	// Drive the actual Pi lists and input fields, one sequence per dialog.
-	async function run(...dialogs: string[][]) {
+	async function run(...dialogs: (string | { click: string })[][]) {
 		function drive(factory: Factory) {
 			const keys = dialogs.shift();
 			assert.ok(keys, "Unexpected dialog");
 			let completed = false, result: unknown;
-			const view = factory({ terminal: { rows: 18 }, requestRender() {} }, theme, getKeybindings(), (value: unknown) => {
+			const view = factory({ terminal, requestRender() {} }, theme, getKeybindings(), (value: unknown) => {
 				completed = true;
 				result = value;
 			});
+			function render(width: number) {
+				const lines = view.render(width);
+				for (const line of lines) assert.ok(visibleWidth(line) <= width, `Overflow at ${width}: ${stripTerminalSequences(line)}`);
+				return lines;
+			}
 			for (const key of keys) {
-				for (const width of [18, 28, 80]) assert.ok(view.render(width).every(line => visibleWidth(line) <= width));
-				screens.push(stripVTControlCharacters(view.render(80).join("\n")));
-				view.handleInput!(key);
+				assert.ok(!completed, "Dialog closed before the last input");
+				render(18);
+				render(28);
+				const width = terminal.columns;
+				const lines = render(width).map(stripTerminalSequences);
+				screens.push(lines.join("\n"));
+				if (typeof key === "string") view.handleInput!(key);
+				else {
+					const y = lines.findIndex(line => line.includes(key.click));
+					assert.notEqual(y, -1, key.click);
+					const x = visibleWidth(lines[y].slice(0, lines[y].indexOf(key.click)));
+					assert.ok(view.handleMouse!({ type: "click", button: "left", x, y, screenX: x, screenY: y,
+						width, height: lines.length, shift: false, alt: false, ctrl: false })?.handled);
+				}
 			}
 			assert.ok(completed, "Dialog did not close");
 			return result;
@@ -63,8 +79,93 @@ function setup(t: TestContext, models = [{ provider: "one", id: "reviewer" }, { 
 		if (failure) throw failure;
 		assert.deepEqual(dialogs, [], errors.join("\n"));
 	}
-	return { dir, path, ctx, events, ui, run, screens, errors, saved, read: () => readSettings(path) };
+	return { dir, path, ctx, events, ui, terminal, run, screens, errors, saved, read: () => readSettings(path) };
 }
+
+test("/pi-review groups settings in navigation order at regular and wide widths", async t => {
+	const { run, terminal, screens } = setup(t);
+	for (const width of [75, 253]) {
+		terminal.columns = width;
+		await run([esc]);
+		const menu = screens.at(-1)!;
+		assert.match(menu, /Review settings.*Models & thinking.*→ Reviewer model.*Adaptive model.*Fallback model/s);
+		assert.match(menu, /Fallback model.*Review policy.*Full review rounds.*Medium finding limit/s);
+		assert.match(menu, /Medium finding limit.*Results & display.*Review summary.*After-task recap.*Bottom bar/s);
+		assert.match(menu, /Bottom bar.*Configuration.*Edit raw JSON.*Restore defaults/s);
+		assert.doesNotMatch(menu, /Pi Context|model & thinking/);
+	}
+});
+
+test("long model values keep thinking on a continuation line at 75 columns", async t => {
+	const { path, run, terminal, screens } = setup(t);
+	const model = "provider/long-reviewer-model-with-version-2026";
+	writeFileSync(path, JSON.stringify({ model, fallbackModel: model }));
+	terminal.columns = 75;
+	await run([esc]);
+	assert.match(screens[0], /Reviewer model[^\n]*\n\s*Thinking: session \(high\)/);
+	assert.match(screens[0], /Fallback model[^\n]*\n\s*Thinking: reviewer \(high\)/);
+	terminal.columns = 253;
+	await run([esc]);
+	assert.ok(screens[1].includes(`${model} · session (high)`));
+	assert.ok(screens[1].includes(`${model} · reviewer (high)`));
+});
+
+test("short menus keep the selected configuration row visible", async t => {
+	const { run, terminal, screens } = setup(t);
+	terminal.rows = 18;
+	await run([...Array(9).fill(down), esc]);
+	assert.match(screens.at(-1)!, /→ Restore defaults/);
+	for (const screen of screens) assert.ok(screen.split("\n").length <= terminal.rows);
+});
+
+test("fuzzy label filtering survives a cancelled picker and Ctrl+U restores the menu", async t => {
+	const { run, screens, saved } = setup(t);
+	await run([..."flbck", enter], [esc], [clear, esc]);
+	assert.match(screens.at(-2)!, /→ Fallback model/);
+	assert.doesNotMatch(screens.at(-2)!, /Adaptive model|Review policy/);
+	assert.match(screens.at(-1)!, /Adaptive model.*→ Fallback model.*Review policy/s);
+	assert.deepEqual(saved, []);
+});
+
+test("Enter prioritizes the best label over earlier thinking levels and aliases", async t => {
+	const { path, run, read, ui, screens } = setup(t);
+	writeFileSync(path, '{"thinking":"medium"}');
+	await run([..."medium", enter, "5", enter], [esc]);
+	assert.equal(read().mediumLimit, 5);
+	assert.match(screens.at(-1)!, /Reviewer model.*→ Medium finding limit/s);
+
+	ui.select = async (_title, choices) => choices[1];
+	await run([..."recap", enter], [esc]);
+	assert.equal(read().taskSummary, "detailed");
+	assert.match(screens.at(-1)!, /Review summary.*→ After-task recap/s);
+});
+
+test("clicking a numeric row starts inline editing on that row", async t => {
+	const { run, read, screens } = setup(t);
+	await run([{ click: "Medium finding limit" }, "7", enter], [esc]);
+	assert.deepEqual(read(), { ...defaults, mediumLimit: 7 });
+	assert.match(screens.at(-1)!, /→ Medium finding limit\s+7/);
+});
+
+test("no results cannot activate a row and a changed value clears a stale filter", async t => {
+	const { run, screens, saved } = setup(t);
+	await run([..."modelz", enter, { click: "Clear" }, "2", enter, "4", { click: "save for all projects" }], [esc]);
+	assert.match(screens[7], /No matching settings/);
+	assert.deepEqual(saved, [{ ...defaults, mediumLimit: 4 }]);
+	assert.match(screens.at(-1)!, /Full review rounds.*→ Medium finding limit\s+4\b/s);
+});
+
+test("Escape discards invalid inline input without closing the menu", async t => {
+	const { path, run, screens, saved, errors } = setup(t);
+	writeFileSync(path, '{"fullRounds":42}');
+	await run([..."rounds", enter, backspace, enter, esc, esc]);
+	assert.match(screens.at(-2)!, /Full review rounds.*Enter a whole number from 1 to 100/s);
+	assert.match(screens.at(-1)!, /→ Full review rounds\s+42/);
+	assert.doesNotMatch(screens.at(-1)!, /Enter a whole number/);
+	assert.deepEqual(saved, []);
+	assert.deepEqual(errors, []);
+	assert.equal(readFileSync(path, "utf8"), '{"fullRounds":42}');
+});
 
 test("unavailable review history leaves the settings menu open", async t => {
 	const { dir, run, ui, screens } = setup(t);
@@ -87,7 +188,8 @@ test("unavailable review history leaves the settings menu open", async t => {
 });
 
 test("review summary reads the latest worktree attempt, scrolls and returns without saving", async t => {
-	const { dir, path, run, ui, screens } = setup(t);
+	const { dir, path, run, ui, screens, terminal } = setup(t);
+	terminal.rows = 18;
 	execFileSync("git", ["init", "-q"], { cwd: dir });
 	const tree = await worktree(dir);
 	const notices: string[] = [];
@@ -132,7 +234,7 @@ test("choose reviewer model then thinking, saving both only on confirmation", as
 	assert.ok(!existsSync(path));
 	await run([enter], [..."two", enter], [down, down, enter], [esc]);
 	assert.deepEqual(read(), { ...defaults, model: "two/reviewer", thinking: "minimal" });
-	assert.match(screens.at(-1)!, /Reviewer model & thinking\s+two\/reviewer · minimal/);
+	assert.match(screens.at(-1)!, /→ Reviewer model\s+two\/reviewer · minimal/);
 	await run([enter], [..."session", enter], [enter], [esc]);
 	assert.deepEqual(read(), { ...defaults, thinking: "minimal" });
 	await run([enter], [enter], ["\x1b[A", "\x1b[A", enter], [esc]);
@@ -177,10 +279,10 @@ test("Pi Context appears after fallback only when available and retries a failed
 	});
 	await run([down, down, down, enter], [enter], [esc]);
 	assert.deepEqual(requests, [false, true, true].map(edit => ({ role: "pi-review", ctx, edit })));
-	assert.match(screens.at(-6)!, /→ Reviewer model & thinking/);
+	assert.match(screens.at(-6)!, /→ Reviewer model/);
 	assert.match(screens.at(-5)!, /→ Adaptive model/);
-	assert.match(screens.at(-4)!, /→ Fallback model & thinking/);
-	assert.match(screens.at(-3)!, /→ Pi Context\s+Default/);
+	assert.match(screens.at(-4)!, /→ Fallback model/);
+	assert.match(screens.at(-3)!, /Fallback model.*→ Pi Context\s+Default.*Review policy/s);
 	assert.deepEqual(errors, ["Picker failed"]);
 	assert.match(screens.at(-2)!, /→ Pi Context\s+Default/);
 	assert.match(screens.at(-1)!, /→ Pi Context\s+Focused/);
@@ -201,7 +303,8 @@ test("fallback picker defaults to Off, respects model scope, and saves independe
 	const fallback = [..."fallback", enter];
 	writeFileSync(path, '{"model":"one/reviewer"}');
 	await run(fallback, [esc], [esc]);
-	assert.match(screens.at(-1)!, /→ Fallback model & thinking\s+Off/);
+	assert.match(screens.at(-1)!, /→ Fallback model\s+Off/);
+	assert.doesNotMatch(screens.at(-1)!, /Adaptive model|Full review rounds/);
 	assert.match(screens.at(-2)!, /→ ✓ Off/);
 	assert.match(screens.at(-2)!, /reviewer \[one\]/);
 	assert.doesNotMatch(screens.at(-2)!, /\[two\]|Follow the session model/);
@@ -210,7 +313,7 @@ test("fallback picker defaults to Off, respects model scope, and saves independe
 	await run(fallback, ["\t", ..."two", enter], [enter], [esc]);
 	assert.deepEqual(read(), { ...defaults, model: "one/reviewer", fallbackModel: "two/reviewer" });
 	assert.match(screens.at(-2)!, /Fallback thinking · two\/reviewer.*→ ✓ reviewer/s);
-	assert.match(screens.at(-1)!, /→ Fallback model & thinking\s+two\/reviewer · reviewer \(high\)/);
+	assert.match(screens.at(-1)!, /→ Fallback model\s+two\/reviewer · reviewer \(high\)/);
 	await run(fallback, [enter], [down, down, enter], [esc]);
 	assert.equal(read().fallbackThinking, "off");
 	assert.match(screens.at(-1)!, /two\/reviewer · off/);
@@ -448,7 +551,7 @@ test("the settings menu omits Bash only and leaves legacy files alone until save
 	await run([esc]);
 	assert.doesNotMatch(screens.at(-1)!, /Bash only/i);
 	assert.equal(readFileSync(path, "utf8"), original);
-	await run([..."rounds", enter], [backspace, "6", enter], [esc]);
+	await run([..."rounds", enter, backspace, "6", enter], [esc]);
 	assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { ...defaults, fullRounds: 6 });
 	assert.deepEqual(errors, []);
 });
@@ -461,7 +564,7 @@ test("after-task display modes persist, cancel and reset independently of the sa
 		ui.select = async (_title, choices) => choices[i];
 		await run(after, [esc]);
 		assert.equal(read().taskSummary, mode);
-		assert.match(screens.at(-1)!, /→ After task/);
+		assert.match(screens.at(-1)!, /→ After-task recap/);
 	}
 	ui.select = async () => undefined;
 	await run(after, [esc]);
@@ -473,13 +576,18 @@ test("after-task display modes persist, cancel and reset independently of the sa
 });
 
 test("numeric fields enforce limits, explain the actual trigger and confirm reset", async t => {
-	const { run, ui, read, errors, screens } = setup(t);
-	await run([..."rounds", enter], [backspace, "0", enter], [enter], [backspace, "1", "0", "0", enter],
-		[down, enter], [backspace, "0", enter], [..."reset", enter], [esc]);
+	const { run, ui, read, errors, screens, saved } = setup(t);
+	const rounds = [..."rounds", enter, "0", enter, backspace, ..."100", enter];
+	const limit = [clear, down, enter, ..."101", enter, backspace, backspace, backspace, "0", enter];
+	await run(rounds, limit, [..."reset", enter], [esc]);
+	assert.deepEqual(saved, [{ ...defaults, fullRounds: 100 }, { ...defaults, fullRounds: 100, mediumLimit: 0 }]);
 	assert.deepEqual(read(), { ...defaults, fullRounds: 100, mediumLimit: 0 });
-	assert.equal(errors.length, 1);
-	assert.match(errors[0], /whole number/);
-	assert.ok(screens.some(s => s.includes("1+ medium findings")));
+	assert.deepEqual(errors, []);
+	assert.ok(screens.some(s => s.includes("Enter a whole number from 1 to 100")));
+	assert.ok(screens.some(s => s.includes("Enter a whole number from 0 to 100")));
+	assert.match(screens[rounds.length], /→ Full review rounds\s+100\b/);
+	assert.doesNotMatch(screens[rounds.length], /Medium finding limit/);
+	assert.match(screens[rounds.length + limit.length], /→ Medium finding limit\s+0\b.*1\+ medium findings/s);
 	ui.select = async (_title, options) => options[1];
 	await run([..."reset", enter], [esc]);
 	assert.deepEqual(read(), defaults);

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Group `/pi-review` settings by purpose, keep long reviewer IDs and thinking levels readable, and edit review rounds and finding limits in place without losing the filter.
+
 - Match Pi Child’s overview layout: align review status, time and findings above each worktree, separate runs with dividers and wrap content at 140 columns or less.
 
 - Share fresh Claude Bridge usage readings across Pi sessions so the first review in a new session can switch to the quota-saving model.

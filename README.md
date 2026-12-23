@@ -103,7 +103,7 @@ When Pi uses the review tool, a terminal notification shows one card per worktre
 
 When a multi-round recap would overflow the terminal, Pi shows a shorter overview with the latest range and verdict, earlier coverage warnings and a link to `/review recap` for the full evidence. The recap is kept in memory until another review task settles, the session changes or Pi reloads. The notification adds nothing to model context and doesn't run another review. Manual `/review` commands don't trigger a second notification.
 
-Choose **After task** in `/pi-review` or set `taskSummary` in `review.json`:
+Choose **After-task recap** in `/pi-review` or set `taskSummary` in `review.json`:
 
 - `compact` (default): latest summary, up to three finding titles, review history and up to three distinct earlier unconfirmed limits. Across cycles, the history shows pinned ranges and groups identical retries.
 - `detailed`: every round and retry in chronological order, each with its own verdict, finding count, commit range, scope, model, duration, full summary, coverage limits and all findings with evidence. If a new cycle starts, the recap shows each cycle’s target without restarting the displayed round number. Only the latest review sets the next step.
@@ -129,9 +129,11 @@ Opening a transcript doesn't restart the review loop. Any follow-up uses normal 
 - For gaps or skipped diffs, the reviewer must say whether the same tools and files could cover them on retry. Missing source or inaccessible dependencies need intervention: the tool returns `blocked: true` and doesn't request a retry for that gap. A second consecutive partial review on the same HEAD also sets `blocked`. Serious findings can still require re-review after fixes and unblocking. These flags guide the agent; they don't disable manual reviews.
 - The first nine complete rounds cover the full diff. Later rounds review fixes since the last fully assessed head, falling back to the full range on an unchanged head. Partial or failed attempts don't move the baseline. A branch switch, moved target, changed merge base or rewritten head lineage starts a fresh cycle.
 
-Defaults use Pi's current model and thinking level (clamped to supported levels) in a new conversation, **not** the parent transcript. Use `/pi-review` to pin a reviewer without changing your session. Type to filter settings, then press Enter to edit.
+Defaults use Pi's current model and thinking level (clamped to supported levels) in a new conversation, **not** the parent transcript. Use `/pi-review` to pin a reviewer without changing your session. The menu groups settings by purpose. Use ↑/↓ or type to filter, then press Enter to open a row. Ctrl+U clears the filter. In fullscreen you can also click a row. Long model IDs and thinking levels use separate lines when needed.
 
-In **Reviewer model & thinking** or **Fallback model & thinking**, choose the model first, then its thinking level. Confirming the level saves both choices together. Escape cancels the pair. To change just the level, confirm the current model. The reviewer can follow the `session` model and thinking level independently.
+Edit **Full review rounds** and **Medium finding limit** in place. Type a new number, then press Enter to save it for all projects or Esc to discard the edit. A second Esc closes the menu.
+
+In **Reviewer model** or **Fallback model**, choose the model first, then its thinking level. Confirming the level saves both choices together. Escape cancels the pair. To change just the level, confirm the current model. The reviewer can follow the `session` model and thinking level independently.
 
 The model picker works like Pi's `/model`: it opens on your scoped models, Tab switches between scoped and all, and typing searches the current list. It opens on all models if none are scoped or your saved reviewer is outside the scope. The picker excludes provider names containing `/` because the first slash separates the provider from the model ID. Each confirmed change saves immediately across projects; Escape goes back without undoing earlier changes. **Restore defaults** asks for confirmation. Saves briefly take a `review.json.lock` directory beside the file. If a crash leaves it behind, verify no other session is saving before removing the empty directory.
 
@@ -177,7 +179,7 @@ For a provider-only preset like **Bundled · Reviewer**, list any extension-back
 
 ### Adaptive reviewer
 
-In **/pi-review → Adaptive model**, select **Primary reviewer** and **Conserve quota with**, then turn on **Automatic switching**. Choose two different Claude Bridge models. The primary is the same reviewer as in **Reviewer model & thinking** and can follow the session. Changing either model here keeps your thinking and error fallback settings.
+In **/pi-review → Adaptive model**, select **Primary reviewer** and **Conserve quota with**, then turn on **Automatic switching**. Choose two different Claude Bridge models. The primary is the same reviewer as in **Reviewer model** and can follow the session. Changing either model here keeps your thinking and error fallback settings.
 
 Switching is off by default. It affects manual and tool reviews, not your chat model. The quota-saving model defaults to Sonnet 5.6, including for existing settings without `adaptive.savingModel`. Example `review.json`:
 

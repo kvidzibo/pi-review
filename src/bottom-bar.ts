@@ -54,6 +54,12 @@ const switches = [
 	["result", "Result"], ["runs", "Run count"], ["total", "Total time"],
 ] as const;
 
+export function bottomBarLabel(settings: BarSettings) {
+	const bar = { ...defaults, ...settings.bottomBar };
+	const count = switches.filter(([key]) => key !== "short" && bar[key]).length;
+	return `${bar.short ? "Short" : "Full"} · ${count === switches.length - 1 ? "all fields" : count + (count === 1 ? " field" : " fields")}`;
+}
+
 export async function editBottomBar(ctx: ExtensionContext, settings: Settings, save: (next: Settings) => void) {
 	const error = await ctx.ui.custom<unknown>((tui, theme, keys, done) => {
 		const border = new DynamicBorder(s => theme.fg("border", s));
