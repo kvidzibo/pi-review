@@ -991,10 +991,37 @@ test("native retries apply without a fallback and within the backup attempt", as
 	assert.deepEqual(accounted, ["one", "one", "one", "one", "two", "two", "two"]);
 });
 
+test("a smaller affordable request switches this review only, unlike exhausted credits", async t => {
+	const { answers, run, requests, diff, finish } = await fallbackReview(t);
+	answers.push("402 This request requires more credits, or fewer max_tokens. You requested up to 8192 tokens, but can only afford 1024", diff, finish);
+	const result = (await run()).details;
+	assert.equal(result.outcome, "clean", result.summary);
+	assert.equal(result.fallback.reason, "request exceeds available credits");
+	answers.push(diff, finish);
+	assert.equal((await run()).details.model, "one/main");
+	answers.push("402 Payment required: out of credits, can only afford 0 tokens", diff, finish, diff, finish);
+	assert.equal((await run()).details.fallback.reason, "quota exhausted");
+	assert.equal((await run()).details.model, "two/team/backup");
+	assert.deepEqual(requests.map(r => r.provider), ["one", "two", "two", "one", "one", "one", "two", "two", "two", "two"]);
+});
+
+test("per-minute usage limits and quotas both retry the failed turn on the primary", async t => {
+	const { answers, run, requests, diff, finish } = await fallbackReview(t);
+	for (const limit of ["usage limit", "quota"]) {
+		answers.push(diff, `429 ${limit} exceeded per minute`, finish);
+		const result = (await run()).details;
+		assert.equal(result.outcome, "clean", result.summary);
+		assert.equal(result.fallback, undefined);
+		assert.deepEqual(requests.map(r => r.provider), ["one", "one", "one"]);
+		assert.deepEqual(requests[1], requests[2]);
+		requests.length = 0;
+	}
+});
+
 test("short-window quota wording takes priority over billing text and does not mark a model exhausted", async t => {
 	const { answers, run, requests, diff, finish } = await fallbackReview(t);
 	const first = "429 You exceeded your current quota, check billing details. Quota exceeded for GenerateRequestsPerMinute";
-	const second = "429 exceeded your quota of 10 requests per minute";
+	const second = "429 usage limit exceeded per minute";
 	answers.push(first, second, diff, finish);
 	const r = (await run()).details;
 	assert.equal(r.fallback.reason, "provider retries exhausted");
@@ -1648,6 +1675,48 @@ test("diff pages report outstanding paths and other limits cannot hide missing d
 	const transient = await execute();
 	assert.equal(transient.details.outcome, "incomplete");
 	assert.equal(transient.details.rereview, true);
+
+	// Even if the next page is the last, a different prefix cannot close coverage.
+	git("config", "diff.noprefix", "false");
+	answers.push(reviewDiff, () => {
+		git("config", "diff.noprefix", "true");
+		return [call("git", { operation: "diff", page: 2 })];
+	}, finishReview(), [skipped]);
+	const changed = await execute();
+	assert.match(replies().at(-2)!, /Restart from page 1.*Paths needing a complete git diff: 2/s);
+	assert.match(replies().at(-1)!, /Missing complete git diff/);
+	assert.equal(changed.details.outcome, "incomplete");
+	assert.match(changed.details.limits[0], /Paths needing a complete git diff: 2/);
+});
+
+test("a missing-file correction without a retry ID counts once at the medium limit", async t => {
+	const { cwd, config, answers, run, requests, diff, finish } = await fallbackReview(t);
+	config({ mediumLimit: 1 });
+	const issue = { title: "Missing guard", evidence: "Observed", severity: "medium", line: 1 };
+	const corrected = { ...issue, file: "code" };
+	answers.push([...diff, call("log_an_issue", issue)], [call("log_an_issue", corrected)], finish);
+	const result = (await run()).structuredContent;
+	assert.equal(result.status, "completed", result.summary);
+	assert.equal(result.outcome, "changes_required");
+	assert.equal(result.rereview, false);
+	assert.deepEqual(result.limits, []);
+	assert.deepEqual(result.findings, [{ ...corrected, id: "R1-F1" }]);
+	assert.deepEqual(history(join(cwd, ".git/pi-review"))[0].findings, result.findings);
+	assert.equal(requests.length, 3);
+	assert.match(JSON.stringify(requests[1].messages.at(-1)), /Resubmit this finding with retryId: 1/);
+});
+
+test("corrections resolve only the matching rejection, even when an explicit retry follows", async t => {
+	const { answers, run, requests, diff, finish } = await fallbackReview(t);
+	const issue = { title: "Missing guard", evidence: "Observed", severity: "medium" };
+	const log = (args: object) => call("log_an_issue", { ...issue, ...args });
+	answers.push([...diff, log({ line: 1 }), log({ line: 2 })],
+		[log({ file: "code", line: 3 }), log({ file: "code", line: 2 })], finish,
+		[log({ retryId: 2, line: 2, file: "code" }), log({ file: "code", line: 1 })], finish);
+	const result = (await run()).details;
+	assert.equal(result.status, "completed", result.summary);
+	assert.match(JSON.stringify(requests[3].messages.at(-1)), /pending retryId before finishing: 1(?!,)/);
+	assert.deepEqual(result.findings.map((f: { line: number }) => f.line), [3, 2, 1]);
 });
 
 test("registered review tool runs a separate Pi CLI with an isolated transcript and rejects false completion", async t => {

@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { join, posix, resolve } from "node:path";
 import { promisify } from "node:util";
 
@@ -50,7 +51,7 @@ export async function ancestor(cwd: string, old: string, head: string) {
 // Use the same committed attributes across discovery and later pages on Git versions with attr.tree.
 function diffArgs(head: string) {
 	return ["-c", `attr.tree=${head}`, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv",
-		"--no-color", "--ignore-submodules=none", "--submodule=short"];
+		"--no-color", "--ignore-submodules=none", "--submodule=short", "-O/dev/null"]; // Cancel diff.orderFile across pages.
 }
 
 // Without -z Git quotes embedded newlines, so each record counts one file, even for a rename.
@@ -98,7 +99,7 @@ function scope(path = ".") {
 // Only the host supplies revisions and flags. Paths stay literal even when they look like options or pathspecs.
 export async function gitInspector(cwd: string, base: string, head: string) {
 	const remaining = await changes(cwd, base, head);
-	const nextPage = new Map<string, number>();
+	const nextPage = new Map<string, { page: number; prefix: string }>();
 	async function inspect(query: {
 		operation: "changes" | "diff" | "log" | "blame"; path?: string; context?: number; start?: number; page?: number;
 	}) {
@@ -113,13 +114,18 @@ export async function gitInspector(cwd: string, base: string, head: string) {
 				const format = diff ? ["--patch", `--unified=${context}`] : ["--name-status"];
 				const page = query.page ?? 1;
 				const args = [...diffArgs(head), ...format, base, head, "--", ...filter];
-				const { text, more } = await gitPage(cwd, args, page);
-				if (diff && text) {
-					// Only consecutive pages of the same diff count as complete.
+				const { text, more, prefix } = await gitPage(cwd, args, page);
+				if (diff) {
 					const key = JSON.stringify([path, context]);
-					if (page === (nextPage.get(key) ?? 1)) {
-						if (more) nextPage.set(key, page + 1);
-						else for (const name of remaining) {
+					const next = nextPage.get(key);
+					if (page === 1 || page === next?.page) {
+						nextPage.delete(key);
+						// Each page runs Git again. Verify everything skipped was actually delivered.
+						if (page !== 1 && (!text || prefix.copy().digest("hex") !== next?.prefix)) {
+							return "Diff changed between pages. Restart from page 1 with the same arguments.";
+						}
+						if (more) nextPage.set(key, { page: page + 1, prefix: prefix.update(text).digest("hex") });
+						else if (text) for (const name of remaining) {
 							if (!path || name === path || name.startsWith(path + "/")) remaining.delete(name);
 						}
 					}
@@ -147,18 +153,20 @@ export async function gitInspector(cwd: string, base: string, head: string) {
 async function gitPage(cwd: string, args: string[], page: number) {
 	let size = inspectionLimit - 80; // Reserve space for the continuation notice.
 	let skip = (page - 1) * size;
+	const prefix = createHash("sha256");
 	let text = "";
 	for await (const chunk of gitChunks(cwd, args)) {
 		// Move a split surrogate pair to the next page, keeping subsequent offsets fixed.
 		if (skip > 0 && /[\uDC00-\uDFFF]/.test(chunk.charAt(skip))) { skip--; size++; }
+		if (skip) prefix.update(chunk.slice(0, skip));
 		text += chunk.slice(skip);
 		skip = Math.max(0, skip - chunk.length);
 		if (text.length > size) {
 			if (/[\uDC00-\uDFFF]/.test(text[size])) size--;
-			return { text: text.slice(0, size), more: true };
+			return { text: text.slice(0, size), more: true, prefix };
 		}
 	}
-	return { text, more: false };
+	return { text, more: false, prefix };
 }
 
 export async function readBlob(cwd: string, sha: string, path: string, start: number) {
