@@ -14,7 +14,7 @@ import { historyNotice, notice, reviewNotice, showRecap, taskSummary, type Revie
 export { parseSettings } from "./settings.ts";
 
 export default function piReview(pi: ExtensionAPI) {
-	if (process.env.PI_DELEGATE_CHILD === "1" || process.env.PI_REVIEW_WRAPPER_ACTIVE === "1") return;
+	if (process.env.PI_REVIEW_WORKER === "1" || process.env.PI_DELEGATE_CHILD === "1" || process.env.PI_REVIEW_WRAPPER_ACTIVE === "1") return;
 	const config = join(getAgentDir(), "review.json");
 	const active = new Map<string, { controller: AbortController; checkpoint: () => void }>();
 	const exhausted = new Set<string>();

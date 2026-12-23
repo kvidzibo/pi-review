@@ -149,6 +149,22 @@ The model picker works like Pi's `/model`: it opens on your scoped models, Tab s
 
 Use a real provider/model available in Pi. Thinking levels: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (provider support varies). `fullRounds` accepts 1–100, `mediumLimit` 0–100. Nested usage is recorded in Pi.
 
+### Reviewer process and optional pi-context preset
+
+Each attempt runs Pi’s agent loop in a fresh Node process using the host’s bundled Pi CLI. Standalone reviews disable extension discovery, project context files, skills, prompt templates, MCP and built-in tools. The parent handles provider calls (including session-only providers), Bash permissions, pinned reads, finding validation, usage and transcript storage. The worker has no separate persistent session. It must submit a valid `finish_review`; text or a successful process exit alone never counts.
+
+To customize reviewer context, enable pi-context in the user’s Pi settings, assign a preset to **pi-review** in **/pi-context → Presets → Agent assignments**, then add this to `review.json` via **Edit raw JSON**:
+
+```json
+{
+  "launchArgsCommand": ["pi-context", "launch", "--role", "pi-review"]
+}
+```
+
+Use pi-context 0.19+ on PATH, or replace `"pi-context"` with `"node", "/absolute/path/to/pi-context/bin/pi-context.js"`. Remove the field to return to standalone operation. Merely installing pi-context does not change the default. Preset rules and description overrides can change what the reviewer sees; the review tool set and completion checks are enforced by pi-review.
+
+The optional command is an executable and arguments, not shell text. It runs in the reviewed worktree before **each** worker starts, including fallback, with `PI_CHILD_MODEL` and `PI_CHILD_THINKING` set for that attempt. It must print one JSON object containing Pi `args` (string array) and/or `env` (string map) within 15 seconds. Invalid output or a failed command fails the review. Launch plans may enable extension discovery. Use trusted commands and extensions only: they run as your user, can inspect review data and are not sandboxed.
+
 ### Fallback reviewer
 
 The fallback model is off by default. Set it in `/pi-review` or use `fallbackModel` in `review.json`. Choose a different model, ideally one with a separate credit balance. Choose **Off** in the model picker to clear both fallback settings. This does not change Pi’s session model.

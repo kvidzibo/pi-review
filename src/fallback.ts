@@ -40,7 +40,7 @@ function transient(answer: AssistantMessage) {
 // exceptions from custom streams too, without inventing billable usage or tool calls.
 export async function providerCall(request: () => Promise<AssistantMessage>, record: (answer: AssistantMessage) => void,
 	model: NonNullable<ExtensionContext["model"]>, retry: RetrySettings | undefined, signal: AbortSignal) {
-	// streamSimple is outside Pi's agent loop. Retry only the failed turn, never
+	// The parent brokers provider calls. Retry only the failed turn, never
 	// previous tool calls. Hard account limits sometimes arrive as HTTP 429 too.
 	const maxRetries = retry?.enabled === false ? 0 : retry?.maxRetries ?? 3;
 	const policy = { baseDelayMs: retry?.baseDelayMs ?? 2000, maxAgentDelayMs: retry?.maxAgentDelayMs };

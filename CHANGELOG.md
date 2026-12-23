@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Run each review in a separate Pi process. Optionally configure `launchArgsCommand` for a dedicated pi-context preset; standalone reviews require no extra extension.
+
 - Enlarge the short footer’s warning triangle in direct true-colour Kitty sessions without moving the count.
 
 - Keep finished review counts and total review time across tasks, worktrees, reloads and resumes in the same Pi session.

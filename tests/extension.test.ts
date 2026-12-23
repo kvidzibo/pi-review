@@ -1198,13 +1198,16 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	assert.deepEqual(messages[0].toolsAdded, transcripts[0].tools);
 	const brief = transcripts[0].messages[0];
 	assert.equal(brief.role, "user");
-	assert.equal(typeof brief.content, "string");
-	const request = JSON.parse(brief.content as string);
+	assert.ok(Array.isArray(brief.content) && brief.content[0].type === "text");
+	const request = JSON.parse(brief.content[0].text);
 	assert.equal(request.cwd, cwd);
 	assert.equal("focus" in request, false);
-	assert.doesNotMatch(brief.content as string, /feature text|diff --git|Git patch:/);
+	assert.doesNotMatch(brief.content[0].text, /feature text|diff --git|Git patch:/);
 	assert.match(JSON.stringify(transcripts[1].messages), /diff --git a\/code/);
-	assert.deepEqual(messages.slice(1, -2), transcripts[2].messages);
+	// The worker adds native Pi timing, thinking and rendering metadata.
+	const withoutMetadata = (message: object) => Object.fromEntries(Object.entries(message)
+		.filter(([key]) => !["durationMs", "thinkingLevel", "details", "timestamp"].includes(key)));
+	assert.deepEqual(messages.slice(1, -2).map(withoutMetadata), transcripts[2].messages.map(withoutMetadata));
 	assert.deepEqual(messages.slice(-2).map(m => m.role), ["assistant", "toolResult"]);
 	assert.doesNotMatch(JSON.stringify(messages), /Private parent context/);
 	assert.equal(parent.buildSessionContext().messages.length, 1);

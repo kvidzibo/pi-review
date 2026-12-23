@@ -81,6 +81,7 @@ export interface Run extends Omit<Result, "report"> {
 export const thinkingLevels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export const summaryModes = ["compact", "detailed", "issues", "off"] as const;
 export const settingsSchema = Type.Object({
+	launchArgsCommand: Type.Optional(Type.Array(Type.String({ pattern: "^[^\\x00]*$" }), { minItems: 1 })),
 	taskSummary: StringEnum(summaryModes),
 	statusIcon: Type.Optional(Type.Boolean()),
 	bottomBar: Type.Optional(Type.Partial(Type.Object({
