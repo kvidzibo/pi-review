@@ -5,12 +5,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { Value } from "typebox/value";
-import { commit, defaultTarget, diffSize, gitInspector, grep, inspectionLimit, listTree, readBlob, worktree } from "../src/git.ts";
+import { ancestor, commit, defaultTarget, diffSize, gitInspector, grep, inspectionLimit, listTree, readBlob, worktree } from "../src/git.ts";
 import { history, locked } from "../src/history.ts";
 import { review, type Reviewer } from "../src/review.ts";
 import { defaults, result, type Issue, type Input } from "../src/schema.ts";
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, fullRounds = defaults.fullRounds) {
 	const cwd = mkdtempSync(join(tmpdir(), "pi-review-test-"));
 	t.after(() => rmSync(cwd, { force: true, recursive: true }));
 	const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgSign=false", ...args], { cwd, encoding: "utf8" }).trim();
@@ -27,7 +27,7 @@ async function fixture(t: TestContext) {
 	const tree = await worktree(cwd);
 	type Request = Parameters<Reviewer>[0] & { inspection: Awaited<ReturnType<typeof gitInspector>> };
 	const run = (reviewer: (request: Request) => ReturnType<Reviewer>, input: Input = {}, signal = new AbortController().signal) =>
-		review(tree, input, defaults, "fake/test", signal, async task =>
+		review(tree, input, { ...defaults, fullRounds }, "fake/test", signal, async task =>
 			reviewer({ ...task, inspection: await gitInspector(task.cwd, task.run.base, task.run.head) }));
 	return { cwd, git, tree, change, base, head, run };
 }
@@ -224,6 +224,59 @@ test("re-review receives findings without resolution steps and retains legacy no
 	git("reset", "--hard", r.head);
 	change("rebased");
 	assert.equal((await run(async () => done)).round, 1);
+});
+
+for (const prune of [false, true]) test(`rewrite starts a fresh cycle with the old head ${prune ? "pruned" : "retained"}`, async t => {
+	const { run, git, tree, base, head, change, cwd } = await fixture(t);
+	const first = await run(async ({ log }) => { log(issue); return done; });
+	assert.equal(first.outcome, "changes_required");
+	git("reset", "--hard", base);
+	const rewritten = change("rewritten");
+	if (prune) {
+		git("reflog", "expire", "--expire=now", "--all");
+		git("prune", "--expire=now");
+		await assert.rejects(commit(cwd, head));
+	} else assert.equal(await commit(cwd, head), head);
+	const next = await run(async ({ previous }) => { assert.deepEqual(previous, []); return done; });
+	assert.equal(next.outcome, "clean", next.summary);
+	assert.equal(next.head, rewritten);
+	assert.equal(next.base, base);
+	assert.equal(next.scope, "full");
+	assert.equal(next.round, 1);
+	assert.deepEqual(history(tree.dir).map(r => r.cycle), [1, 2]);
+});
+
+test("ancestry errors other than a missing old object propagate", async t => {
+	const { cwd, git, head } = await fixture(t);
+	await assert.rejects(ancestor(cwd, git("rev-parse", "HEAD:code"), head), /merge-base/);
+	await assert.rejects(ancestor(cwd, head, "missing"), /merge-base/);
+});
+
+test("same-tree fix falls back to a full review in the same cycle and next round", async t => {
+	const { tree, git, base, head, run } = await fixture(t, 1);
+	await run(async () => done);
+	git("commit", "--allow-empty", "-qm", "Metadata only");
+	const next = await run(async ({ inspection }) => {
+		assert.match(await inspection.inspect({ operation: "diff" }), /\+feature text/);
+		return done;
+	});
+	assert.equal(next.outcome, "clean", next.summary);
+	assert.notEqual(next.head, head);
+	assert.equal(next.head, git("rev-parse", "HEAD"));
+	assert.equal(next.scope, "full");
+	assert.equal(next.base, base);
+	assert.equal(next.round, 2);
+	assert.deepEqual(history(tree.dir).map(r => r.cycle), [1, 1]);
+});
+
+test("same-tree fix with an empty full fallback fails before recording an attempt", async t => {
+	const { tree, git, change, run } = await fixture(t, 1);
+	await run(async () => done);
+	change("base text");
+	assert.equal((await run(async () => done)).scope, "fix");
+	git("commit", "--allow-empty", "-qm", "Metadata only");
+	await assert.rejects(run(async () => done), /No committed changes/);
+	assert.equal(history(tree.dir).length, 2);
 });
 
 test("severity thresholds and round 10 fix diff; partial reruns never skip changes", async t => {

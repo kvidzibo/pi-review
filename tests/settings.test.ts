@@ -218,6 +218,12 @@ test("review summary reads the latest worktree attempt, scrolls and returns with
 	assert.ok(!existsSync(path));
 	assert.ok(!existsSync(join(tree.dir, "comment.md")));
 
+	save(tree.dir, [{ ...first, status: "failed", outcome: "failed", summary: "Report unavailable", reportFailed: true }]);
+	screens.length = 0;
+	await run(summary, [esc], [esc]);
+	assert.match(screens.join("\n"), /Report unavailable/);
+	assert.doesNotMatch(screens.join("\n"), /comment\.md/);
+
 	mkdirSync(join(tree.dir, ".lock"));
 	await run(summary, [esc]);
 	assert.match(notices.at(-1)!, /Review in progress/);

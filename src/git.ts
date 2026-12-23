@@ -20,11 +20,11 @@ export async function git(cwd: string, args: string[], allowOne = false, signal?
 	}
 }
 
-export async function worktree(parent: string, path = ".") {
+export async function worktree(parent: string, path = ".", signal?: AbortSignal) {
 	// Pi groups sessions by the requested directory, which may be below the Git root.
 	const sessionCwd = resolve(parent, path);
-	const cwd = (await git(sessionCwd, ["rev-parse", "--show-toplevel"])).replace(/\n$/, "");
-	const dir = join((await git(cwd, ["rev-parse", "--absolute-git-dir"])).replace(/\n$/, ""), "pi-review");
+	const cwd = (await git(sessionCwd, ["rev-parse", "--show-toplevel"], false, signal)).replace(/\n$/, "");
+	const dir = join((await git(cwd, ["rev-parse", "--absolute-git-dir"], false, signal)).replace(/\n$/, ""), "pi-review");
 	return { cwd, dir, sessionCwd };
 }
 export async function commit(cwd: string, ref: string) {
@@ -45,7 +45,16 @@ export async function defaultTarget(cwd: string) {
 	return names[0];
 }
 export async function ancestor(cwd: string, old: string, head: string) {
-	return (await git(cwd, ["merge-base", old, head], true)).trim() === old;
+	try {
+		return (await git(cwd, ["merge-base", old, head], true)).trim() === old;
+	} catch (error) {
+		// A rewrite can leave only the saved SHA after Git prunes the old commit.
+		if ((error as { code?: number }).code === 128) {
+			try { await git(cwd, ["cat-file", "-e", old]); }
+			catch (probe) { if ((probe as { code?: number }).code === 1) return false; }
+		}
+		throw error;
+	}
 }
 
 // Use the same committed attributes across discovery and later pages on Git versions with attr.tree.

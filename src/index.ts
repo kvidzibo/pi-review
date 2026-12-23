@@ -18,6 +18,7 @@ export default function piReview(pi: ExtensionAPI) {
 	if (process.env.PI_REVIEW_WORKER || process.env.PI_DELEGATE_CHILD === "1" || process.env.PI_REVIEW_WRAPPER_ACTIVE === "1") return;
 	const agentDir = getAgentDir();
 	const config = join(agentDir, "review.json");
+	const discovering = new Set<AbortController>();
 	const active = new Map<string, { controller: AbortController; checkpoint: () => void }>();
 	const exhausted = new Set<string>();
 	const adaptive = new AdaptiveReviewer(agentDir, () => !!readSettings(config).adaptive?.enabled);
@@ -71,8 +72,14 @@ export default function piReview(pi: ExtensionAPI) {
 		const settings = readSettings(config);
 		if (ctx.mode === "tui") status.configure(ctx, settings);
 		const started = performance.now();
-		const tree = await worktree(ctx.cwd, args.cwd);
-		lifetime.signal.throwIfAborted();
+		const controller = new AbortController();
+		const cancel = AbortSignal.any([lifetime.signal, controller.signal, ...(signal ? [signal] : [])]);
+		discovering.add(controller);
+		let tree;
+		try {
+			tree = await worktree(ctx.cwd, args.cwd, cancel);
+			cancel.throwIfAborted();
+		} finally { discovering.delete(controller); }
 		if (active.has(tree.dir)) throw new Error("Review already in progress in this worktree.");
 		let toolCalls = 0;
 		const { reviewer, model, thinking, pace } = createReviewer(pi.events, ctx, settings, tree.sessionCwd, message => {
@@ -81,8 +88,6 @@ export default function piReview(pi: ExtensionAPI) {
 			toolCalls++;
 			refresh();
 		}, exhausted, adaptive, tool?.bash);
-		const controller = new AbortController();
-		const cancel = AbortSignal.any([lifetime.signal, controller.signal, ...(signal ? [signal] : [])]);
 		// Terminal rounds match finding IDs. The model still sees the policy round.
 		let attempt: number;
 		let current: Run | undefined;
@@ -213,9 +218,10 @@ export default function piReview(pi: ExtensionAPI) {
 			const action = args.trim();
 			try {
 				if (action === "stop") {
-					if (active.size > 1) throw new Error("Multiple active reviews. Cancel the relevant tool call.");
-					for (const { controller } of active.values()) controller.abort();
-					ctx.ui.notify(active.size ? "Cancelling review…" : "No active review.");
+					const reviews = [...discovering, ...Array.from(active.values(), review => review.controller)];
+					if (reviews.length > 1) throw new Error("Multiple active reviews. Cancel the relevant tool call.");
+					reviews[0]?.abort();
+					ctx.ui.notify(reviews.length ? "Cancelling review…" : "No active review.");
 				} else if (action === "settings") {
 					await settingsMenu(ctx);
 				} else if (action === "recap") {

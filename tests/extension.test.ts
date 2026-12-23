@@ -1087,6 +1087,62 @@ test("disabled retries switch without a wait and credit errors switch once", asy
 	assert.deepEqual(requests.map(r => r.provider), ["one", "two", "two", "one", "two", "two"]);
 });
 
+test("/review stop covers Git discovery and a running worker without cancelling the next review", async t => {
+	const { cwd, command, ctx, events, answers, requests, notices, diff, finish } = await fallbackReview(t);
+	const dir = join(cwd, ".git", "pi-review");
+	let launches = 0;
+	onLaunch(events, async () => { launches++; return undefined; });
+	// Keep the event loop in this turn: Git's async discovery cannot settle until we yield.
+	const pending = command.handler("", ctx);
+	const stop = command.handler("stop", ctx);
+	await Promise.all([pending, stop]);
+	assert.equal(notices[0], "Cancelling review…");
+	assert.equal(launches, 0);
+	assert.equal(requests.length, 0);
+	assert.deepEqual(history(dir), []);
+	await command.handler("stop", ctx);
+	assert.equal(notices.at(-1), "No active review.");
+
+	answers.push(diff, finish);
+	await command.handler("", ctx);
+	assert.equal(launches, 1);
+	assert.equal(requests.length, 2);
+	assert.match(notices.at(-1)!, /Round 1.*Checked code/s);
+
+	answers.push(diff, [call("log_an_issue", { title: "Timeout", severity: "high", evidence: "Unbounded wait" })], () => {
+		void command.handler("stop", ctx);
+		return finish;
+	});
+	await command.handler("", ctx);
+	assert.match(notices.at(-1)!, /Cancelled.*Timeout/s);
+	const cancelled = history(dir).at(-1)!;
+	assert.equal(cancelled.status, "cancelled");
+	assert.equal(cancelled.findings[0].id, "R2-F1");
+	answers.push(diff, finish);
+	await command.handler("", ctx);
+	assert.deepEqual(history(dir).map(r => [r.round, r.status]), [[1, "completed"], [2, "cancelled"], [2, "completed"]]);
+});
+
+test("an unwritable initial report consumes no attempt and never starts a reviewer", async t => {
+	const { cwd, events, requests, run, updates, answers, diff, finish } = await fallbackReview(t);
+	const dir = join(cwd, ".git", "pi-review");
+	const report = join(dir, "comment.md");
+	mkdirSync(report, { recursive: true });
+	let launches = 0;
+	onLaunch(events, async () => { launches++; return undefined; });
+	await assert.rejects(run(), /EISDIR|ENOTDIR|EPERM/);
+	assert.equal(launches, 0);
+	assert.equal(requests.length, 0);
+	assert.ok(!updates.some(update => update.details));
+	assert.deepEqual(history(dir), []);
+	rmSync(report, { recursive: true });
+	answers.push(diff, finish);
+	const retry = await run();
+	assert.equal(retry.details.round, 1);
+	assert.equal(retry.structuredContent.round, 1);
+	assert.equal(retry.structuredContent.outcome, "clean");
+});
+
 test("unavailable pins switch once; no switch on cancellation, protocol errors, overflow or when disabled", async t => {
 	const { answers, run, config, requests, diff, finish } = await fallbackReview(t);
 	for (const error of ["400 invalid request", "Provider returned error: maximum context length is 4096", []]) {
@@ -1463,11 +1519,13 @@ test("worktree rounds count attempts across tasks and bases independently of rev
 	writeFileSync(join(cwd, "code"), "new text\n");
 	git("commit", "-qam", "change");
 	const events: Record<string, any> = {};
+	const entries: Result[] = [];
 	let tool: any, command: any;
 	extension({
 		registerTool(value: any) { tool = value; },
 		registerCommand(name: string, value: any) { if (name === "review") command = value; },
-		on(event: string, handler: any) { events[event] = handler; }, appendUsage() {}, appendEntry() {},
+		on(event: string, handler: any) { events[event] = handler; }, appendUsage() {},
+		appendEntry(_kind: string, entry: { result: Result }) { entries.push(entry.result); },
 	} as any);
 	initTheme("dark");
 	let status = "";
@@ -1526,18 +1584,35 @@ test("worktree rounds count attempts across tasks and bases independently of rev
 	assert.equal(await run(7, first, false), 2);
 	assert.match(status, / 8 runs Clean$/);
 
-	// Fail the final report write after the initial checkpoint and live row.
-	const report = join(cwd, ".git", "pi-review", "comment.md");
-	answers.push(reviewDiff, finishReview());
-	await assert.rejects(tool.execute("id", { base: first }, undefined, (update: any) => {
-		if (update.details?.toolCalls === 2) {
-			rmSync(report);
-			mkdirSync(report);
-		}
-	}, ctx), /EISDIR|ENOTDIR|EPERM/);
+	// Fail only the final report write, with a high finding already checkpointed.
+	const dir = join(cwd, ".git", "pi-review");
+	const report = join(dir, "comment.md");
+	answers.push(reviewDiff, [call("log_an_issue", { severity: "high", title: "Lost change", evidence: "Stale write" })], () => {
+		rmSync(report);
+		mkdirSync(report);
+		return finishReview();
+	});
+	const failure = await tool.execute("id", { base: first }, undefined, undefined, ctx);
+	const result: Result = failure.structuredContent;
+	assert.ok(failure.isError);
+	assert.equal(Value.Check(tool.outputSchema, result), true);
+	assert.deepEqual(JSON.parse(failure.content[0].text), result);
+	assert.equal(result.round, 3);
+	assert.equal(result.status, "failed");
+	assert.equal(result.outcome, "failed");
+	assert.equal(result.rereview, true);
+	assert.equal(result.report, "");
+	assert.match(result.summary, /Could not write review report:.*(EISDIR|ENOTDIR|EPERM).*Checked code/s);
+	assert.deepEqual(result.findings, [{ id: "R8-F1", severity: "high", title: "Lost change", evidence: "Stale write" }]);
+	assert.deepEqual(failure.details, { ...result, round: 8, thinking: failure.details.thinking });
+	assert.deepEqual(entries.at(-1), failure.details);
+	const saved = history(dir).at(-1)!;
+	assert.equal(saved.reportFailed, true);
+	const { report: _, ...fields } = result;
+	assert.partialDeepStrictEqual(saved, fields);
 	assert.match(status, / 9 runs Failed$/);
 	rmSync(report, { recursive: true });
-	await run(9, first, false);
+	assert.equal(await run(9, first, false), result.round);
 	assert.match(status, / 10 runs Clean$/);
 	const notices: string[] = [];
 	await events.agent_settled({}, { ...ctx, ui: { ...ctx.ui, notify: (s: string) => notices.push(stripTerminalSequences(s)) } });

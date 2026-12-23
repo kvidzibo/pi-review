@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fall back to a full review after empty commits, start fresh after pruned rewrites, and let `/review stop` cancel Git discovery. Report-write failures no longer consume an invisible attempt or advance the policy round.
+
 - Keep reviews working without `/reload` when an open Pi session sends the previous model format to an updated worker.
 
 - Keep paged diffs complete when Git ordering changes, retry short-window usage limits, and keep the primary eligible when a smaller request is affordable. Count corrected findings only once.
