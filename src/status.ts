@@ -23,8 +23,11 @@ export class ReviewStatus {
 	}
 
 	configure(ctx: ExtensionContext, settings: BarSettings) {
+		const wasVisible = !!this.text;
 		this.settings = settings;
 		this.publish(ctx);
+		// Only an explicit settings change should dismiss the panel, not a hidden phase.
+		if (wasVisible && !this.text) this.panel?.close();
 	}
 
 	// Manual /review uses a separate placeholder until Git setup provides a round.
@@ -64,7 +67,6 @@ export class ReviewStatus {
 		this.text = statusLine(ctx.ui.theme, this.settings, result.status === "running" ? result : {
 			status: result.status, outcome: result.outcome, count: result.findings.length, runs: this.finished.length, total: this.total,
 		}, ctx.mode !== "tui" ? undefined : color => (this.icons ??= footerIcons(ctx.ui)).render(ctx.ui.theme, color));
-		if (!this.text) this.panel?.close();
 		ctx.ui.setStatus("pi-review", this.text || undefined);
 		if (this.text && !this.mounted) this.mount(ctx);
 	}

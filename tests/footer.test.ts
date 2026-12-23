@@ -198,6 +198,20 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	assert.doesNotMatch(reviewText(), /Finished reviews/);
 	const r: Result = { status: "completed", outcome: "clean", round: 1, scope: "full", model: "test", head: "1234", base: "0123",
 		rereview: false, summary: "", report: "", limits: [], findings: [] };
+	// A phase with no visible fields still updates the open panel, in either direction.
+	statusBar.configure(ctx, { bottomBar: { round: false, elapsed: false, findings: false } });
+	frame();
+	assert.match(await click(11), /Finished reviews/);
+	const next = statusBar.start(ctx, cwd);
+	next(progress);
+	assert.equal(frame().at(-1)!.trim(), "Cache 92% Tasks 2");
+	assert.match(reviewText(), /Running reviews[\s\S]*7 tool calls[\s\S]*Finished reviews/);
+	statusBar.configure(ctx, { bottomBar: { result: false, runs: false, total: false } });
+	next(r, 5000);
+	assert.equal(frame().at(-1)!.trim(), "Cache 92% Tasks 2");
+	assert.match(reviewText(), /Finished reviews\s+6\b/);
+	await press("\x1b");
+	assert.doesNotMatch(reviewText(), /Finished reviews/);
 	const prior = Array.from({ length: 12 }, (_, i) => ({ cwd, result: { ...r, round: i + 1 }, durationMs: 5000 }));
 	statusBar.restore(ctx, prior, {});
 	statusBar.start(ctx, cwd)({ ...r, round: 13 }, 7000);
