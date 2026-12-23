@@ -1,4 +1,3 @@
-// Explicitly loaded only in the reviewer Pi process.
 import { StringEnum, type validateToolArguments, type AssistantMessage, type Tool, type ToolCall } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
@@ -37,7 +36,7 @@ const direct: Tool[] = [
 	{ name: "log_an_issue", description: "Record a confirmed defect. Only include retryId when correcting that specific rejected finding.",
 		parameters: Type.Object({ ...issue.properties, retryId: Type.Optional(Type.Integer({ minimum: 1 })) }, strict) },
 	{ name: "finish_review", description: "Complete the review. Call alone. Include skippedDiffReason only if diffs remain. Use limits for other gaps, otherwise [].",
-		parameters: Type.Object({ ...reportFields, count: Type.Integer({ minimum: 0 }), skippedDiffReason: Type.Optional(text(512)) }, strict) },
+		parameters: Type.Object({ ...reportFields, skippedDiffReason: Type.Optional(text(512)) }, strict) },
 ];
 
 const bashTool: Tool = {
@@ -69,20 +68,25 @@ function result(text: string, terminate = false) {
 	return { content: [{ type: "text" as const, text }], details: {}, terminate };
 }
 
-export default async function worker(pi: ExtensionAPI) {
-	if (!process.send || !process.env.PI_REVIEW_WORKER) throw new Error("Expected review worker.");
-	process.once("disconnect", () => process.exit(1));
-	const { base, head, model, thinking, bash, provider } = JSON.parse(process.env.PI_REVIEW_WORKER);
-	const cwd = process.cwd();
-	const { inspect, remaining } = await gitInspector(cwd, base, head);
+export function reviewTools(bash: boolean) {
 	const inspections = bash ? [...reads, bashTool] : reads;
 	const tools: Tool[] = [...reads, ...direct, ...(bash ? [bashTool] : []), {
 		name: "codemode",
 		description: `Run async JavaScript in a fresh sandbox. Batch up to 16 reads with await tools.<name>(args) (${inspections.map(t => t.name).join(", ")}); returns text, throws on failure. Use text(value) or return. Call git and reporting tools directly.`,
 		parameters: Type.Object({ code: text(inspectionLimit) }, strict),
 	}];
+	return { inspections, tools };
+}
+
+export default async function worker(pi: ExtensionAPI) {
+	if (!process.send || !process.env.PI_REVIEW_WORKER) throw new Error("Expected review worker.");
+	process.once("disconnect", () => process.exit(1));
+	const { base, head, model, thinking, bash, provider } = JSON.parse(process.env.PI_REVIEW_WORKER);
+	const cwd = process.cwd();
+	const { inspect, remaining } = await gitInspector(cwd, base, head);
+	const { inspections, tools } = reviewTools(bash);
 	const pending = new Set<number>();
-	let nextRetry = 1, count = 0, corrections = 0, turns = 0, sequence = 0;
+	let nextRetry = 1, corrections = 0, turns = 0, sequence = 0;
 	let calls: ToolCall[] = [];
 	let report: Awaited<ReturnType<Reviewer>> | undefined;
 
@@ -121,12 +125,11 @@ export default async function worker(pi: ExtensionAPI) {
 					if (invalidLocation(finding)) throw new Error("Use a repository-relative file with line, or omit both.");
 					send({ type: "finding", finding: finding as Issue });
 					if (retryId !== undefined) pending.delete(retryId);
-					return result(`Logged #${++count}`);
+					return result("Logged");
 				}
 				if (name === "finish_review") {
 					if (calls.length !== 1) throw new Error("Call finish_review alone.");
 					if (pending.size) throw new Error(`Correct log_an_issue for each pending retryId before finishing: ${[...pending].join(", ")}`);
-					if (args.count !== count) throw new Error("Count must match confirmed issues logged this run.");
 					if (remaining.size && !args.skippedDiffReason) {
 						throw new Error(`Missing complete git diff. Read the remaining diffs or explain why in skippedDiffReason. ${diffProgress(remaining)}`);
 					}

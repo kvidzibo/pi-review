@@ -375,7 +375,7 @@ type RequestBody = {
 	model: string;
 	reasoning_effort?: string;
 	messages: { role: string; content: string | { type: "text"; text: string }[] | null }[];
-	tools: { function: { name: string } }[];
+	tools: { function: { name: string; parameters: { properties: Record<string, unknown>; required?: string[] } } }[];
 };
 
 // Stub only the upstream endpoint. The worker uses Pi's real provider adapter,
@@ -487,7 +487,7 @@ async function fallbackReview(t: TestContext, backupReasoning = false) {
 	const run = (signal?: AbortSignal) => tool.execute("id", { requirements: "Check pinned changes" }, signal,
 		(update: any) => updates.push(update), ctx);
 	const diff = [call("git", { operation: "diff" })];
-	const finish = [call("finish_review", { count: 0, summary: "Checked code", limits: [] })];
+	const finish = [call("finish_review", { summary: "Checked code", limits: [] })];
 	return { cwd, git, config, answers, requests, accounted, run, updates, setRetryEnabled, diff, finish, tool, ctx, command, notices };
 }
 
@@ -722,7 +722,7 @@ async function bashSession(t: TestContext) {
 	return { cwd, tree, git, session, commands, answers, transcripts, run, reaches, savedReplies };
 }
 
-const finishReview = (count = 0) => [call("finish_review", { count, summary: "Checked code", limits: [] })];
+const finishReview = () => [call("finish_review", { summary: "Checked code", limits: [] })];
 const reviewDiff = [call("git", { operation: "diff" })];
 
 test("fallback retains Bash but must inspect the pinned diff again", async t => {
@@ -749,7 +749,7 @@ test("default Bash retains Pi hooks and cannot replace pinned diff pages", async
 	answers.push([call("bash", { command: "git diff main HEAD -- code | tail -c 100" }),
 		call("bash", { command: "echo forbidden" }), call("bash", { command: "head types.d.ts" }),
 		call("bash", { command: "printf '%20000s' x; exit 7" }), ...reviewDiff],
-		finishReview(), [call("git", { operation: "diff", page: 2 }), call("log_an_issue", finding)], finishReview(1));
+		finishReview(), [call("git", { operation: "diff", page: 2 }), call("log_an_issue", finding)], finishReview());
 	const bash = await run();
 	assert.equal(bash.details.outcome, "changes_required", bash.details.summary);
 	assert.deepEqual(bash.details.findings, [{ ...finding, id: "R1-F1" }]);
@@ -864,9 +864,9 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	const screen = () => stripTerminalSequences(details!.render(100).join("\n"));
 	const click = (x: number, button = "left", y = 2, width = 80) => dock.handleMouse({ type: "click", button, x, y, width, height: 3 } as TuiMouseEvent);
 	const diff = call("git", { operation: "diff" });
-	const finish = (count = 0) => call("finish_review", { count, summary: "Checked", limits: [] });
+	const finish = () => call("finish_review", { summary: "Checked", limits: [] });
 	const { answers, modelRegistry, model } = await mockProvider(t, cwd);
-	answers.push([diff], [call("log_an_issue", { title: "Missing timeout", severity: "high", file: "code", line: 1, evidence: "Never expires" })], [finish(1)]);
+	answers.push([diff], [call("log_an_issue", { title: "Missing timeout", severity: "high", file: "code", line: 1, evidence: "Never expires" })], [finish()]);
 	const ctx = { cwd, ui, mode: "tui", sessionManager: parent, model: model(), modelRegistry };
 	load();
 	await events.session_start({ type: "session_start", reason: "startup" }, ctx);
@@ -929,7 +929,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	const other = join(cwd, "second-worktree");
 	git("worktree", "add", "--detach", "-q", other);
 	writeFileSync(join(cwd, "review.json"), "{}");
-	answers.push([diff], [call("finish_review", { count: 0, summary: "Checked second worktree", limits: [] })]);
+	answers.push([diff], [call("finish_review", { summary: "Checked second worktree", limits: [] })]);
 	const result = await tool.execute("id", { cwd: other }, undefined, undefined, ctx);
 	assert.equal(result.details.round, 1);
 	assert.equal(result.details.outcome, "clean");
@@ -1018,7 +1018,7 @@ test("task rounds count retries across bases without advancing the review policy
 		model: model(), modelRegistry,
 	};
 	const run = async (round: number, base: string, partial: boolean, tree = cwd) => {
-		answers.push([call("git", { operation: "diff" })], [call("finish_review", { count: 0,
+		answers.push([call("git", { operation: "diff" })], [call("finish_review", {
 			summary: `Pass ${round}`, limits: partial ? ["Missing file"] : [], blocked: partial })]);
 		const updates: number[] = [];
 		const result = await tool.execute("id", { base, cwd: tree }, undefined, (update: any) => {
@@ -1108,7 +1108,7 @@ test("only current task review results reach the terminal once at settlement", a
 		model: model(), modelRegistry,
 	};
 	const issue = call("log_an_issue", { title: "Expiry\ncheck", severity: "high", evidence: "No timeout" });
-	const finish = (summary: string, count = 0, limits: string[] = []) => call("finish_review", { count, summary, limits, blocked: !!limits.length });
+	const finish = (summary: string, limits: string[] = []) => call("finish_review", { summary, limits, blocked: !!limits.length });
 	const run = async (...calls: ReturnType<typeof call>[]) => {
 		if (calls.length) answers.push(reviewDiff, ...calls.map(action => [action]));
 		else answers.push([]);
@@ -1116,7 +1116,7 @@ test("only current task review results reach the terminal once at settlement", a
 	};
 	const mode = (taskSummary: string) => writeFileSync(join(cwd, "review.json"), JSON.stringify({ taskSummary }));
 	const settle = () => events.agent_settled({}, ctx);
-	await run(issue, finish("Original", 1));
+	await run(issue, finish("Original"));
 	await events.agent_end?.({}, ctx);
 	const clean = await run(finish("Checked again"));
 	assert.doesNotMatch(JSON.stringify(clean), /Review summary|Original|Expiry/i);
@@ -1128,8 +1128,8 @@ test("only current task review results reach the terminal once at settlement", a
 	assert.doesNotMatch(notices[0], /No timeout/);
 
 	mode("detailed");
-	await run(issue, finish("Third", 1));
-	await run(finish("Limited", 0, ["Coverage gap"]));
+	await run(issue, finish("Third"));
+	await run(finish("Limited", ["Coverage gap"]));
 	git("checkout", "-qb", "another-cycle");
 	await run(finish("Different branch"));
 	await settle();
@@ -1139,7 +1139,7 @@ test("only current task review results reach the terminal once at settlement", a
 	assert.doesNotMatch(notices[1], /Original|Not reported again|comment\.md/);
 
 	mode("issues");
-	await run(issue, finish("Old cycle", 1));
+	await run(issue, finish("Old cycle"));
 	git("checkout", "-qb", "other");
 	await run(finish("New cycle"));
 	await settle();
@@ -1148,7 +1148,7 @@ test("only current task review results reach the terminal once at settlement", a
 	await run(finish("Clean"));
 	await settle();
 	mode("off");
-	await run(issue, finish("Hidden", 1));
+	await run(issue, finish("Hidden"));
 	await settle();
 	mode("compact");
 	ctx.mode = "rpc";
@@ -1168,7 +1168,7 @@ test("only current task review results reach the terminal once at settlement", a
 	assert.doesNotMatch(notices[3], /review summary/);
 
 	mode("issues");
-	await run(finish("Partial", 0, ["Missing file"]));
+	await run(finish("Partial", ["Missing file"]));
 	await settle();
 	assert.match(notices[4], /Incomplete.*Limit: Missing file.*Blocked · resolve before retrying/s);
 	await run();
@@ -1181,7 +1181,7 @@ test("only current task review results reach the terminal once at settlement", a
 	assert.match(notices[6], /\[review\] × Failed.*Review failed.*comment\.md/s);
 
 	mode("compact");
-	await run(finish("No defects", 0, ["Missing dependency sources"]));
+	await run(finish("No defects", ["Missing dependency sources"]));
 	await run(finish("Checked the API contract"));
 	await settle();
 	assert.match(notices[7], /Round 1: Incomplete → Round 2 \(retry\): ✓ Clean\s+Earlier limit \(Round 1\): Missing dependency sources/);
@@ -1189,7 +1189,7 @@ test("only current task review results reach the terminal once at settlement", a
 	writeFileSync(join(cwd, "review.json"), JSON.stringify({ fullRounds: 1, taskSummary: "issues" }));
 	writeFileSync(join(cwd, "icon"), Buffer.from([0, 1, 2, 255]));
 	git("add", "icon"); git("commit", "-qm", "binary");
-	await run(call("finish_review", { summary: "Partial", count: 0, limits: ["Read error"], blocked: false }));
+	await run(call("finish_review", { summary: "Partial", limits: ["Read error"], blocked: false }));
 	await run(finish("Checked icon"));
 	writeFileSync(join(cwd, "code"), "fix\n");
 	git("commit", "-qam", "fix");
@@ -1216,7 +1216,7 @@ test("diff pages report outstanding paths and other limits cannot hide missing d
 	const execute = () => tools.review.execute("id", {}, undefined, undefined, ctx);
 	const page = (page: number) => call("git", { operation: "diff", path: "large", page });
 	const other = "Dependency sources unavailable";
-	const partial = { summary: "Checked large file", count: 0, limits: [other] };
+	const partial = { summary: "Checked large file", limits: [other] };
 	const reason = { ...partial, skippedDiffReason: "Could not fetch code" };
 	const skipped = call("finish_review", { ...reason, blocked: true });
 	answers.push([page(1)], [page(2)], [call("finish_review", partial)], [call("finish_review", reason)], [skipped]);
@@ -1231,7 +1231,7 @@ test("diff pages report outstanding paths and other limits cannot hide missing d
 	assert.deepEqual(result.details.limits, ['Paths needing a complete git diff: 1 ["code"]. Reason: Could not fetch code', other]);
 
 	answers.push([page(1)], [page(2)], [call("git", { operation: "diff", path: "code" })], [skipped],
-		[call("finish_review", { summary: "Checked both files", count: 0, limits: [] })]);
+		[call("finish_review", { summary: "Checked both files", limits: [] })]);
 	assert.equal((await execute()).details.outcome, "clean");
 	assert.match(replies().at(-2)!, /Paths needing a complete git diff: 0/);
 	assert.match(replies().at(-1)!, /Omit skippedDiffReason/);
@@ -1267,7 +1267,7 @@ test("registered review tool runs a separate Pi CLI with an isolated transcript 
 		t.mock.timers.tick(1000);
 		return [call("git", { operation: "diff" }), call("grep", { pattern: "FEATURE", literal: true, ignoreCase: true, path: "code" })];
 	}, [call("log_an_issue", { severity: "high", title: "Fault 界", evidence: "observed" })],
-	[call("finish_review", { count: 1, summary: "Read code", limits: [] })]);
+	[call("finish_review", { summary: "Read code", limits: [] })]);
 	const parent = SessionManager.create(tmpdir(), join(cwd, "custom-sessions"));
 	parent.appendMessage({ role: "user", content: "Private parent context", timestamp: Date.now() });
 	const ctx = { cwd: parent.getCwd(), sessionManager: parent, mode: "tui", thinkingLevel: "high", ui: { theme, setStatus() {}, setWidget() {} },
@@ -1346,12 +1346,15 @@ test("registered review tool runs a separate Pi CLI with an isolated transcript 
 	const expanded = tools.review.renderResult(res, { expanded: true }, theme, renderContext);
 	assert.ok(expanded.render(100).join("").includes(`pi --session ${id}`));
 	assert.deepEqual(transcripts[0].tools.map(t => t.function.name).sort(), ["codemode", "find", "finish_review", "git", "grep", "log_an_issue", "ls", "read_file"]);
+	const schema = transcripts[0].tools.find(t => t.function.name === "finish_review")!.function.parameters;
+	assert.ok(!("count" in schema.properties));
+	assert.ok(!schema.required?.includes("count"));
 	assert.deepEqual(res.details.limits, []);
 	assert.match(JSON.stringify(transcripts[1].messages.at(-1)), /code:1:feature text/);
 	const component = tools.review.renderResult(res, { expanded: false }, theme, renderContext);
 	for (const width of [22, 80]) assert.ok(component.render(width).every((s: string) => visibleWidth(s) <= width));
 	writeFileSync(join(cwd, "review.json"), '{"thinking":"off"}');
-	const finish = call("finish_review", { count: 1, summary: "Corrected", limits: [] });
+	const finish = call("finish_review", { summary: "Corrected", limits: [] });
 	const valid = { title: "Issue", evidence: "Observed", severity: "high" };
 	answers.push([call("bash", {})], [call("read_file", { path: "code", start: 0 })],
 		[call("log_an_issue", { ...valid, title: "x".repeat(181) })],
@@ -1374,9 +1377,9 @@ test("registered review tool runs a separate Pi CLI with an isolated transcript 
 		[call("log_an_issue", { ...valid, severity: "low", title: "Unrelated B" })], [finish],
 		[call("log_an_issue", { ...valid, title: "Rejected C", line: 3 })],
 		[call("log_an_issue", { ...critical, file: "code", retryId: 1 })],
-		[call("finish_review", { count: 2, summary: "still missing C", limits: [] })],
+		[call("finish_review", { summary: "still missing C", limits: [] })],
 		[call("log_an_issue", { ...valid, title: "Rejected C", file: "code", line: 3, retryId: 2 })],
-		[call("finish_review", { count: 3, summary: "all recorded", limits: [] })]);
+		[call("finish_review", { summary: "all recorded", limits: [] })]);
 	const retried = await execute();
 	assert.equal(retried.details.summary, "all recorded");
 	assert.deepEqual(retried.details.findings.map((f: any) => f.severity), ["low", "critical", "high"]);
@@ -1385,7 +1388,7 @@ test("registered review tool runs a separate Pi CLI with an isolated transcript 
 	assert.ok(Value.Check(tools.review.outputSchema, retried.structuredContent));
 	answers.push([call("git", { operation: "diff" }), call("ls", { side: "base" }), call("find", { pattern: "co?e" }),
 		call("grep", { pattern: "^FEATURE", path: "code", ignoreCase: true }), call("grep", { pattern: "[" })],
-		[call("finish_review", { count: 0, summary: "Inspected files", limits: [] })]);
+		[call("finish_review", { summary: "Inspected files", limits: [] })]);
 	const discovered = await execute();
 	assert.equal(discovered.isError, false);
 	const discovery = reviewReplies(discovered.details.sessionId).slice(-5, -1);
@@ -1397,7 +1400,7 @@ test("registered review tool runs a separate Pi CLI with an isolated transcript 
 		[call("git", { operation: "push" }), call("git", { operation: "log", args: ["--all"] }),
 			call("git", { operation: "blame" }), call("git", { operation: "blame", path: "code", start: 0 }),
 			call("git", { operation: "diff", path: "code", context: 201 })],
-		[call("finish_review", { count: 0, summary: "Inspected history", limits: [] })]);
+		[call("finish_review", { summary: "Inspected history", limits: [] })]);
 	const inspectedRun = await execute();
 	assert.equal(inspectedRun.isError, false);
 	const replies = reviewReplies(inspectedRun.details.sessionId);
@@ -1408,7 +1411,7 @@ test("registered review tool runs a separate Pi CLI with an isolated transcript 
 	assert.match(JSON.stringify(inspected[2]), /1\) feature text/);
 	assert.ok(replies.slice(3, -1).every(m => m.isError));
 	assert.equal(replies.slice(3, -1).length, 5);
-	const empty = call("finish_review", { count: 0, summary: "Checked code", limits: [] });
+	const empty = call("finish_review", { summary: "Checked code", limits: [] });
 	answers.push([call("git", { operation: "changes" })], [empty], [call("git", { operation: "diff" })], [empty]);
 	assert.equal((await execute()).details.outcome, "clean");
 	assert.match(JSON.stringify(transcripts.at(-2)!.messages.at(-1)), /Missing complete git diff/);
