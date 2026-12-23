@@ -1,12 +1,13 @@
 import { existsSync, mkdirSync, readFileSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
-import { DynamicBorder, ExtensionInputComponent, getSelectListTheme, getSettingsListTheme, ModelSelectorComponent, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { DynamicBorder, ExtensionInputComponent, getSelectListTheme, getSettingsListTheme, ModelSelectorComponent, type EventBus, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Container, SelectList, SettingsList, Spacer, Text, truncateToWidth, type KeybindingsManager, type SelectItem } from "@earendil-works/pi-tui";
 import { Value } from "typebox/value";
 import { editBottomBar } from "./bottom-bar.ts";
 import { reviewCard } from "./card.ts";
 import { worktree } from "./git.ts";
 import { atomic, history, plain, reportPath } from "./history.ts";
+import { contextRequest } from "./launch.ts";
 import { defaults, settingsSchema, summaryModes, thinkingLevels, type Settings } from "./schema.ts";
 
 export function parseSettings(raw: string): Settings {
@@ -60,7 +61,7 @@ function modelLabel(ctx: ExtensionContext, model?: string) {
 
 const summaryLabels = { compact: "Compact", detailed: "Detailed", issues: "Only when issues remain", off: "Off" };
 
-function menu(ctx: ExtensionContext, settings: Settings, selected: string) {
+function menu(ctx: ExtensionContext, settings: Settings, selected: string, preset?: string) {
 	const { model, fallbackModel, thinking, fallbackThinking, fullRounds, mediumLimit } = settings;
 	const session = `session (${ctx.thinkingLevel ?? "off"})`;
 	const backupLevel = fallbackThinking === "session" ? session : fallbackThinking ?? `reviewer (${thinking ?? ctx.thinkingLevel ?? "off"})`;
@@ -71,6 +72,8 @@ function menu(ctx: ExtensionContext, settings: Settings, selected: string) {
 		row("model", "Reviewer model & thinking", `${modelLabel(ctx, model)} · ${thinking ?? session}`, "Choose the reviewer model, then its thinking level."),
 		row("fallbackModel", "Fallback model & thinking", fallbackModel ? `${plain(fallbackModel)} · ${backupLevel}` : "Off",
 			"Restart once with this model on quota or availability errors. Its provider receives review data."),
+		...(preset === undefined ? [] : [row("context", "Pi Context", plain(preset),
+			"Choose the reviewer preset. Default follows the model assignment, if any.")]),
 		row("fullRounds", "Full review rounds", String(fullRounds), "Review the full diff for this many rounds, then focus on new changes."),
 		row("mediumLimit", "Medium finding limit", String(mediumLimit), `Require another review for ${mediumLimit + 1}+ medium findings or any high or critical finding.`),
 		row("summary", "Review summary", "latest", "View the latest saved review in this worktree without running another review."),
@@ -268,10 +271,15 @@ async function change(ctx: ExtensionContext, key: string, settings: Settings, ra
 	}
 }
 
-export async function openSettings(ctx: ExtensionContext, path: string, onSave?: (settings: Settings) => void) {
+export async function openSettings(ctx: ExtensionContext, path: string, onSave?: (settings: Settings) => void, events?: EventBus) {
 	const report = (error: unknown) => ctx.ui.notify(plain(error instanceof Error ? error.message : String(error)), "error");
+	let preset: string | undefined;
+	async function assignment(edit: boolean) {
+		try { preset = await contextRequest<string>(events, "pi-context:assignment-v1", { ctx, edit }); }
+		catch (error) { report(error); }
+	}
 	try {
-		let selected = "model";
+		let selected: string | undefined;
 		for (;;) {
 			const original = rawSettings(path);
 			const raw = original ?? JSON.stringify(defaults, null, 2);
@@ -279,9 +287,15 @@ export async function openSettings(ctx: ExtensionContext, path: string, onSave?:
 			try { settings = parseSettings(raw); }
 			catch (error) { report(error); }
 			// RPC clients and invalid files must still be able to use the raw editor.
-			const key = ctx.mode === "tui" && settings ? await menu(ctx, settings, selected) : "json";
+			const menuSettings = ctx.mode === "tui" ? settings : undefined;
+			if (menuSettings && !selected) await assignment(false);
+			const key = menuSettings ? await menu(ctx, menuSettings, selected ?? "model", preset) : "json";
 			if (!key) return;
 			selected = key;
+			if (key === "context") {
+				await assignment(true);
+				continue;
+			}
 			let snapshot = original;
 			const save = (next: Settings) => {
 				snapshot = saveSettings(path, snapshot, next);

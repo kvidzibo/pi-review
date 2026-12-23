@@ -4,6 +4,16 @@ import { resolve } from "node:path";
 import { aborted } from "node:util";
 import { getAgentDir, getPackageDir, type EventBus } from "@earendil-works/pi-coding-agent";
 
+const role = "pi-review";
+
+// Pi Context replies synchronously with a promise. No reply means the
+// integration is absent, whereas a rejected promise must not be ignored.
+export function contextRequest<T>(events: EventBus | undefined, channel: string, data: object) {
+	let pending: Promise<T> | undefined;
+	events?.emit(channel, { role, ...data, reply(result: Promise<T>) { pending = result; } });
+	return pending;
+}
+
 interface Preset {
 	fingerprint: string;
 	extensions?: string[];
@@ -16,15 +26,10 @@ function real(path: string) {
 
 export async function launchOptions(events: EventBus, model: string, cwd: string, signal: AbortSignal, providerExtensions?: string[]) {
 	signal.throwIfAborted();
-	// pi-context replies synchronously with a promise. No listener or no
-	// matching preset means standalone; a rejected plan must never downgrade.
-	const role = "pi-review";
 	const env = { ...process.env };
 	const deadline = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
 	async function lookup(mappings?: string[]) {
-		let request: Promise<Preset | undefined> | undefined;
-		events?.emit("pi-context:launch-v1", { role, model, cwd, providerExtensions: mappings,
-			reply(plan: Promise<Preset | undefined>) { request = plan; } });
+		const request = contextRequest<Preset | undefined>(events, "pi-context:launch-v1", { model, cwd, providerExtensions: mappings });
 		if (!request) return;
 		const plan = await Promise.race([request, aborted(deadline, env)]);
 		deadline.throwIfAborted();
