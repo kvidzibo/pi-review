@@ -2,13 +2,15 @@ import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ProviderResponse } from "@earendil-works/pi-ai";
 import { atomic } from "./history.ts";
+import { modelName, type ModelRef } from "./models.ts";
 import type { Settings } from "./schema.ts";
 
 export const defaultSavingModel = "claude-bridge/claude-sonnet-5-6";
 const bridgeModel = /^claude-bridge\/\S+$/;
 
-export function canAdapt(primary: string, savingModel = defaultSavingModel): boolean {
-	return primary !== savingModel && bridgeModel.test(primary) && bridgeModel.test(savingModel);
+export function canAdapt(primary: ModelRef | undefined, savingModel = defaultSavingModel): boolean {
+	return primary?.provider === "claude-bridge" && /^\S+$/.test(primary.id)
+		&& bridgeModel.test(savingModel) && modelName(primary) !== savingModel;
 }
 
 const windows = Object.entries({ "5h": 5 * 3600, "7d": 7 * 24 * 3600 });
@@ -70,7 +72,7 @@ export class AdaptiveReviewer {
 		} catch { return local; }
 	}
 
-	decide(config: Settings["adaptive"], reviewer: string, time = now()) {
+	decide(config: Settings["adaptive"], reviewer: ModelRef | undefined, time = now()) {
 		if (!config?.enabled || !canAdapt(reviewer, config.savingModel)) {
 			this.saving = false;
 			return;

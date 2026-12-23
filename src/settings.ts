@@ -3,12 +3,13 @@ import { join } from "node:path";
 import { DynamicBorder, getSelectListTheme, ModelSelectorComponent, type EventBus, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Container, SelectList, Spacer, Text, truncateToWidth, type KeybindingsManager, type SelectItem } from "@earendil-works/pi-tui";
 import { Value } from "typebox/value";
-import { adaptiveModels, editAdaptive, type AdaptiveChoice } from "./adaptive-settings.ts";
+import { adaptiveModels, editAdaptive, sessionModel, type AdaptiveChoice } from "./adaptive-settings.ts";
 import { bottomBarLabel, editBottomBar } from "./bottom-bar.ts";
 import { reviewCard } from "./card.ts";
 import { worktree } from "./git.ts";
 import { atomic, history, plain, reportPath } from "./history.ts";
 import { contextRequest } from "./launch.ts";
+import { modelKey, modelName, parsePin, sameModel } from "./models.ts";
 import { settingsMenu, type MenuChoice, type MenuItem } from "./settings-menu.ts";
 import { defaults, settingsSchema, summaryModes, thinkingLevels, type Settings } from "./schema.ts";
 
@@ -51,14 +52,9 @@ function saveSettings(path: string, original: string | undefined, settings: Sett
 }
 
 const blocked = { blocked: { kind: "question", message: "Review settings" } } as const;
-function sessionModel(ctx: ExtensionContext) {
-	const model = ctx.model;
-	if (!model || (model.provider === "unknown" && model.id === "unknown")) return "no active model";
-	return plain(`${model.provider}/${model.id}`);
-}
 
 function modelLabel(ctx: ExtensionContext, model?: string) {
-	return model ? plain(model) : `session (${sessionModel(ctx)})`;
+	return model ? plain(model) : `session (${sessionModel(ctx.model)})`;
 }
 
 const summaryLabels = { compact: "Compact", detailed: "Detailed", issues: "Only when issues remain", off: "Off" };
@@ -67,7 +63,7 @@ function menuItems(ctx: ExtensionContext, settings: Settings, preset?: string): 
 	const { model, fallbackModel, thinking, fallbackThinking, fullRounds, mediumLimit } = settings;
 	const session = `session (${ctx.thinkingLevel ?? "off"})`;
 	const backup = fallbackThinking === "session" ? session : fallbackThinking ?? `reviewer (${thinking ?? ctx.thinkingLevel ?? "off"})`;
-	const pair = adaptiveModels(settings, sessionModel(ctx));
+	const pair = adaptiveModels(settings, ctx.model);
 	const adaptive = !settings.adaptive?.enabled ? "Off"
 		: pair.supported ? `On · ${pair.primary} → ${pair.saving}` : "On · inactive";
 	const models = "Models & thinking", policy = "Review policy", results = "Results & display", config = "Configuration";
@@ -113,44 +109,46 @@ function hintLine(keys: KeybindingsManager) {
 
 function pickModel(ctx: ExtensionContext, key: "model" | "fallbackModel" | AdaptiveChoice, current?: string) {
 	const registry = ctx.modelRegistry;
-	const name = ({ provider, id }: PickerModel) => `${provider}/${id}`;
 	// review.json splits at the first slash. Only offer identities it can round-trip.
 	const bridgeOnly = key === "primary" || key === "savingModel";
-	const savable = (model: PickerModel) => (!bridgeOnly || model.provider === "claude-bridge") &&
-		!model.provider.includes("/") && plain(name(model)) === name(model) && Value.Check(settingsSchema.properties.model, name(model));
+	function asPin(model: PickerModel) {
+		if (model.provider.includes("/") || (bridgeOnly && model.provider !== "claude-bridge")) return;
+		const name = modelName(model);
+		if (plain(name) === name && Value.Check(settingsSchema.properties.model, name)) return name;
+	}
 	// Extra rows for Pi's selector. It only reads their provider, id and name.
 	const row = (provider: string, id: string, label: string) => ({ provider, id, name: label }) as PickerModel;
 	const title = { model: "Reviewer model", fallbackModel: "Fallback model", primary: "Primary reviewer", savingModel: "Conserve quota with" }[key];
 	// The saving model always has a concrete default, never a session or Off row.
 	const unset = key === "savingModel" ? undefined : key === "fallbackModel"
-		? row("review settings", "Off", "No fallback model") : row(sessionModel(ctx), "session", "Follow the session model");
-	const slash = current?.indexOf("/") ?? -1;
-	const missing = current && (!bridgeOnly || current.startsWith("claude-bridge/"))
-		? row(plain(current.slice(0, slash)), plain(current.slice(slash + 1)), "unavailable") : undefined;
-	const available = () => registry.getAvailable().filter(savable);
-	const pinned = current ? available().find(model => name(model) === current) ?? missing : unset;
-	const offered = new Set(available().map(name));
-	const scoped = ctx.scopedModels.filter(({ model }) => offered.has(name(model)));
+		? row("review settings", "Off", "No fallback model") : row(sessionModel(ctx.model), "session", "Follow the session model");
+	const pin = current ? parsePin(current) : undefined;
+	const missing = pin && (!bridgeOnly || pin.provider === "claude-bridge")
+		? row(plain(pin.provider), plain(pin.id), "unavailable") : undefined;
+	const available = () => registry.getAvailable().filter(asPin);
+	const offered = new Map(available().map(model => [modelKey(model), model]));
+	const pinned = pin ? offered.get(modelKey(pin)) ?? missing : unset;
+	const scoped = ctx.scopedModels.filter(({ model }) => offered.has(modelKey(model)));
 	// Don't open a Bridge picker with only the session row when the scope has no Bridge models.
 	if (unset && (bridgeOnly ? scoped.length : ctx.scopedModels.length)) scoped.unshift({ model: unset });
 	const runtime = {
 		getAvailableSnapshot() {
 			const models = available();
-			return [...(unset ? [unset] : []), ...models, ...(missing && !models.some(model => name(model) === current) ? [missing] : [])];
+			return [...(unset ? [unset] : []), ...models, ...(missing && !models.some(model => sameModel(model, pin)) ? [missing] : [])];
 		},
 		getModel(provider: string, id: string) {
 			const model = registry.find(provider, id);
-			return model && savable(model) ? model : undefined;
+			return model && asPin(model) ? model : undefined;
 		},
 		getError: () => registry.getError(),
 		refresh: (options: Parameters<typeof registry.refresh>[0]) => registry.refresh(options),
 	} as unknown as SelectorArgs[2];
 	return ctx.ui.custom<string | undefined>((tui, theme, keys, done) => {
 		const selector = new ModelSelectorComponent(tui, pinned, runtime, scoped,
-			model => done(model === unset ? "" : model === missing ? current : name(model)), () => done(undefined),
+			model => done(model === unset ? "" : model === missing ? current : asPin(model)), () => done(undefined),
 			undefined, undefined, unset);
 		// Pi opens on the scoped list. Show all when the saved model would be hidden. Its setter is private, and Tab can be rebound.
-		if (current && !scoped.some(({ model }) => name(model) === current)) {
+		if (pin && !scoped.some(({ model }) => sameModel(model, pin))) {
 			(selector as unknown as { setScope?(scope: "all"): void }).setScope?.("all");
 		}
 		selector.children.splice(1, 0, new Text(theme.bold(theme.fg("accent", title)), 0, 0));
@@ -297,7 +295,7 @@ export async function openSettings(ctx: ExtensionContext, path: string, onSave?:
 			if (previous.number !== undefined && settings) {
 				save({ ...settings, [key]: previous.number });
 			} else if (key === "adaptive" && settings) {
-				await editAdaptive(ctx, settings, sessionModel(ctx), pickModel, save);
+				await editAdaptive(ctx, settings, pickModel, save);
 			} else if (key === "bottomBar" && settings) {
 				await editBottomBar(ctx, settings, save);
 			} else {

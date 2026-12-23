@@ -372,6 +372,18 @@ test("only model IDs, not provider names, can contain slashes in a saved pin", a
 	assert.deepEqual(errors, []);
 });
 
+test("scoped fallback pins round-trip with a colliding provider outside the settings format", async t => {
+	const models = [{ provider: "local/team", id: "review" }, { provider: "local", id: "team/review" }];
+	const { run, screens, read, errors } = setup(t, models, models);
+	const open = [..."fallback", enter];
+	await run(open, [down, enter], [enter], [esc]);
+	assert.equal(read().fallbackModel, "local/team/review");
+	await run(open, [esc], [esc]);
+	assert.match(screens.at(-2)!, /→ ✓ team\/review \[local\]/);
+	assert.doesNotMatch(screens.at(-2)!, /\[local\/team\]/);
+	assert.deepEqual(errors, []);
+});
+
 test("unrepresentable providers still permit session follow", async t => {
 	const { run, screens, errors } = setup(t, [{ provider: "local/team", id: "review" }]);
 	await run([enter], [esc], [esc]);
@@ -514,6 +526,18 @@ test("adaptive settings identify unsupported session reviewers and respect thres
 	}
 	assert.match(screens.at(-2)!, /Switch at 100% used\. Return at 99% or less/);
 	assert.deepEqual(errors, []);
+});
+
+test("adaptive settings distinguish Bridge model IDs from slash-containing session providers", async t => {
+	const { ctx, path, run, screens } = setup(t);
+	writeFileSync(path, JSON.stringify({ adaptive: { ...adaptiveDefaults, enabled: true } }));
+	Object.assign(ctx.model!, { provider: "claude-bridge/team", id: "review" });
+	await run([..."adaptive", enter], [esc], [esc]);
+	assert.match(screens.at(-1)!, /Adaptive model\s+On · inactive/);
+	assert.match(screens.at(-2)!, /Inactive: choose two different Claude Bridge models/);
+	Object.assign(ctx.model!, { provider: "claude-bridge", id: "team/review" });
+	await run([..."adaptive", enter], [esc], [esc]);
+	assert.doesNotMatch(screens.at(-2)!, /Inactive/);
 });
 
 test("adaptive model respects a settings lock", async t => {

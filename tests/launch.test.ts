@@ -8,7 +8,7 @@ import { createEventBus } from "@earendil-works/pi-coding-agent";
 import { launchOptions, watchWorker } from "../src/launch.ts";
 import { parseSettings } from "../src/settings.ts";
 
-const model = "fixture/reviewer", cwd = process.cwd();
+const model = { provider: "fixture", id: "reviewer" }, cwd = process.cwd();
 
 test("standalone reviews disable discovery and do not inherit a parent preset or session", async t => {
 	const before = process.env;
@@ -36,11 +36,24 @@ test("a filtered preset supplies the only extension paths and uses the exact rol
 	});
 	const { args, env, replaceMethodology } = await launchOptions(events, model, cwd, new AbortController().signal, providerExtensions);
 	assert.equal(replaceMethodology, true);
-	const expected = { role: "pi-review", model, cwd };
+	const expected = { role: "pi-review", model: "fixture/reviewer", cwd };
 	assert.deepEqual(requests, [{ ...expected, providerExtensions: undefined }, { ...expected, providerExtensions }]);
 	assert.deepEqual(args, ["--no-extensions", "-e", path]);
 	assert.equal(env.PI_CONTEXT_ROLE, "pi-review");
 	assert.equal(env.PI_CONTEXT_FINGERPRINT, "new");
+});
+
+test("a session provider cannot inherit mappings from its first path segment", async () => {
+	const events = createEventBus();
+	const mappings: unknown[] = [];
+	events.on("pi-context:launch-v1", (data: any) => {
+		mappings.push(data.providerExtensions);
+		data.reply(Promise.resolve({ fingerprint: "preset", extensions: [] }));
+	});
+	const session = { provider: "fixture/team", id: "reviewer" };
+	const { args } = await launchOptions(events, session, cwd, new AbortController().signal, ["fixture=/unused"]);
+	assert.deepEqual(mappings, [undefined]);
+	assert.deepEqual(args, ["--no-extensions"]);
 });
 
 test("configured provider mappings do not interfere with Default or unfiltered presets", async () => {

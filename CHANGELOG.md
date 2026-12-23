@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep reviews on the selected provider when provider names and model IDs contain slashes. Scoped pickers exclude providers that cannot be saved, and only the exact Claude Bridge provider activates adaptive switching.
+
 - Show files changed and lines added and removed for the pinned range on the running `review` tool card.
 
 - Group `/pi-review` settings by purpose, keep long reviewer IDs and thinking levels readable, and edit review rounds and finding limits in place without losing the filter.

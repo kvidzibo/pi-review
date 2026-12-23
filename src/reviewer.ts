@@ -6,6 +6,7 @@ import { stripVTControlCharacters } from "node:util";
 import { clampThinkingLevel, type AssistantMessage } from "@earendil-works/pi-ai";
 import { getPackageDir, SessionManager, type EventBus, type ExtensionContext, type ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { inspectionLimit } from "./git.ts";
+import { modelKey, modelName, parsePin, sameModel, type ModelRef } from "./models.ts";
 import type { Settings } from "./schema.ts";
 import { defaultSavingModel, type AdaptiveReviewer } from "./adaptive.ts";
 import type { Assignment, Reviewer } from "./review.ts";
@@ -59,24 +60,23 @@ function reviewSession(parent: ExtensionContext["sessionManager"], cwd: string) 
 export function createReviewer(events: EventBus, ctx: Pick<ExtensionContext, "modelRegistry" | "model" | "thinkingLevel" | "sessionManager">,
 	settings: Settings, sessionCwd: string, account: (message: AssistantMessage) => void, onToolCall: () => void,
 	exhausted: Set<string>, adaptive: AdaptiveReviewer, bash?: ReturnType<typeof bashInspection>) {
-	function find(name: string) {
-		const slash = name.indexOf("/");
-		return ctx.modelRegistry.find(name.slice(0, slash), name.slice(slash + 1));
+	function find({ provider, id }: ModelRef) {
+		return ctx.modelRegistry.find(provider, id);
 	}
-	const configured = settings.model ? find(settings.model) : ctx.model;
+	const pin = settings.model ? parsePin(settings.model) : undefined;
+	const configured = pin ? find(pin) : ctx.model;
 	// Pin this choice for the entire review, including any retries. Responses
 	// from this attempt inform the next review, never the current one.
-	const configuredName = configured ? `${configured.provider}/${configured.id}` : settings.model ?? "session";
-	const pace = adaptive.decide(settings.adaptive, configured ? configuredName : "");
-	const savingModel = settings.adaptive?.savingModel ?? defaultSavingModel;
-	const alternative = pace?.saving ? find(savingModel) : undefined;
+	const pace = adaptive.decide(settings.adaptive, configured);
+	const alternative = pace?.saving ? find(parsePin(settings.adaptive?.savingModel ?? defaultSavingModel)) : undefined;
 	if (pace?.saving && !alternative) pace.reason = "Saving model unavailable · Using the configured reviewer";
 	const primary = alternative ?? configured;
-	const name = alternative ? savingModel : configuredName;
-	// When pacing promotes the configured backup, reverse the two models
-	// rather than silently losing the retry policy and fresh second attempt.
-	const fallback = settings.fallbackModel === configuredName ? undefined
-		: settings.fallbackModel === name ? configuredName : settings.fallbackModel;
+	const name = primary ? modelName(primary) : settings.model ?? "session";
+	// When pacing promotes the backup, retry with the original model itself.
+	// Never reparse a session model's display name as a settings pin.
+	const backupPin = settings.fallbackModel ? parsePin(settings.fallbackModel) : undefined;
+	const reverse = sameModel(alternative, backupPin);
+	const fallback = reverse ? configured : sameModel(pin ?? configured, backupPin) ? undefined : backupPin;
 	if (!primary && !fallback) throw new Error("No reviewer model available. Check /pi-review.");
 	const sessionLevel = ctx.thinkingLevel ?? "off";
 	const level = settings.thinking ?? sessionLevel;
@@ -87,29 +87,31 @@ export function createReviewer(events: EventBus, ctx: Pick<ExtensionContext, "mo
 		let failure: ProviderFailure;
 		try {
 			if (!primary) throw new ProviderFailure("No reviewer model available", "model unavailable");
-			if (exhausted.has(name)) throw new ProviderFailure("Quota exhausted earlier in this session", quota);
+			if (exhausted.has(modelKey(primary))) throw new ProviderFailure("Quota exhausted earlier in this session", quota);
 			return await attempt(task, primary, thinking);
 		} catch (error) {
 			task.signal.throwIfAborted();
 			if (!(error instanceof ProviderFailure) || !fallback) throw error;
-			if (error.reason === quota) exhausted.add(name);
+			if (primary && error.reason === quota) exhausted.add(modelKey(primary));
 			failure = error;
 		}
+		const fallbackName = modelName(fallback);
+		const fallbackKey = modelKey(fallback);
 		try {
-			if (exhausted.has(fallback)) throw new Error("Quota exhausted earlier in this session");
-			const backup = find(fallback);
+			if (exhausted.has(fallbackKey)) throw new Error("Quota exhausted earlier in this session");
+			const backup = reverse ? configured : find(fallback);
 			if (!backup) throw new Error("No fallback model available. Check /pi-review.");
 			const effective = clampThinkingLevel(backup, fallbackLevel);
-			task.restart(fallback, effective, failure.reason);
+			task.restart(fallbackName, effective, failure.reason);
 			return await attempt(task, backup, effective);
 		} catch (error) {
-			if (!task.signal.aborted && error instanceof ProviderFailure && error.reason === quota) exhausted.add(fallback);
-			throw new Error(`${name}: ${failure.message}; fallback ${fallback}: ${error instanceof Error ? error.message : String(error)}`);
+			if (!task.signal.aborted && error instanceof ProviderFailure && error.reason === quota) exhausted.add(fallbackKey);
+			throw new Error(`${name}: ${failure.message}; fallback ${fallbackName}: ${error instanceof Error ? error.message : String(error)}`);
 		}
 	};
 	async function attempt({ cwd, run, previous, recordSession, log, signal }: Assignment,
 		model: NonNullable<ExtensionContext["model"]>, thinking: typeof level) {
-		const plan = await launchOptions(events, run.model, cwd, signal, settings.providerExtensions);
+		const plan = await launchOptions(events, model, cwd, signal, settings.providerExtensions);
 		signal.throwIfAborted();
 		const brief = { cwd, target: run.target, scope: run.scope, base: run.base, head: run.head,
 			requirements: run.requirements, previous };
@@ -121,8 +123,8 @@ export function createReviewer(events: EventBus, ctx: Pick<ExtensionContext, "mo
 			writeFileSync(file, JSON.stringify(session.getHeader()) + "\n", { flag: "wx", mode: 0o600 });
 			recordSession(session.getSessionId(), message => SessionManager.open(file).appendCustomMessageEntry("pi-review", message, true));
 		}
-		const provider = ctx.modelRegistry.getRegisteredProviderIds().includes(model.provider) ? model.provider : undefined;
-		const setup = { base: run.base, head: run.head, model: run.model, thinking, bash: !!bash, provider };
+		const requireProvider = ctx.modelRegistry.getRegisteredProviderIds().includes(model.provider);
+		const setup = { base: run.base, head: run.head, model: { provider: model.provider, id: model.id }, thinking, bash: !!bash, requireProvider };
 		const { tools } = reviewTools(!!bash);
 		const cli = join(getPackageDir(), "dist", "bundle", "cli.js");
 		// Pi loads extensions before reading stdin. Only the reviewer can request the brief.

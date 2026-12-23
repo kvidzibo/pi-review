@@ -2,6 +2,7 @@ import { DynamicBorder, type ExtensionContext } from "@earendil-works/pi-coding-
 import { matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
 import { canAdapt, defaultSavingModel } from "./adaptive.ts";
 import { plain } from "./history.ts";
+import { parsePin, modelName, type ModelRef } from "./models.ts";
 import { adaptiveDefaults, type Settings } from "./schema.ts";
 
 function points(n: number) {
@@ -10,19 +11,24 @@ function points(n: number) {
 
 export type AdaptiveChoice = "primary" | "savingModel";
 
-export function adaptiveModels(settings: Settings, session: string) {
-	const primary = settings.model ?? session;
+export function sessionModel(model: ModelRef | undefined) {
+	if (!model || (model.provider === "unknown" && model.id === "unknown")) return "no active model";
+	return plain(modelName(model));
+}
+
+export function adaptiveModels(settings: Settings, session: ModelRef | undefined) {
+	const primary = settings.model ? parsePin(settings.model) : session;
 	const saving = settings.adaptive?.savingModel ?? defaultSavingModel;
 	const label = (name: string) => plain(name).replace(/^claude-bridge\/claude-([a-z]+)-(\d+)(?:-(\d+))?$/,
 		(_, family, major, minor) => `${family[0].toUpperCase()}${family.slice(1)} ${major}${minor ? "." + minor : ""}`);
 	return {
-		primary: settings.model ? label(primary) : `session (${label(primary)})`,
+		primary: settings.model ? label(settings.model) : `session (${label(sessionModel(session))})`,
 		saving: label(saving),
 		supported: canAdapt(primary, saving),
 	};
 }
 
-export async function editAdaptive(ctx: ExtensionContext, settings: Settings, session: string,
+export async function editAdaptive(ctx: ExtensionContext, settings: Settings,
 	pick: (ctx: ExtensionContext, choice: AdaptiveChoice, current?: string) => Promise<string | undefined>,
 	save: (next: Settings) => void) {
 	let selected = 0;
@@ -30,7 +36,7 @@ export async function editAdaptive(ctx: ExtensionContext, settings: Settings, se
 		const border = new DynamicBorder(s => theme.fg("border", s));
 		const back = keys.getKeys("tui.select.cancel").join("/");
 		const muted = (s: string) => theme.fg("muted", s);
-		const pair = adaptiveModels(settings, session);
+		const pair = adaptiveModels(settings, ctx.model);
 		const rows: number[] = [];
 		function adjust(delta: number) {
 			if (selected === 1) return done("primary");

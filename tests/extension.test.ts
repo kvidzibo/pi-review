@@ -123,7 +123,7 @@ test("settings are strict, optional, and cannot inject custom tools", () => {
 });
 
 const testTheme = (appearance: "dark" | "light") => new Theme({
-	text: 7, toolTitle: 7, toolOutput: 7, error: 1, success: 2, warning: 3, mdLink: 4, accent: 5,
+	text: 7, toolTitle: 7, toolOutput: 7, border: 8, error: 1, success: 2, warning: 3, mdLink: 4, accent: 5,
 	muted: 8, dim: 8, customMessageLabel: 8, thinkingXhigh: 5, toolDiffAdded: 2, toolDiffRemoved: 1,
 } as any, { selectedBg: 4, toolPendingBg: 0, toolSuccessBg: 2, toolErrorBg: 1, customMessageBg: 5 } as any, "truecolor", { appearance });
 const theme = testTheme("dark");
@@ -470,7 +470,7 @@ async function mockProvider(t: TestContext, cwd: string, backupReasoning = false
 			const chunks: Buffer[] = [];
 			for await (const chunk of req) chunks.push(chunk);
 			const body: RequestBody = JSON.parse(Buffer.concat(chunks).toString());
-			const [, provider] = req.url!.split("/");
+			const provider = decodeURIComponent(req.url!.split("/")[1]);
 			requests.push({ ...body, provider });
 			for (const [key, value] of Object.entries(headers.shift() ?? {})) res.setHeader(key, value);
 			const next = answers.shift();
@@ -509,6 +509,9 @@ async function mockProvider(t: TestContext, cwd: string, backupReasoning = false
 		fake: [{ id: "test", reasoning: true }],
 		one: [{ id: "main", reasoning: true }],
 		two: [{ id: "team/backup", reasoning: backupReasoning, thinkingLevelMap: { xhigh: "xhigh" } }],
+		"local/team": [{ id: "review", reasoning: true }],
+		local: [{ id: "team/review", reasoning: true }],
+		"claude-bridge/team": [{ id: "saver", reasoning: true }],
 		"claude-bridge": [
 			{ id: "claude-opus-5-6", reasoning: true }, { id: "custom", reasoning: true },
 			{ id: "team/saver", reasoning: true }, { id: "claude-sonnet-5-5", reasoning: true },
@@ -517,7 +520,7 @@ async function mockProvider(t: TestContext, cwd: string, backupReasoning = false
 	};
 	const modelsPath = join(cwd, "models.json");
 	writeFileSync(modelsPath, JSON.stringify({ providers: Object.fromEntries(Object.entries(definitions).map(([provider, models]) => [provider, {
-		baseUrl: `http://127.0.0.1:${address.port}/${provider}/v1`, api: "openai-completions", apiKey: "test-only",
+		baseUrl: `http://127.0.0.1:${address.port}/${encodeURIComponent(provider)}/v1`, api: "openai-completions", apiKey: "test-only",
 		compat: { supportsReasoningEffort: true, supportsDeveloperRole: false },
 		models: models.map(model => ({ ...model, name: model.id })),
 	}])) }));
@@ -729,6 +732,73 @@ function usage(five: number) {
 		"anthropic-ratelimit-unified-7d-reset": String(now + 362880),
 	};
 }
+
+test("the scoped picker and session fallback route colliding names to their exact providers", async t => {
+	const { command, ctx, cwd, config, model, answers, requests, run, diff, finish, notices } = await fallbackReview(t);
+	initTheme("dark");
+	const scopedModels = [model("local/team"), model("local")].map(model => ({ model }));
+	const dialogs = [["\r"], ["\x1b[B", "\r"], ["\r"], ["\x1b"]];
+	const screens: string[] = [];
+	await command.handler("settings", { ...ctx, scopedModels, ui: { ...ctx.ui, async custom(factory: any) {
+		let result: unknown;
+		const tui = { terminal: { rows: 45, columns: 100 }, requestRender() {} };
+		const view: Component = factory(tui, theme, getKeybindings(), (value: unknown) => { result = value; });
+		for (const key of dialogs.shift()!) {
+			screens.push(view.render(100).map(stripTerminalSequences).join("\n"));
+			view.handleInput!(key);
+		}
+		return result;
+	} } });
+	assert.deepEqual(notices, []);
+	assert.match(screens[2], /→\s+team\/review \[local\]/);
+	assert.doesNotMatch(screens[2], /\[local\/team\]/);
+	const saved = parseSettings(readFileSync(join(cwd, "review.json"), "utf8"));
+	assert.equal(saved.model, "local/team/review");
+	answers.push(diff, finish);
+	const pinned = (await run()).details;
+	assert.equal(pinned.outcome, "clean", pinned.summary);
+	const destinations = () => requests.splice(0).map(r => [r.provider, r.model]);
+	const local = ["local", "team/review"];
+	assert.deepEqual(destinations(), [local, local]);
+
+	// A session with the same display name is a distinct primary, not a duplicate backup.
+	ctx.model = model("local/team");
+	config({ fallbackModel: saved.model });
+	answers.push("quota exceeded", diff, finish);
+	const retried = (await run()).details;
+	assert.equal(retried.outcome, "clean", retried.summary);
+	assert.deepEqual(destinations(), [["local/team", "review"], local, local]);
+});
+
+test("a slash in the session provider cannot activate Bridge pacing or exhaust a colliding Bridge model", async t => {
+	const { ctx, config, model, chatUsage, answers, requests, run, updates, diff, finish } = await fallbackReview(t);
+	config({ adaptive, fallbackModel: sonnet });
+	ctx.model = model("claude-bridge");
+	await chatUsage(.6);
+	ctx.model = model("claude-bridge/team");
+	const session = ["claude-bridge/team", "saver"];
+	answers.push(diff, finish);
+	const first = (await run()).details;
+	assert.equal(first.outcome, "clean", first.summary);
+	assert.equal(first.fallback, undefined);
+	assert.deepEqual(requests.splice(0).map(r => [r.provider, r.model]), [session, session]);
+
+	answers.push("quota exceeded", diff, finish);
+	const result = (await run()).details;
+	assert.equal(result.outcome, "clean", result.summary);
+	assert.ok(updates.every(update => !update.details.pace));
+	assert.equal(result.fallback.reason, "quota exhausted");
+	const backup = ["claude-bridge", "claude-sonnet-5-6"];
+	assert.deepEqual(requests.splice(0).map(r => [r.provider, r.model]), [session, backup, backup]);
+
+	config({ model: "claude-bridge/team/saver", fallbackModel: sonnet });
+	answers.push(diff, finish);
+	const pinned = (await run()).details;
+	assert.equal(pinned.outcome, "clean", pinned.summary);
+	assert.equal(pinned.fallback, undefined);
+	const bridge = ["claude-bridge", "team/saver"];
+	assert.deepEqual(requests.map(r => [r.provider, r.model]), [bridge, bridge]);
+});
 
 test("review responses select the next reviewer, not a mid-review switch or a fallback", async t => {
 	const { config, answers, run, updates, diff, finish, tool, ctx, command, notices, cwd, headers, requested, chatUsage } = await fallbackReview(t);
