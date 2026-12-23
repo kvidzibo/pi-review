@@ -9,16 +9,19 @@ const severityColors: Record<Issue["severity"], ThemeColor> = {
 
 type Outcome = Pick<Result, "status" | "outcome">;
 
-export function verdictLabel(r: Outcome) {
-	if (r.status === "cancelled") return "× Cancelled";
-	if (r.status === "failed" || r.outcome === "failed") return "× Failed";
-	if (r.outcome === "clean") return "✓ Clean";
+export function verdictLabel(r: Outcome, check = "✓", cross = "×") {
+	if (r.status === "cancelled") return `${cross} Cancelled`;
+	if (r.status === "failed" || r.outcome === "failed") return `${cross} Failed`;
+	if (r.outcome === "clean") return `${check} Clean`;
 	return r.outcome === "incomplete" ? "Incomplete" : "Changes required";
 }
 
+export function verdictColor(r: Outcome): ThemeColor {
+	return r.status !== "completed" || r.outcome === "failed" ? "error" : r.outcome === "clean" ? "success" : "warning";
+}
+
 export function verdict(r: Outcome, theme: Theme) {
-	const fg = r.status !== "completed" || r.outcome === "failed" ? "error" : r.outcome === "clean" ? "success" : "warning";
-	return theme.style(verdictLabel(r), { fg, bold: true });
+	return theme.style(verdictLabel(r), { fg: verdictColor(r), bold: true });
 }
 
 export function findingCount(n: number) {

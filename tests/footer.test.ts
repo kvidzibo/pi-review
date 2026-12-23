@@ -36,7 +36,8 @@ test("Pi fullscreen routes clicks on the shared bottom row to the review only", 
 	ctx.ui.setWidget("probe", tui => { screen = tui as TuiAltScreen; return new Container(); }, { placement: "belowEditor" });
 	ctx.ui.setStatus("tasks", "Tasks 2");
 	ctx.ui.setStatus("cache", "Cache  92%"); // Pi collapses adjacent spaces before measuring.
-	new ReviewStatus().start(ctx, cwd, [], true)({ status: "running", round: 1, scope: "full", model: "test",
+	const update = new ReviewStatus().start(ctx, cwd, [], true);
+	update({ status: "running", round: 1, scope: "full", model: "test",
 		head: "1234", thinking: "off", toolCalls: 7, count: 0, elapsed: "5s" });
 	const frame = () => {
 		screen.renderNow();
@@ -74,4 +75,19 @@ test("Pi fullscreen routes clicks on the shared bottom row to the review only", 
 	assert.equal(frame().at(-1)!.trim(), compact);
 	columns = 90;
 	assert.equal(frame().at(-1)!.trim(), bottom);
+	const mark = (fg: "accent" | "success" | "warning" | "error" | "muted") => ctx.ui.theme.fg(fg, "\uf4af ");
+	assert.ok(screen!.getScreenLines().at(-1)!.includes(mark("accent")));
+	for (const [status, outcome, fg, label] of [
+		["completed", "clean", "success", "✔ Clean"],
+		["completed", "changes_required", "warning", "1 finding"],
+		["completed", "incomplete", "warning", "Incomplete"],
+		["failed", "failed", "error", "✖ Failed"],
+		["cancelled", "failed", "muted", "✖ Cancelled"],
+	] as const) {
+		update({ status, outcome, round: 1, scope: "full", model: "test", head: "1234", base: "0123",
+			rereview: false, summary: "", report: "", limits: [], findings: outcome === "changes_required"
+				? [{ id: "F1", title: "Timeout", evidence: "No limit", severity: "high" }] : [] }, 5000);
+		assert.equal(frame().at(-1)!.trim(), `Cache 92% \uf4af  ${label} · 1 run · 5s Tasks 2`);
+		assert.ok(screen!.getScreenLines().at(-1)!.includes(mark(fg)), label);
+	}
 });

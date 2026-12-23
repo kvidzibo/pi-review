@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Color the footer icon by review state and use heavier ✔ and ✖ marks. Update both the optional Kitty font and its mapping for larger marks.
+
 - Give the review icon a clear gap, remove the running dot and shorten “Round 2” to “R2” when Pi’s shared footer would overflow.
 
 - Use Pi's `/model` selector for the reviewer model in `/pi-review`. It opens on scoped models, with Tab to switch between scoped and all.
