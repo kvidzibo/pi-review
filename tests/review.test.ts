@@ -411,6 +411,55 @@ test("ambiguous defaults and empty patches fail before calling reviewer", async 
 	await assert.rejects(run(async () => done, { base: "HEAD" }), /No committed/);
 });
 
+test("paged diffs reproduce the pinned patch even when Git order changes after page one", async t => {
+	const { cwd, git, head } = await fixture(t);
+	for (const name of ["first", "last"]) {
+		writeFileSync(join(cwd, name), Array.from({ length: 1500 }, (_, i) => `${name} distinct line ${i}\n`).join(""));
+	}
+	git("add", "first", "last");
+	git("commit", "-qm", "Add two large files");
+	const tip = git("rev-parse", "HEAD");
+	const patch = () => git("diff", "--no-color", "--unified=3", head, tip, "--") + "\n";
+	const expected = patch();
+	writeFileSync(join(cwd, "order"), "last\n");
+	for (const reorder of [false, true]) {
+		const { inspect, remaining } = await gitInspector(cwd, head, tip);
+		let assembled = "";
+		for (let page = 1; ; page++) {
+			const output = await inspect({ operation: "diff", page });
+			assert.ok(output.length <= inspectionLimit);
+			const notice = `\n[Continue with page ${page + 1} and the same arguments.]`;
+			if (!output.endsWith(notice)) {
+				assembled += output;
+				break;
+			}
+			assembled += output.slice(0, -notice.length);
+			assert.equal(remaining.size, 2);
+			if (reorder && page === 1) {
+				git("config", "diff.orderFile", "order");
+				assert.notEqual(patch(), expected);
+			}
+		}
+		assert.equal(assembled, expected);
+		assert.equal(remaining.size, 0);
+	}
+});
+
+test("a changed diff prefix requires restarting coverage for that scope", async t => {
+	const { cwd, git, head, change } = await fixture(t);
+	const tip = change("line\n".repeat(4000));
+	const { inspect, remaining } = await gitInspector(cwd, head, tip);
+	const diff = (page: number) => inspect({ operation: "diff", path: "code", page });
+	git("config", "diff.noprefix", "false");
+	assert.match(await diff(1), /Continue with page 2/);
+	git("config", "diff.noprefix", "true");
+	assert.match(await diff(2), /restart from page 1/i);
+	assert.deepEqual([...remaining], ["code"]);
+	await diff(1);
+	await diff(2);
+	assert.equal(remaining.size, 0);
+});
+
 test("large patches are requested in pages; skipping a page cannot complete a diff", async t => {
 	const { run, change } = await fixture(t);
 	change("x".repeat(400000) + "end");
