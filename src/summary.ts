@@ -168,7 +168,7 @@ function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof e
 				else lines.push(heading, count);
 				lines.push(muted(`${range(r)} · ${r.scope} · ${plain(r.model)} · ${duration(durationMs)}`), "", theme.fg("text", plain(r.summary)));
 				for (const limit of r.limits) lines.push("", warning("Coverage limit"), warning(plain(limit)));
-				if (r.findings.length) lines.push("", ...findingRows(r.findings, theme, width, true));
+				if (r.findings.length) lines.push("", ...findingRows(r.findings, theme, width, "evidence"));
 			}
 		}
 		if (limits.length) lines.push("", warning("Earlier coverage gaps · resolution unconfirmed (see limits above)"));
@@ -254,7 +254,7 @@ export async function showRecap(ctx: ExtensionContext, groups: ReviewGroup[]) {
 					const lines = [label(theme, "review details") + muted(`  ${plain(cwd)} vs ${plain(target)}`),
 						muted(`Round ${r.round} · ${r.scope} · ${range(r)} · ${plain(r.model)} · ${duration(durationMs)}`),
 						"", theme.fg("text", plain(r.summary))];
-					if (r.findings.length) lines.push("", ...findingRows(r.findings, theme, inner, true));
+					if (r.findings.length) lines.push("", ...findingRows(r.findings, theme, inner, "evidence"));
 					if (r.limits.length) lines.push("", theme.fg("warning", "Coverage limits"), ...r.limits.map(s => "• " + plain(s)));
 					return lines;
 				});

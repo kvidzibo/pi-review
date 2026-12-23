@@ -1,5 +1,5 @@
 import type { Theme, ThemeBg, ThemeColor } from "@earendil-works/pi-coding-agent";
-import { parseColor, Text, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { parseColor, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
 import { plain, reviewAction } from "./history.ts";
 import type { CardResult, Issue, Progress, Result } from "./schema.ts";
 
@@ -56,19 +56,25 @@ export function label(theme: Theme, name = "review") {
 }
 
 // Keep a location with its finding when it fits, otherwise move it below the title.
-export function findingRows(findings: Result["findings"], theme: Theme, width: number, evidence = false) {
+export function findingRows(findings: Result["findings"], theme: Theme, width: number, mode: "compact" | "evidence" | "overview" = "compact") {
+	const evidence = mode === "evidence";
 	const rows: string[] = [];
 	const idWidth = findings.reduce((max, f) => Math.max(max, visibleWidth(plain(f.id))), 0);
 	const severityWidth = findings.reduce((max, f) => Math.max(max, f.severity.length), 0);
 	const titleWidth = findings.reduce((max, f) => Math.max(max, visibleWidth(plain(f.title))), 0);
 	const titleColumn = idWidth + severityWidth + 4;
+	// Keep wrapped overview text under its title unless the prefix would crowd it out.
+	const hang = mode === "overview" && width - titleColumn >= 20;
+	const indent = " ".repeat(titleColumn);
 	for (const f of findings) {
 		if (evidence && rows.length) rows.push("");
 		const id = plain(f.id);
 		const prefix = theme.fg("muted", id) + " ".repeat(idWidth - visibleWidth(id) + 2) + theme.fg(severityColors[f.severity], f.severity);
 		const title = plain(f.title);
-		if (titleColumn + visibleWidth(title) <= width) {
-			rows.push(prefix + " ".repeat(severityWidth - f.severity.length + 2) + theme.fg("text", title));
+		if (hang || titleColumn + visibleWidth(title) <= width) {
+			const [first, ...rest] = hang ? wrapTextWithAnsi(title, width - titleColumn) : [title];
+			rows.push(prefix + " ".repeat(severityWidth - f.severity.length + 2) + theme.fg("text", first));
+			for (const line of rest) rows.push(indent + theme.fg("text", line));
 		} else {
 			rows.push(prefix, theme.fg("text", title));
 		}
@@ -76,7 +82,11 @@ export function findingRows(findings: Result["findings"], theme: Theme, width: n
 			const location = theme.fg("mdLink", plain(f.file) + (f.line ? `:${f.line}` : ""));
 			const column = titleColumn + titleWidth + 2;
 			if (column + visibleWidth(location) <= width) rows[rows.length - 1] += " ".repeat(titleWidth - visibleWidth(title) + 2) + location;
-			else rows.push("  " + location);
+			else if (mode === "overview" && titleColumn + visibleWidth(title) + 2 + visibleWidth(location) <= width) {
+				rows[rows.length - 1] += "  " + location;
+			} else if (hang) {
+				for (const line of wrapTextWithAnsi(location, width - titleColumn)) rows.push(indent + line);
+			} else rows.push("  " + location);
 		}
 		if (evidence) rows.push(theme.fg("muted", "  " + plain(f.evidence)));
 		if (f.resolution) rows.push(theme.fg("muted", "  Resolution: " + plain(f.resolution)));
@@ -158,12 +168,12 @@ export function reviewCard(r: ReviewDisplay, theme: Theme, options: CardOptions)
 		if (r.fallback) lines.push(theme.fg("warning", `Fallback from ${plain(r.fallback.from)}: ${plain(r.fallback.reason)}`));
 		if (cwd) lines.push(muted(plain(cwd)));
 		if (r.status === "running") {
-			if (expanded && r.findings?.length) lines.push("", ...findingRows(r.findings, theme, width, true));
+			if (expanded && r.findings?.length) lines.push("", ...findingRows(r.findings, theme, width, "evidence"));
 			return lines;
 		}
 
 		if (expanded || r.status !== "completed") lines.push("", theme.fg("text", plain(r.summary)));
-		if (r.findings.length) lines.push("", ...findingRows(r.findings.slice(0, expanded ? undefined : 4), theme, width, expanded));
+		if (r.findings.length) lines.push("", ...findingRows(r.findings.slice(0, expanded ? undefined : 4), theme, width, expanded ? "evidence" : "compact"));
 		if (!expanded && r.findings.length > 4) lines.push(muted(`… ${r.findings.length - 4} more`));
 		for (const limit of r.limits) lines.push(theme.fg("warning", `Limit: ${plain(limit)}`));
 		if (r.outcome !== "clean") {

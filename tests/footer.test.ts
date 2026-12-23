@@ -60,29 +60,30 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	assert.ok(dock instanceof Container && dock.children[0] instanceof FooterComponent);
 	const timer = bottom.indexOf("5s") + 1;
 	const reviewText = () => frame().slice(0, -1).join("\n");
-	assert.match(await click(timer), /Running reviews\s+1\b/);
+	const liveHeader = /Reviews +1 +1 running · 0 finished\b/;
+	assert.match(await click(timer), liveHeader);
 	assert.equal(screen!.hasOverlay(), false);
 	input!("x");
 	assert.equal(ctx.ui.getEditorText(), "x");
 	const running = frame();
-	const heading = running.findIndex(line => /Running reviews\s+1\b/.test(line));
+	const heading = running.findIndex(line => liveHeader.test(line));
 	const editor = running.findIndex(line => line.trim() === "x");
 	assert.ok(heading >= 0 && editor > heading, running.join("\n"));
-	assert.equal(running.filter(line => line.includes("Running reviews")).length, 1);
+	assert.equal(running.filter(line => /Reviews\b/.test(line)).length, 1);
 	const details = running.slice(heading + 1, editor).join("\n");
-	for (const field of [/Round 1\b/, /\bfull\b/, /\bRunning\b/, /7 tool calls/, /0 findings/,
+	for (const field of [/R1 +● Running\b/, /\bfull\b/, /7 tool calls/, /0 findings/,
 		/\b5s\b/, /\b1234\b/, /\btest\b/, /\bthinking:\s*off\b/]) assert.match(details, field);
 	assert.ok(details.includes(cwd));
 	update({ ...progress, elapsed: "6s", toolCalls: 8 });
 	assert.match(reviewText(), /8 tool calls/);
 	assert.match(reviewText(), /\b6s\b/);
-	assert.doesNotMatch(await click(bottom.indexOf("Round") + 1), /Running reviews/);
+	assert.doesNotMatch(await click(bottom.indexOf("Round") + 1), liveHeader);
 	update(progress);
 	frame();
-	assert.match(await click(timer), /Running reviews/);
+	assert.match(await click(timer), liveHeader);
 	input!("\x1b");
 	await setImmediate();
-	assert.doesNotMatch(frame().join("\n"), /Running reviews/);
+	assert.doesNotMatch(frame().join("\n"), liveHeader);
 	assert.equal(ctx.ui.getEditorText(), "x");
 	ctx.ui.setEditorText("");
 	assert.doesNotMatch(await click(2), /7 tool calls/);
@@ -101,8 +102,8 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	columns--;
 	const compact = bottom.replace("Round 1", "R1");
 	assert.equal(frame().at(-1)!.trim(), compact);
-	assert.doesNotMatch(await click(compact.indexOf("Tasks") + 1), /Running reviews/);
-	assert.match(await click(compact.indexOf(" Tasks")), /Running reviews/);
+	assert.doesNotMatch(await click(compact.indexOf("Tasks") + 1), /● Running/);
+	assert.match(await click(compact.indexOf(" Tasks")), /● Running/);
 	input!("\x1b");
 	await setImmediate();
 	ctx.ui.setStatus("tasks", undefined);
@@ -150,7 +151,7 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	assert.equal(frame().at(-1)!.trim(), bottom);
 	assertColor("accent", "\uf4af ");
 	assertColor("accent", "5s");
-	assert.match(await click(timer), /Running reviews/);
+	assert.match(await click(timer), liveHeader);
 	let count = 0;
 	for (const [status, outcome, fg, label] of [
 		["completed", "clean", "success", "Clean"],
@@ -162,7 +163,7 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 		const finish = ++count === 1 ? update : statusBar.start(ctx, cwd);
 		if (count > 1) {
 			finish({ ...progress, round: count });
-			assert.match(reviewText(), /Running reviews\s+1\b/);
+			assert.match(reviewText(), new RegExp(`Reviews +${count} +1 running · ${count - 1} finished\\b`));
 		}
 		finish({ status, outcome, round: count, scope: "full", model: "finished-model", head: "1234", base: "0123",
 			rereview: false, summary: "", report: "", limits: [], findings: outcome === "changes_required"
@@ -174,9 +175,10 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 		assertColor(fg, "\uf4af ");
 		assertColor(fg, time);
 		assertColor(fg, runs);
-		assert.doesNotMatch(reviewText(), /Running reviews\s+[1-9]/);
-		const list = reviewText().split(/Finished reviews\s+\d+\b/)[1] ?? "";
-		assert.match(reviewText(), new RegExp(`Finished reviews\\s+${count}\\b`));
+		const list = reviewText();
+		const finishedHeader = new RegExp(`Reviews +${count} +finished\\b`);
+		assert.match(list, finishedHeader);
+		assert.doesNotMatch(list, /● Running/);
 		assert.match(list, new RegExp(`R${count}\\b`));
 		assert.match(list, /\b5s\b/);
 		assert.match(list, /\bfinished-model\b/);
@@ -184,7 +186,7 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 		const short = { clean: "", changes_required: " ⚠ 1", incomplete: " Incomplete", failed: status === "failed" ? "" : " Cancelled" };
 		assert.equal(frame().at(-1)!.trim(), `Cache 92% \uf4af  ×${count}${short[outcome]} Tasks 2`);
 		assertColor(fg, `×${count}`);
-		assert.match(reviewText(), /Finished reviews/);
+		assert.match(reviewText(), finishedHeader);
 		if (outcome === "clean" || status === "failed") {
 			const bottomBar = { short: true, total: false, runs: false };
 			statusBar.configure(ctx, { bottomBar });
@@ -193,29 +195,29 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 			statusBar.configure(ctx, { statusIcon: false, bottomBar });
 			assert.equal(frame().at(-1)!.trim(), "Cache 92% [review] Tasks 2");
 			assertColor(fg, "[review]");
-			assert.doesNotMatch(await click(11), /Finished reviews/);
-			assert.match(await click(18), /Finished reviews/); // Text fallback is clickable too.
+			assert.doesNotMatch(await click(11), /Reviews\b/);
+			assert.match(await click(18), finishedHeader); // Text fallback is clickable too.
 		}
 		statusBar.configure(ctx, {});
 	}
 	await press("\x1b");
-	assert.doesNotMatch(reviewText(), /Finished reviews/);
+	assert.doesNotMatch(reviewText(), /Reviews\b/);
 	const r: Result = { status: "completed", outcome: "clean", round: 1, scope: "full", model: "test", head: "1234", base: "0123",
 		rereview: false, summary: "", report: "", limits: [], findings: [] };
 	// A phase with no visible fields still updates the open panel, in either direction.
 	statusBar.configure(ctx, { bottomBar: { round: false, elapsed: false, findings: false } });
 	frame();
-	assert.match(await click(11), /Finished reviews/);
+	assert.match(await click(11), /Reviews +5 +finished\b/);
 	const next = statusBar.start(ctx, cwd);
 	next(progress);
 	assert.equal(frame().at(-1)!.trim(), "Cache 92% Tasks 2");
-	assert.match(reviewText(), /Running reviews[\s\S]*7 tool calls[\s\S]*Finished reviews/);
+	assert.match(reviewText(), /Reviews +6 +1 running · 5 finished.*7 tool calls.*R5 +× Cancelled/s);
 	statusBar.configure(ctx, { bottomBar: { result: false, runs: false, total: false } });
 	next(r, 5000);
 	assert.equal(frame().at(-1)!.trim(), "Cache 92% Tasks 2");
-	assert.match(reviewText(), /Finished reviews\s+6\b/);
+	assert.match(reviewText(), /Reviews +6 +finished\b/);
 	await press("\x1b");
-	assert.doesNotMatch(reviewText(), /Finished reviews/);
+	assert.doesNotMatch(reviewText(), /Reviews\b/);
 	// Older session entries only have a task-local round; don't present it as a worktree ID.
 	const prior = [
 		...Array.from({ length: 10 }, (_, i) => ({ cwd, attempt: i + 1, result: { ...r, round: i + 1 }, durationMs: 5000 })),
@@ -230,12 +232,15 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	assert.equal(shortFooter.trim(), "Cache 92% \uf4af  1:07 ×13 Tasks 2");
 	assertColor("success", "1:07");
 	const shortTime = shortFooter.indexOf("1:07") + 1;
-	assert.match(await click(shortTime), /Finished reviews\s+13\b/);
+	assert.match(await click(shortTime), /Reviews +13 +finished +↕/);
 	const newest = /\bR13\b/, oldest = /\bR1\b/;
 	const initial = reviewText();
 	assert.match(initial, newest);
-	assert.ok(initial.includes(`R12  ${cwd}`));
-	assert.ok(initial.includes(`—  ${cwd}`));
+	const rows = initial.split("\n");
+	for (const status of [/^ *R12 +Changes required\b/, /^ *— +✓ Clean\b/]) {
+		const index = rows.findIndex(line => status.test(line));
+		assert.ok(index >= 0 && rows[index + 1]?.trimStart().startsWith(cwd), initial);
+	}
 	assert.doesNotMatch(initial, oldest);
 	const first = frame().findIndex(line => newest.test(line));
 	const wheel = (direction: 64 | 65) => press(`\x1b[<${direction};8;${first + 1}M`);
@@ -246,6 +251,6 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	for (let i = 0; i < 150 && !oldest.test(reviewText()); i++) await wheel(65);
 	assert.match(reviewText(), oldest);
 	statusBar.configure(ctx, { bottomBar: { result: false, runs: false, total: false } });
-	assert.doesNotMatch(frame().join("\n"), /Finished reviews/);
+	assert.doesNotMatch(frame().join("\n"), /Reviews\b/);
 	assert.equal(frame().at(-1)!.trim(), "Cache 92% Tasks 2");
 });

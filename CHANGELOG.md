@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Match Pi Child’s overview layout: align review status, time and findings above each worktree, separate runs with dividers and wrap content at 140 columns or less.
+
 - Share fresh Claude Bridge usage readings across Pi sessions so the first review in a new session can switch to the quota-saving model.
 
 - Let explicitly assigned **Bundled · Reviewer** presets in Pi Context 0.29.0+ replace the default review checks while retaining pi-review’s safety, inspection and reporting protocol.
