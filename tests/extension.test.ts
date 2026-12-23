@@ -694,6 +694,22 @@ test("review responses select the next reviewer, not a mid-review switch or a fa
 	assert.match(view(), /Saving model unavailable/);
 });
 
+test("a new Pi session can conserve quota on its first review using another session's worker response", async t => {
+	const { cwd, config, answers, run, diff, finish, ctx, headers, requested } = await fallbackReview(t);
+	config({ adaptive: { ...adaptive, switchAt: 10 }, model: opus });
+	headers.push(usage(.32)); // 12 points ahead: use the configured threshold, not the default.
+	answers.push(diff, finish, diff, finish);
+	assert.equal((await run()).details.model, opus);
+
+	let tool: any;
+	extension({ events: createEventBus(), registerTool(value: any) { tool = value; }, on() {},
+		registerCommand() {}, appendUsage() {}, appendEntry() {} } as any);
+	const sessionManager = SessionManager.create(cwd, join(cwd, "sessions"));
+	const result = await tool.execute("id", {}, undefined, () => {}, { ...ctx, sessionManager });
+	assert.equal(result.details.model, sonnet);
+	assert.deepEqual(requested(), [opus, opus, sonnet, sonnet]);
+});
+
 test("Bridge chat usage can pace the session reviewer; exhaustion still restarts on the configured backup", async t => {
 	const { config, answers, run, updates, diff, finish, ctx, model, chatUsage, requested } = await fallbackReview(t);
 	ctx.model = model("claude-bridge");
