@@ -104,7 +104,7 @@ function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof e
 	const attempts = groups.flatMap(group => group.rounds);
 	const muted = (s: string) => theme.fg("muted", s);
 	const warning = (s: string) => theme.fg("warning", s);
-	const title = label(theme, "review summary") + " " + verdict(last, theme);
+	const title = label(theme, "review summary");
 	const path = muted(`${plain(cwd)} vs ${plain(target)}`);
 	const total = attempts.reduce((sum, a) => sum + a.durationMs, 0);
 	const stats = `${attempts.length} review${attempts.length === 1 ? "" : "s"} · ${duration(total)}`;
@@ -114,30 +114,30 @@ function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof e
 		const accent = (s: string) => theme.style(s, { fg: "accent", bold: true });
 		const gap = width - visibleWidth(title) - visibleWidth(stats);
 		const lines = gap >= 2 ? [title + " ".repeat(gap) + muted(stats)] : [title, muted(stats)];
-		lines.push(path);
-		const action = reviewAction(last);
-		if (action) lines.push("", accent("Next") + "  " + warning(action));
-		for (const group of groups.toReversed()) {
-			for (const [i, { r, durationMs }] of [...group.rounds.entries()].reverse()) {
+		lines.push(groups.length > 1 ? muted(plain(cwd)) : path);
+		for (const [cycle, group] of groups.entries()) {
+			if (groups.length > 1) lines.push("", accent(`Cycle ${cycle + 1}`) + muted(` · vs ${plain(group.target)}`));
+			for (const [i, { r, durationMs }] of group.rounds.entries()) {
 				const retry = group.rounds[i - 1]?.r.round === r.round ? " (retry)" : "";
-				const heading = accent(`${r === last ? "Latest" : "Earlier"} · Round ${r.round}${retry}`);
+				const heading = accent(`Round ${r.round}${retry}`) + muted(" · ") + verdict(r, theme);
 				const count = muted(findingCount(r.findings.length));
 				const rule = width - visibleWidth(heading) - visibleWidth(count) - 2;
-				lines.push("");
+				if (groups.length === 1 || i > 0) lines.push("");
 				if (rule >= 3) lines.push(heading + muted(` ${"─".repeat(rule)} `) + count);
 				else lines.push(heading, count);
-				if (r !== last) lines.push(verdict(r, theme));
 				lines.push(muted(`${range(r)} · ${r.scope} · ${plain(r.model)} · ${duration(durationMs)}`), "", theme.fg("text", plain(r.summary)));
 				for (const limit of r.limits) lines.push("", warning("Coverage limit"), warning(plain(limit)));
 				if (r === last && earlier.length) lines.push(muted(`Not reported again: ${earlier.map(f => plain(f.id)).join(", ")}`));
 				if (r.findings.length) lines.push("", ...findingRows(r.findings, theme, width, true));
-				if (r === last && limits.length) lines.push("", warning("Earlier coverage gaps · resolution unconfirmed (see limits below)"));
 			}
 		}
+		if (limits.length) lines.push("", warning("Earlier coverage gaps · resolution unconfirmed (see limits above)"));
+		const action = reviewAction(last);
+		if (action) lines.push("", accent("Next") + "  " + warning(action));
 		return lines;
 	}
 
-	const lines = [title + muted(` · ${plain(last.head.slice(0, 10))} · ${last.scope}`), path];
+	const lines = [title + " " + verdict(last, theme) + muted(` · ${plain(last.head.slice(0, 10))} · ${last.scope}`), path];
 	if (attempts.length > 1) lines.push(muted(`${stats} · ${findingCount(last.findings.length)} on latest`));
 	lines.push("", theme.fg("text", preview(last.summary, width)));
 	if (last.findings.length) lines.push("", ...findingRows(last.findings.slice(0, 3), theme, width));

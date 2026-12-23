@@ -18,9 +18,9 @@
 
 - Show a clickable review status alongside other extensions in Pi’s footer with live progress, the latest result, attempt count and total cycle time. Click in fullscreen mode to inspect findings without starting another review.
 
-- Lead detailed after-task summaries with the latest verdict and next step, then separate each review round with its own finding count, summary, limits and evidence.
+- Show every round and retry in chronological order in detailed after-task summaries. Group rounds by cycle and target, with each verdict beside its round and all findings and evidence intact.
 
-- Combine review cycles into one task recap per worktree. Lead with the latest verdict and show earlier unconfirmed coverage gaps separately.
+- Combine review cycles into one task recap per worktree. Lead compact recaps with the latest verdict and show earlier unconfirmed coverage gaps separately.
 - Flag missing sources and other blockers on the first review instead of requesting an unchanged retry. Transient gaps remain retryable.
 
 - Show remaining paths after each diff and require a separate reason for any skipped diffs, even when other coverage limits are reported.

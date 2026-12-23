@@ -85,14 +85,14 @@ Add `globinclude pi-review.conf` to `kitty.conf` if not already present, then re
 
 ### After Pi finishes
 
-When Pi uses the review tool, a terminal notification shows one card per worktree once Pi finishes retries and queued follow-ups. The headline is the **latest review's verdict**, not approval of every range in the task. For multiple attempts, the card shows their count, total review time and the latest finding count. Earlier reviewer gaps remain unconfirmed unless a later review covers the same pinned base and head without reviewer gaps in the same cycle. Limits repeated on the latest range appear as current limits, not new warnings.
+When Pi uses the review tool, a terminal notification shows one card per worktree once Pi finishes retries and queued follow-ups. Each verdict applies only to its reviewed range. Compact cards lead with the latest verdict. For multiple attempts, the card shows their count and total review time. Earlier reviewer gaps remain unconfirmed unless a later review covers the same pinned base and head without reviewer gaps in the same cycle. Limits repeated on the latest range appear as current limits, not new warnings.
 
 The notification adds nothing to model context and doesn't run another review. Manual `/review` commands don't trigger a second notification.
 
 Choose **After task** in `/pi-review` or set `taskSummary` in `review.json`:
 
 - `compact` (default): latest summary, up to three finding titles, review history and up to three distinct earlier unconfirmed limits. Across cycles, the history shows pinned ranges and groups identical retries. After a clean full review, it highlights findings not reported again within that cycle. This isn't proof of a fix.
-- `detailed`: the latest verdict and next step, followed by a section for each attempt, newest first. Each section shows the finding count, commit range, scope, reviewer model, duration, full summary, coverage limits and all findings with evidence. After a clean full review, the latest section lists the IDs of earlier findings not reported again in that cycle. The recap omits report links because a later review cycle can overwrite the file.
+- `detailed`: every round and retry in chronological order, each with its own verdict, finding count, commit range, scope, model, duration, full summary, coverage limits and all findings with evidence. When round numbers restart, the recap groups rounds by cycle and shows each cycle’s target. If the final review is clean and full, it lists earlier finding IDs from that cycle that weren’t reported again. Only the latest review sets the next step.
 - `issues`: compact summary for worktrees with unconfirmed gaps or any cycle ending with findings, coverage limits, failure or cancellation.
 - `off`: no automatic summary. Inline cards and the saved **Review summary** remain available.
 
