@@ -18,26 +18,25 @@ function clock(time: string) {
 }
 
 export function statusLine(theme: Theme, settings: BarSettings, r: BarState,
-	icon?: (color: "warning" | "muted") => string | undefined) {
+	icon?: () => string | undefined) {
 	const bar = { ...defaults, ...settings.bottomBar };
 	const fg = r.status === "running" ? "accent" : r.status === "cancelled" ? "muted" : verdictColor(r);
-	const muted = (s: string) => theme.fg("muted", s);
 	const timer = (value: string) => theme.fg(fg, bar.short ? clock(value) : value);
-	const findings = (color: "warning" | "muted") => {
-		const image = bar.short && icon?.(color);
-		if (image) return image + theme.fg(color, String(r.count));
-		return theme.fg(color, bar.short ? `⚠ ${r.count}` : findingCount(r.count));
+	const findings = () => {
+		const image = bar.short && icon?.();
+		if (image) return image + theme.fg("warning", String(r.count));
+		return theme.fg("warning", bar.short ? `⚠ ${r.count}` : findingCount(r.count));
 	};
 	const fields: string[] = [];
 	if (r.status === "running") {
 		if (bar.elapsed) fields.push(timer(r.elapsed));
 		if (bar.round) fields.push(theme.fg(fg, bar.short ? `R${r.round}` : `Round ${r.round}`));
-		if (bar.findings) fields.push(findings(r.count ? "warning" : "muted"));
+		if (bar.findings && r.count > 0) fields.push(findings());
 	} else {
 		if (bar.total) fields.push(timer(duration(r.total)));
 		if (bar.runs) fields.push(theme.fg(fg, bar.short ? `×${r.runs}` : `${r.runs} run${r.runs === 1 ? "" : "s"}`));
 		if (bar.result) {
-			if (r.status === "completed" && r.outcome === "changes_required") fields.push(findings("warning"));
+			if (r.status === "completed" && r.outcome === "changes_required") fields.push(findings());
 			else if (!bar.short || r.status === "cancelled" || r.outcome === "incomplete") {
 				fields.push(theme.style(verdictLabel(r, false), { fg, bold: true }));
 			}
@@ -47,7 +46,7 @@ export function statusLine(theme: Theme, settings: BarSettings, r: BarState,
 	if (!fields.length && (r.status === "running" || !bar.result)) return "";
 	// Style the bubble's extra space so Pi's footer doesn't collapse it with the separator.
 	const mark = theme.fg(fg, settings.statusIcon === false ? "[review]" : "\uf4af ");
-	return fields.length ? mark + " " + fields.join(muted(" · ")) : mark;
+	return fields.length ? mark + " " + fields.join(" ") : mark;
 }
 
 const switches = [

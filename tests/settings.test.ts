@@ -316,9 +316,9 @@ test("bottom bar previews, saves each toggle and restores defaults", async t => 
 	assert.deepEqual(read().bottomBar, { short: true, elapsed: false, runs: false });
 	assert.match(screens.at(-1)!, /→ Bottom bar/);
 	const first = screens.find(s => s.includes("Short format"))!;
-	assert.match(first, /During review\s+\[review\] 45s · Round 2 · 3 findings/);
-	assert.match(first, /After review\s+\[review\] 2m 15s · 3 runs · Clean/);
-	assert.match(screens.at(-2)!, /During review\s+\[review\] R2 · ⚠ 3/);
+	assert.match(first, /During review\s+\[review\] 45s Round 2 3 findings/);
+	assert.match(first, /After review\s+\[review\] 2m 15s 3 runs Clean/);
+	assert.match(screens.at(-2)!, /During review\s+\[review\] R2 ⚠ 3/);
 	assert.match(screens.at(-2)!, /After review[^\S\n]+\[review\] 2:15 *$/m);
 	assert.equal(read().fullRounds, 4);
 	await run(bar, [esc], [esc]);

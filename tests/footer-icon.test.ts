@@ -35,27 +35,29 @@ test("Kitty footer icons share the existing two cells and fall back when unavail
 	}
 	const running = { status: "running", round: 2, elapsed: "12s", count: 0 } as const;
 	const settings = { bottomBar: { short: true } };
-	statusLine(theme, {}, running, render);
-	statusLine(theme, { bottomBar: { short: true, findings: false } }, running, render);
+	const findings = { ...running, count: 3 };
+	statusLine(theme, {}, findings, render);
+	statusLine(theme, { bottomBar: { short: true, findings: false } }, findings, render);
+	assert.equal(statusLine(theme, settings, running, render), "\uf4af  12s R2");
 	assert.equal(writes.length, 0);
-	for (const state of [running, { ...running, count: 3 },
+	for (const state of [findings,
 		{ status: "completed", outcome: "changes_required", count: 12, runs: 1, total: 5000 } as const]) {
 		const plain = statusLine(theme, settings, state);
 		const line = statusLine(theme, settings, state, render);
 		assert.equal(stripTerminalSequences(line), plain.replace("⚠ ", cells));
 		assert.equal(visibleWidth(line), visibleWidth(plain));
 	}
-	assert.equal(writes.length, 2); // Separate muted and warning placements.
-	for (const upload of writes) assert.match(upload, /^\x1b_Ga=T,U=1,.*c=2,r=1;/);
+	assert.equal(writes.length, 1);
+	assert.match(writes[0], /^\x1b_Ga=T,U=1,.*c=2,r=1;/);
 	tui.mode = "normal";
 	widget!.render();
-	assert.deepEqual(writes.slice(2), writes.slice(0, 2));
+	assert.deepEqual(writes, [writes[0], writes[0]]);
 	process.env.TMUX = "pane";
-	assert.equal(render("warning"), undefined);
+	assert.equal(render(), undefined);
 	delete process.env.TMUX;
 	terminal.isTTY = false;
-	assert.equal(render("warning"), undefined);
+	assert.equal(render(), undefined);
 	icons.clear();
 	assert.equal(widget, undefined);
-	assert.equal(writes.filter(s => s.startsWith("\x1b_Ga=d,d=I,")).length, 2);
+	assert.equal(writes.filter(s => s.startsWith("\x1b_Ga=d,d=I,")).length, 1);
 });
