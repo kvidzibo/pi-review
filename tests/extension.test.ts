@@ -663,7 +663,8 @@ test("Codemode batches pinned reads and hooked Bash but cannot consume diffs or 
 		script('return tools.read_file({path:"code",start:0})'),
 		script('return ALL_TOOLS.map(t => t.name)'),
 		script('return "x".repeat(20000)'),
-		script('for (let i = 0; i < 17; i++) await tools.ls({});')],
+		script('for (let i = 0; i < 17; i++) await tools.ls({});'),
+		script(`return tools.bash({command:"printf '%20000s' x; exit 7"})`)],
 		finishReview(), reviewDiff, finishReview());
 	const result = await run();
 	assert.equal(result.details.outcome, "clean", result.details.summary);
@@ -671,14 +672,17 @@ test("Codemode batches pinned reads and hooked Bash but cannot consume diffs or 
 	assert.match(JSON.stringify(results[0]), /lines.*live dependency/);
 	assert.doesNotMatch(JSON.stringify(results[0]), /uncommitted/);
 	assert.match(JSON.stringify(results[1]), /Blocked by hook/);
-	assert.equal(commands.length, 2);
+	assert.equal(commands.length, 3);
 	assert.equal(results[2].isError, true);
 	assert.match(JSON.stringify(results[3]), /read_file.*grep.*find.*ls.*bash/);
 	assert.doesNotMatch(JSON.stringify(results[3]), /git|finish_review|log_an_issue/);
 	assert.match(JSON.stringify(results[4]), /Truncated/);
 	assert.ok(JSON.stringify(results[4]).length < 17000);
 	assert.match(JSON.stringify(results[5]), /at most 16/);
-	assert.match(JSON.stringify(results[6]), /Missing complete git diff/);
+	assert.equal(results[6].isError, true);
+	assert.match(JSON.stringify(results[6]), /Truncated.*code 7/);
+	assert.ok(JSON.stringify(results[6]).length < 17000);
+	assert.match(JSON.stringify(results[7]), /Missing complete git diff/);
 });
 
 test("without Pi Bash, reviewer and scripts retain pinned reads but cannot call Bash", async t => {

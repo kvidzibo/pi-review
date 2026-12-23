@@ -28,9 +28,14 @@ export async function runCode(code: string, tools: Tool[], read: (name: string, 
 		signal.throwIfAborted();
 		const lines = result.output.map(item => item.type === "text" ? item.text : "[Image omitted; return text only.]");
 		if (result.ok && result.value !== undefined) lines.push(typeof result.value === "string" ? result.value : JSON.stringify(result.value));
-		const text = lines.join("\n");
-		const output = text.length > inspectionLimit ? text.slice(0, inspectionLimit) + "\n[Truncated. Filter or return less text.]" : text;
-		return { output: result.ok ? output || "Script completed." : `${result.error.message.slice(0, 1024)}\n${output}`, isError: !result.ok };
+		if (!result.ok) lines.push(result.error.message);
+		let output = lines.join("\n");
+		if (output.length > inspectionLimit) {
+			// On failure preserve the last diagnostic, including Bash's exit status.
+			output = result.ok ? output.slice(0, inspectionLimit) + "\n[Truncated. Filter or return less text.]"
+				: `[Truncated to last ${inspectionLimit} characters]\n${output.slice(-inspectionLimit)}`;
+		}
+		return { output: output || (result.ok ? "Script completed." : "Script failed."), isError: !result.ok };
 	} finally {
 		await sandbox.close();
 	}
