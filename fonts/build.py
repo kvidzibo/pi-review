@@ -17,39 +17,47 @@ HERE = Path(__file__).parent
 EM, ASCENT, DESCENT, ADVANCE = 2048, 1901, -483, 1233
 
 
-def polygon(points):
+def polygon(*contours):
     pen = TTGlyphPen(None)
-    pen.moveTo(points[0])
-    for point in points[1:]:
-        pen.lineTo(point)
-    pen.closePath()
+    for points in contours:
+        pen.moveTo(points[0])
+        for point in points[1:]:
+            pen.lineTo(point)
+        pen.closePath()
     return pen.glyph()
 
 
 def main():
     # The SVG's ink spans x=0..16, y=1..16. Flip y and center it in the line.
-    scale = 144
+    scale = 2 * ADVANCE // 16
     top = (ASCENT + DESCENT + 17 * scale) / 2
     pen = TTGlyphPen(None)
     SVGPath(HERE / "code-review-16.svg").draw(
         TransformPen(Cu2QuPen(pen, max_err=1), (scale, 0, 0, -scale, 0, top))
     )
-    # Original heavy marks, centered near y=709. Leave about half a cell
-    # of the following space clear before the verdict text.
+    # Keep the verdicts a little narrower to leave a gap before the text.
     glyphs = {
         ".notdef": TTGlyphPen(None).glyph(),
         "code_review": pen.glyph(),
         "check": polygon([
-            (0, 710), (320, 1030), (680, 670), (1580, 1570), (1900, 1250), (680, 30),
+            (0, 663), (381, 1044), (809, 615), (1879, 1686), (2260, 1305), (809, -146),
         ]),
         "cross": polygon([
-            (0, 1290), (320, 1610), (900, 1030), (1480, 1610), (1800, 1290), (1220, 710),
-            (1800, 130), (1480, -190), (900, 390), (320, -190), (0, 130), (580, 710),
+            (0, 1414), (388, 1802), (1092, 1098), (1796, 1802), (2184, 1414), (1480, 710),
+            (2184, 6), (1796, -382), (1092, 322), (388, -382), (0, 6), (704, 710),
         ]),
+        # Use the existing space before the count. Reverse the inner
+        # triangle's winding to leave the exclamation mark on clear ground.
+        "warning": polygon(
+            [(0, -307), (1145, 1837), (2290, -307)],
+            [(294, -139), (1996, -139), (1145, 1454)],
+            [(1007, 406), (996, 878), (1294, 878), (1283, 406)],
+            [(1007, 23), (1007, 249), (1283, 249), (1283, 23)],
+        ),
     }
     font = FontBuilder(EM, isTTF=True)
     font.setupGlyphOrder(list(glyphs))
-    font.setupCharacterMap({0xF4AF: "code_review", 0x2714: "check", 0x2716: "cross"})
+    font.setupCharacterMap({0xF4AF: "code_review", 0x2714: "check", 0x2716: "cross", 0x26A0: "warning"})
     font.setupGlyf(glyphs)
     font.setupHorizontalMetrics({name: (ADVANCE, 0) for name in glyphs})
     font.setupHorizontalHeader(ascent=ASCENT, descent=DESCENT)
