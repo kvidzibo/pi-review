@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep reviews working without `/reload` when an open Pi session sends the previous model format to an updated worker.
+
 - Keep paged diffs complete when Git ordering changes, retry short-window usage limits, and keep the primary eligible when a smaller request is affordable. Count corrected findings only once.
 
 - Keep reviews on the selected provider when provider names and model IDs contain slashes. Scoped pickers exclude providers that cannot be saved, and only the exact Claude Bridge provider activates adaptive switching.
