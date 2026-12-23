@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep reviews working without `/reload` when an open Pi session sends the previous model format to an updated worker.
+
 - Keep reviews on the selected provider when provider names and model IDs contain slashes. Scoped pickers exclude providers that cannot be saved, and only the exact Claude Bridge provider activates adaptive switching.
 
 - Show files changed and lines added and removed for the pinned range on the running `review` tool card.

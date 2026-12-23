@@ -80,10 +80,22 @@ export function reviewTools(bash: boolean) {
 	return { inspections, tools };
 }
 
+// A parent loaded before the update sends only a display name. Its CLI flags
+// still identify both parts exactly, even when either contains a slash.
+function legacyModel(name: string, provider?: string) {
+	const i = process.argv.indexOf("--provider");
+	if (i < 0 || process.argv[i + 2] !== "--model") return;
+	const model = { provider: process.argv[i + 1], id: process.argv[i + 3] };
+	if (provider && provider !== model.provider) return;
+	if (modelName(model) === name) return model;
+}
+
 export default async function worker(pi: ExtensionAPI) {
 	if (!process.send || !process.env.PI_REVIEW_WORKER) throw new Error("Expected review worker.");
 	process.once("disconnect", () => process.exit(1));
-	const { base, head, model, thinking, bash, requireProvider } = JSON.parse(process.env.PI_REVIEW_WORKER);
+	const { base, head, model: requested, thinking, bash, provider, requireProvider = !!provider } = JSON.parse(process.env.PI_REVIEW_WORKER);
+	const model = typeof requested === "string" ? legacyModel(requested, provider) : requested;
+	if (!model) return send({ type: "failure", error: "Inconsistent review worker model. Check the reviewer and reload Pi." });
 	const cwd = process.cwd();
 	const inspection = await gitInspector(cwd, base, head).catch(error => {
 		send({ type: "failure", error: error.message });
