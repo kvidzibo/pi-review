@@ -1,6 +1,6 @@
 import type { ExtensionUIContext, Theme } from "@earendil-works/pi-coding-agent";
 import { Container, isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { duration, findingCount, findingRows, label, type ReviewDisplay, toolCallCount, verdict } from "./card.ts";
+import { duration, findingCount, findingRows, label, paceLine, type ReviewDisplay, toolCallCount, verdict } from "./card.ts";
 import { plain } from "./history.ts";
 
 export interface Entry {
@@ -37,6 +37,7 @@ function details({ cwd, result: r, durationMs }: Entry, theme: Theme, width: num
 		meta.splice(1, 0, r.scope);
 	}
 	lines.push(...wrap(muted(meta.join(" · ")), indent));
+	if (r.status === "running" && r.pace) lines.push(...wrap(paceLine(r.pace, theme)));
 	if (r.fallback) lines.push(...wrap(theme.fg("warning", "Fallback from " + plain(r.fallback.from) + ": " + plain(r.fallback.reason)), indent));
 	if (r.status === "running") lines.push(...wrap(muted(plain(cwd))));
 	for (const row of findingRows(r.findings ?? [], theme, width - indent)) lines.push(...wrap(row, indent));

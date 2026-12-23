@@ -3,6 +3,8 @@ import { join } from "node:path";
 import { DynamicBorder, ExtensionInputComponent, getSelectListTheme, getSettingsListTheme, ModelSelectorComponent, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Container, SelectList, SettingsList, Spacer, Text, truncateToWidth, type KeybindingsManager, type SelectItem } from "@earendil-works/pi-tui";
 import { Value } from "typebox/value";
+import { isOpus } from "./adaptive.ts";
+import { editAdaptive } from "./adaptive-settings.ts";
 import { editBottomBar } from "./bottom-bar.ts";
 import { reviewCard } from "./card.ts";
 import { worktree } from "./git.ts";
@@ -18,7 +20,7 @@ export function parseSettings(raw: string): Settings {
 	}
 	const settings = { ...defaults, ...current };
 	if (!Value.Check(settingsSchema, settings)) {
-		throw new Error("Invalid review.json. Expected optional model and fallbackModel (provider/id), thinking, fallbackThinking, fullRounds (1–100), mediumLimit (0–100), taskSummary (compact, detailed, issues, off), statusIcon (boolean), bottomBar (short, round, elapsed, findings, result, runs, total as booleans).");
+		throw new Error("Invalid review.json. Expected optional model and fallbackModel (provider/id), thinking, fallbackThinking, fullRounds (1–100), mediumLimit (0–100), taskSummary (compact, detailed, issues, off), adaptive (enabled boolean, integer points 0 ≤ returnAt < switchAt ≤ 100), statusIcon (boolean), bottomBar (short, round, elapsed, findings, result, runs, total as booleans).");
 	}
 	return settings;
 }
@@ -58,6 +60,12 @@ function modelLabel(ctx: ExtensionContext, model?: string) {
 	return model ? plain(model) : `session (${sessionModel(ctx)})`;
 }
 
+function adaptiveReviewer(ctx: ExtensionContext, model?: string) {
+	const supported = isOpus(model ?? sessionModel(ctx));
+	const primary = modelLabel(ctx, model).replace(/^claude-bridge\/claude-opus-(\d+)-(\d+)$/, "Opus $1.$2");
+	return { primary, supported };
+}
+
 const summaryLabels = { compact: "Compact", detailed: "Detailed", issues: "Only when issues remain", off: "Off" };
 
 function menu(ctx: ExtensionContext, settings: Settings, selected: string) {
@@ -67,8 +75,11 @@ function menu(ctx: ExtensionContext, settings: Settings, selected: string) {
 	// Single-value rows act as buttons: open the dialog before changing the stored value.
 	const row = (id: string, label: string, currentValue: string, description: string) =>
 		({ id, label, currentValue, description, values: [currentValue] });
+	const adaptive = !settings.adaptive?.enabled ? "Off"
+		: adaptiveReviewer(ctx, model).supported ? "On · Opus → Sonnet" : "On · inactive (requires Claude Bridge Opus)";
 	const items = [
 		row("model", "Reviewer model & thinking", `${modelLabel(ctx, model)} · ${thinking ?? session}`, "Choose the reviewer model, then its thinking level."),
+		row("adaptive", "Adaptive model", adaptive, "Use Sonnet when quota runs ahead of schedule. Adjust switching thresholds."),
 		row("fallbackModel", "Fallback model & thinking", fallbackModel ? `${plain(fallbackModel)} · ${backupLevel}` : "Off",
 			"Restart once with this model on quota or availability errors. Its provider receives review data."),
 		row("fullRounds", "Full review rounds", String(fullRounds), "Review the full diff for this many rounds, then focus on new changes."),
@@ -237,7 +248,7 @@ async function change(ctx: ExtensionContext, key: string, settings: Settings, ra
 		return edited === undefined ? undefined : parseSettings(edited);
 	}
 	if (key === "reset") {
-		const summary = `Use session settings, turn off the fallback model, and use ${defaults.fullRounds} full rounds, a limit of ${defaults.mediumLimit} medium findings, compact task summaries and all bottom bar fields in full format.`;
+		const summary = `Use session settings, turn off adaptive switching and the fallback model, and use ${defaults.fullRounds} full rounds, a limit of ${defaults.mediumLimit} medium findings, compact task summaries and all bottom bar fields in full format.`;
 		const choice = await ctx.ui.select(`Restore review defaults for all projects?\n${summary}`, ["Keep current settings", "Restore defaults"]);
 		return choice === "Restore defaults" ? defaults : undefined;
 	}
@@ -287,7 +298,9 @@ export async function openSettings(ctx: ExtensionContext, path: string, onSave?:
 				snapshot = saveSettings(path, snapshot, next);
 				onSave?.(next);
 			};
-			if (key === "bottomBar" && settings) {
+			if (key === "adaptive" && settings) {
+				await editAdaptive(ctx, settings, adaptiveReviewer(ctx, settings.model), save);
+			} else if (key === "bottomBar" && settings) {
 				await editBottomBar(ctx, settings, save);
 			} else {
 				const next = await change(ctx, key, settings ?? defaults, raw);

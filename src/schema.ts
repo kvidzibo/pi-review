@@ -54,6 +54,7 @@ export const sessionReview = Type.Object({
 	parentId: Type.String(), cwd: Type.String(), durationMs: Type.Number({ minimum: 0 }), result: cardResult,
 });
 export const progress = Type.Object({
+	pace: Type.Optional(Type.Object({ usage: Type.String(), saving: Type.Boolean(), reason: Type.String() }, strict)),
 	status: Type.Literal("running"), round: result.properties.round, scope: result.properties.scope,
 	head: Type.String(), model: Type.String(), fallback, thinking: Type.String(), count: Type.Integer(), toolCalls: Type.Integer(), elapsed: Type.String(),
 }, strict);
@@ -80,7 +81,13 @@ export interface Run extends Omit<Result, "report"> {
 
 export const thinkingLevels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export const summaryModes = ["compact", "detailed", "issues", "off"] as const;
+export const adaptiveDefaults = { enabled: false, switchAt: 15, returnAt: 5 };
 export const settingsSchema = Type.Object({
+	adaptive: Type.Optional(Type.Refine(Type.Object({
+		enabled: Type.Boolean(),
+		switchAt: Type.Integer({ minimum: 1, maximum: 100 }),
+		returnAt: Type.Integer({ minimum: 0, maximum: 99 }),
+	}, strict), value => value.returnAt < value.switchAt)),
 	taskSummary: StringEnum(summaryModes),
 	statusIcon: Type.Optional(Type.Boolean()),
 	bottomBar: Type.Optional(Type.Partial(Type.Object({

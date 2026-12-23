@@ -149,6 +149,26 @@ The model picker works like Pi's `/model`: it opens on your scoped models, Tab s
 
 Use a real provider/model available in Pi. Thinking levels: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (provider support varies). `fullRounds` accepts 1–100, `mediumLimit` 0–100. Nested usage is recorded in Pi.
 
+### Adaptive reviewer
+
+To start on Opus and conserve Claude quota when usage runs ahead of schedule, choose a **Claude Bridge Opus** reviewer and enable **/pi-review → Adaptive model**. This is off by default. It affects both manual and tool reviews, not your chat model. Example `review.json`:
+
+```json
+{
+  "model": "claude-bridge/claude-opus-5-6",
+  "adaptive": { "enabled": true, "switchAt": 15, "returnAt": 5 }
+}
+```
+
+Pi Review compares the percentage used with the percentage of time elapsed in Claude’s five-hour and weekly windows. With the defaults:
+
+- If either window is at least **15 percentage points ahead**, the next review uses `claude-bridge/claude-sonnet-5-5`. For example, after one hour (20% of five hours), 35% used triggers Sonnet.
+- Return to Opus when **both** windows are at most **5 points ahead**. The gap prevents frequent switches. Use ←/→ to adjust whole points (`0 ≤ returnAt < switchAt ≤ 100`).
+
+The running card and live details show the readings used for that decision. Pi Review observes Claude Bridge usage headers from chat and review responses in this Pi session only. It doesn't poll Claude. Readings can arrive late; each expires at its reset or 30 minutes after receipt, whichever comes first. With no fresh readings (including at startup or after reload), or if Sonnet isn't registered, it uses the configured reviewer. One fresh window can trigger Sonnet; while only one is available, a return requires the other reading too.
+
+Pacing never changes an in-progress review. Sonnet uses the reviewer’s thinking setting and shares Claude quota. Keep a separate [fallback reviewer](#fallback-reviewer) for actual quota or availability errors. If Sonnet 5.5 is itself the configured fallback, conserving quota reverses the order: Sonnet goes first, with Opus as backup. Thinking levels still follow the reviewer and fallback roles.
+
 ### Fallback reviewer
 
 The fallback model is off by default. Set it in `/pi-review` or use `fallbackModel` in `review.json`. Choose a different model, ideally one with a separate credit balance. Choose **Off** in the model picker to clear both fallback settings. This does not change Pi’s session model.
