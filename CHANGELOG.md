@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep finished review counts and total review time across tasks, worktrees, reloads and resumes in the same Pi session.
+
 - Click the footer time to toggle a Pi Child–style review overview above the editor.
 
 - Reuse Pi Child’s check and cross in direct Kitty sessions without widening the review footer.

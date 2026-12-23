@@ -24,7 +24,7 @@ function decide(run: Run, settings: Settings) {
 }
 
 export async function review({ cwd, dir }: Worktree, input: Input, settings: Settings, model: string,
-	signal: AbortSignal, reviewer: Reviewer, progress?: (run: Run, prior: Run[]) => void): Promise<Result> {
+	signal: AbortSignal, reviewer: Reviewer, progress?: (run: Run) => void): Promise<Result> {
 	return locked(dir, async runs => {
 		const name = await branch(cwd);
 		const last = runs.at(-1)?.branch === name ? runs.at(-1) : undefined;
@@ -53,7 +53,7 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 		runs.push(run);
 		save(dir, runs);
 		writeReport(dir, runs);
-		progress?.(run, prior);
+		progress?.(run);
 		let recordFailure: ((message: string) => void) | undefined;
 		try {
 			const report = await reviewer({ cwd, run, inspection, signal, previous: prior.flatMap(r => r.findings),
@@ -70,7 +70,7 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 					run.thinking = thinking;
 					save(dir, runs);
 					writeReport(dir, runs);
-					progress?.(run, prior);
+					progress?.(run);
 					return fresh;
 				},
 				recordSession(id, onFailure) {
@@ -82,7 +82,7 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 					const number = (run.interruptedFindings?.length ?? 0) + run.findings.length + 1;
 					run.findings.push({ ...item, id: `R${runs.length}-F${number}` });
 					save(dir, runs);
-					progress?.(run, prior);
+					progress?.(run);
 				},
 			});
 			signal.throwIfAborted();
