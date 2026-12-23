@@ -1,14 +1,15 @@
 import { existsSync, mkdirSync, readFileSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
-import { DynamicBorder, ExtensionInputComponent, getSelectListTheme, getSettingsListTheme, ModelSelectorComponent, type EventBus, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Container, SelectList, SettingsList, Spacer, Text, truncateToWidth, type KeybindingsManager, type SelectItem } from "@earendil-works/pi-tui";
+import { DynamicBorder, getSelectListTheme, ModelSelectorComponent, type EventBus, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { Container, SelectList, Spacer, Text, truncateToWidth, type KeybindingsManager, type SelectItem } from "@earendil-works/pi-tui";
 import { Value } from "typebox/value";
 import { adaptiveModels, editAdaptive, type AdaptiveChoice } from "./adaptive-settings.ts";
-import { editBottomBar } from "./bottom-bar.ts";
+import { bottomBarLabel, editBottomBar } from "./bottom-bar.ts";
 import { reviewCard } from "./card.ts";
 import { worktree } from "./git.ts";
 import { atomic, history, plain, reportPath } from "./history.ts";
 import { contextRequest } from "./launch.ts";
+import { settingsMenu, type MenuChoice, type MenuItem } from "./settings-menu.ts";
 import { defaults, settingsSchema, summaryModes, thinkingLevels, type Settings } from "./schema.ts";
 
 export function parseSettings(raw: string): Settings {
@@ -62,43 +63,40 @@ function modelLabel(ctx: ExtensionContext, model?: string) {
 
 const summaryLabels = { compact: "Compact", detailed: "Detailed", issues: "Only when issues remain", off: "Off" };
 
-function menu(ctx: ExtensionContext, settings: Settings, selected: string, preset?: string) {
+function menuItems(ctx: ExtensionContext, settings: Settings, preset?: string): MenuItem[] {
 	const { model, fallbackModel, thinking, fallbackThinking, fullRounds, mediumLimit } = settings;
 	const session = `session (${ctx.thinkingLevel ?? "off"})`;
-	const backupLevel = fallbackThinking === "session" ? session : fallbackThinking ?? `reviewer (${thinking ?? ctx.thinkingLevel ?? "off"})`;
-	// Single-value rows act as buttons: open the dialog before changing the stored value.
-	const row = (id: string, label: string, currentValue: string, description: string) =>
-		({ id, label, currentValue, description, values: [currentValue] });
+	const backup = fallbackThinking === "session" ? session : fallbackThinking ?? `reviewer (${thinking ?? ctx.thinkingLevel ?? "off"})`;
 	const pair = adaptiveModels(settings, sessionModel(ctx));
 	const adaptive = !settings.adaptive?.enabled ? "Off"
 		: pair.supported ? `On · ${pair.primary} → ${pair.saving}` : "On · inactive";
-	const items = [
-		row("model", "Reviewer model & thinking", `${modelLabel(ctx, model)} · ${thinking ?? session}`, "Choose the reviewer model, then its thinking level."),
-		row("adaptive", "Adaptive model", adaptive, "Choose two Claude Bridge models and set when to switch based on quota usage."),
-		row("fallbackModel", "Fallback model & thinking", fallbackModel ? `${plain(fallbackModel)} · ${backupLevel}` : "Off",
-			"Restart once with this model on quota or availability errors. Its provider receives review data."),
-		...(preset === undefined ? [] : [row("context", "Pi Context", plain(preset),
-			"Choose the reviewer preset. Default follows the model assignment, if any.")]),
-		row("fullRounds", "Full review rounds", String(fullRounds), "Review the full diff for this many rounds, then focus on new changes."),
-		row("mediumLimit", "Medium finding limit", String(mediumLimit), `Require another review for ${mediumLimit + 1}+ medium findings or any high or critical finding.`),
-		row("summary", "Review summary", "latest", "View the latest saved review in this worktree without running another review."),
-		row("taskSummary", "After task", summaryLabels[settings.taskSummary], "Show a terminal-only recap of review rounds after Pi finishes. Issues include limits and failed reviews."),
-		row("bottomBar", "Bottom bar", "Fields & format…", "Choose what appears during a review and after it finishes."),
-		row("json", "Edit raw JSON", "review.json", "Open the global review settings in Pi’s editor."),
-		row("reset", "Restore defaults", "confirm…", "Reset all review settings for every project."),
+	const models = "Models & thinking", policy = "Review policy", results = "Results & display", config = "Configuration";
+	return [
+		{ group: models, id: "model", label: "Reviewer model", value: modelLabel(ctx, model), thinking: thinking ?? session,
+			note: "Model and thinking level", help: "Choose a model and thinking level without changing your chat model.", aliases: "primary session" },
+		{ group: models, id: "adaptive", label: "Adaptive model", value: adaptive, aliases: "switch quota usage",
+			note: "Switch by quota usage", help: settings.adaptive?.enabled && !pair.supported
+				? "Inactive: switching needs two different Claude Bridge models." : "Switch between two Claude Bridge models based on quota usage." },
+		{ group: models, id: "fallbackModel", label: "Fallback model", value: fallbackModel ? plain(fallbackModel) : "Off",
+			thinking: fallbackModel ? backup : undefined, aliases: "thinking retry backup", note: "Retry on quota or service errors",
+			help: "Retry once on quota or availability errors. The fallback provider receives review data." },
+		...(preset === undefined ? [] : [{ group: models, id: "context", label: "Pi Context", value: plain(preset),
+			note: "Reviewer preset", help: "Choose the reviewer preset. Default follows the model assignment, if any." }]),
+		{ group: policy, id: "fullRounds", label: "Full review rounds", value: String(fullRounds), min: 1, aliases: "diff passes",
+			note: "Rounds covering the full diff", help: `Review the full diff for ${fullRounds} round${fullRounds === 1 ? "" : "s"}, then focus on new changes.` },
+		{ group: policy, id: "mediumLimit", label: "Medium finding limit", value: String(mediumLimit), min: 0, aliases: "severity findings",
+			note: "Allowed before re-review", help: `Review again for ${mediumLimit + 1}+ medium findings or any high or critical finding.` },
+		{ group: results, id: "summary", label: "Review summary", value: "View latest", aliases: "history report recap",
+			note: "This worktree only", help: "Open the latest saved review in this worktree without running a new one." },
+		{ group: results, id: "taskSummary", label: "After-task recap", value: summaryLabels[settings.taskSummary], aliases: "after task summary recap issues",
+			note: "When Pi finishes", help: "Show a terminal recap when Pi finishes. Issues include limits and failed reviews." },
+		{ group: results, id: "bottomBar", label: "Bottom bar", value: bottomBarLabel(settings), aliases: "fields format footer status",
+			note: "Review status in the footer", help: "Choose the fields and format shown during and after a review." },
+		{ group: config, id: "json", label: "Edit raw JSON", value: "review.json", aliases: "file",
+			note: "Open in Pi’s editor", help: "Open the global review.json file in Pi’s editor." },
+		{ group: config, id: "reset", label: "Restore defaults", value: "Confirm…", aliases: "reset",
+			note: "Confirmation required", help: "Replace review settings for all projects. You’ll be asked to confirm." },
 	];
-	return ctx.ui.custom<string | undefined>((tui, theme, _keys, done) => {
-		const list = new SettingsList(items, items.length, getSettingsListTheme(), done, () => done(undefined), { enableSearch: true });
-		list.selectItem(selected);
-		const view = new class extends Container {
-			capturesViewportInput = true;
-			handleInput(data: string) { list.handleInput(data); tui.requestRender(); }
-		}();
-		view.addChild(new DynamicBorder(s => theme.fg("border", s)));
-		view.addChild(list);
-		view.addChild(new DynamicBorder(s => theme.fg("border", s)));
-		return view;
-	}, blocked);
 }
 
 const thinkingDescriptions = {
@@ -263,22 +261,6 @@ async function change(ctx: ExtensionContext, key: string, settings: Settings, ra
 		if (level === undefined) return;
 		return { ...settings, [key]: model || undefined, [fallback ? "fallbackThinking" : "thinking"]: level || undefined };
 	}
-	if (key === "fullRounds" || key === "mediumLimit") {
-		const rounds = key === "fullRounds";
-		const title = rounds ? "Full review rounds" : "Medium finding limit";
-		const min = rounds ? 1 : 0;
-		const value = await ctx.ui.custom<string | undefined>((_tui, _theme, _keys, done) =>
-			new ExtensionInputComponent(title, undefined, done, () => done(undefined), {
-				initialValue: String(settings[key]), description: `Enter ${min}–100. ` + (rounds ? "After this many full rounds, focus on new changes."
-					: "More medium findings than this require another review."),
-			}), blocked);
-		if (value === undefined) return;
-		if (!/^\d+$/.test(value.trim()) || Number(value) < min || Number(value) > 100) {
-			ctx.ui.notify(`${title}: enter a whole number from ${min} to 100.`, "error");
-			return;
-		}
-		return { ...settings, [key]: Number(value) };
-	}
 }
 
 export async function openSettings(ctx: ExtensionContext, path: string, onSave?: (settings: Settings) => void, events?: EventBus) {
@@ -289,7 +271,7 @@ export async function openSettings(ctx: ExtensionContext, path: string, onSave?:
 		catch (error) { report(error); }
 	}
 	try {
-		let selected: string | undefined;
+		let previous: MenuChoice | undefined, saved: string | undefined;
 		for (;;) {
 			const original = rawSettings(path);
 			const raw = original ?? JSON.stringify(defaults, null, 2);
@@ -298,10 +280,11 @@ export async function openSettings(ctx: ExtensionContext, path: string, onSave?:
 			catch (error) { report(error); }
 			// RPC clients and invalid files must still be able to use the raw editor.
 			const menuSettings = ctx.mode === "tui" ? settings : undefined;
-			if (menuSettings && !selected) await assignment(false);
-			const key = menuSettings ? await menu(ctx, menuSettings, selected ?? "model", preset) : "json";
-			if (!key) return;
-			selected = key;
+			if (menuSettings && !previous) await assignment(false);
+			previous = menuSettings ? await settingsMenu(ctx, menuItems(ctx, menuSettings, preset), previous, saved) : { id: "json", query: "" };
+			if (!previous) return;
+			const key = previous.id;
+			saved = undefined;
 			if (key === "context") {
 				await assignment(true);
 				continue;
@@ -311,7 +294,9 @@ export async function openSettings(ctx: ExtensionContext, path: string, onSave?:
 				snapshot = saveSettings(path, snapshot, next);
 				onSave?.(next);
 			};
-			if (key === "adaptive" && settings) {
+			if (previous.number !== undefined && settings) {
+				save({ ...settings, [key]: previous.number });
+			} else if (key === "adaptive" && settings) {
 				await editAdaptive(ctx, settings, sessionModel(ctx), pickModel, save);
 			} else if (key === "bottomBar" && settings) {
 				await editBottomBar(ctx, settings, save);
@@ -319,7 +304,10 @@ export async function openSettings(ctx: ExtensionContext, path: string, onSave?:
 				const next = await change(ctx, key, settings ?? defaults, raw);
 				if (next) save(next);
 			}
-			if (snapshot !== original) ctx.ui.notify(`Saved ${path}`);
+			if (snapshot !== original) {
+				if (menuSettings) saved = key === "reset" ? "✓ Defaults restored" : "✓ Saved";
+				else ctx.ui.notify(`Saved ${path}`);
+			}
 			if (ctx.mode !== "tui" || !settings) return;
 		}
 	} catch (error) { report(error); }
