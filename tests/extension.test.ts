@@ -389,6 +389,157 @@ function featureRepo(t: TestContext) {
 	return { cwd, git };
 }
 
+function fallbackReview(t: TestContext) {
+	const { cwd, git } = featureRepo(t);
+	const config = (settings: object) => writeFileSync(join(cwd, "review.json"), JSON.stringify(settings));
+	config({ fallbackModel: "two/team/backup" });
+	const models = [{ provider: "one", id: "main", reasoning: true }, { provider: "two", id: "team/backup", reasoning: false }];
+	const requests: { provider: string; context: Context; reasoning?: string }[] = [];
+	const accounted: string[] = [], notices: string[] = [];
+	const answers: (string | Error | ReturnType<typeof call>[] | (() => string))[] = [];
+	const updates: any[] = [];
+	let tool: any, command: any;
+	const retry = { baseDelayMs: 1, maxRetries: 1, enabled: true };
+	extension({ registerTool(value: any) { tool = value; }, on() {}, getSettings: () => ({ retry }),
+		registerCommand(name: string, value: any) { if (name === "review") command = value; },
+		appendUsage({ provider }: { provider: string }) { accounted.push(provider); }, appendEntry() {} } as any);
+	const ctx = { cwd, sessionManager: SessionManager.create(cwd, join(cwd, "sessions")), mode: "tui", thinkingLevel: "high",
+		ui: { theme, notify(text: string) { notices.push(stripTerminalSequences(text)); }, setStatus() {}, setWidget() {} },
+		model: models[0], modelRegistry: {
+			find: (provider: string, id: string) => models.find(m => m.provider === provider && m.id === id),
+			streamSimple(model: typeof models[number], context: Context, { reasoning }: { reasoning?: string }) {
+				requests.push({ provider: model.provider, context: structuredClone(context), reasoning });
+				const next = answers.shift();
+				if (next instanceof Error) throw next;
+				const response = typeof next === "function" ? next() : next;
+				return { result: async () => ({ role: "assistant", timestamp: Date.now(), api: "fake", provider: model.provider,
+					model: model.id, ...(typeof response === "string" ? { stopReason: "error", errorMessage: response, content: [] }
+						: { stopReason: "toolUse", content: response ?? [] }) }) };
+			},
+		} };
+	const run = (signal?: AbortSignal) => tool.execute("id", { requirements: "Check pinned changes" }, signal,
+		(update: any) => updates.push(update), ctx);
+	const diff = [call("git", { operation: "diff" })];
+	const finish = [call("finish_review", { count: 0, summary: "Checked code", limits: [] })];
+	return { cwd, git, config, answers, requests, accounted, run, updates, retry, diff, finish, tool, ctx, command, notices };
+}
+
+test("quota fallback starts fresh against the same commits, records both sessions and skips exhausted primaries", async t => {
+	const { cwd, git, answers, requests, accounted, run, updates, diff, finish, tool, ctx, command, notices } = fallbackReview(t);
+	const head = git("rev-parse", "HEAD").toString().trim();
+	answers.push([...diff, call("log_an_issue", { title: "Interrupted", severity: "high", evidence: "Observed" })],
+		() => {
+			git("commit", "-q", "--allow-empty", "-m", "moved");
+			return "429 insufficient_quota";
+		}, finish, diff, finish);
+	const result = await run();
+	const r = result.structuredContent;
+	assert.equal(r.outcome, "clean", r.summary);
+	assert.equal(r.head, head);
+	assert.equal(r.round, 1);
+	assert.equal(r.model, "two/team/backup");
+	assert.deepEqual(r.findings, []);
+	assert.equal(r.fallback.from, "one/main");
+	assert.equal(r.fallback.reason, "quota exhausted");
+	assert.equal(result.details.thinking, "off");
+	assert.equal(Value.Check(tool.outputSchema, r), true);
+	assert.deepEqual(accounted, ["one", "one", "two", "two", "two"]);
+	assert.deepEqual(requests.map(a => a.reasoning), ["high", "high", undefined, undefined, undefined]);
+	assert.deepEqual(requests[2].context.messages.map(m => m.content), requests[0].context.messages.map(m => m.content));
+	assert.match(JSON.stringify(requests[3].context.messages.at(-1)), /Missing complete git diff/);
+	const runs = history(join(cwd, ".git/pi-review"));
+	assert.equal(runs.length, 1);
+	assert.equal(runs[0].interruptedFindings?.[0].title, "Interrupted");
+	assert.equal(runs[0].model, r.model);
+	assert.match(readFileSync(r.report, "utf8"), /two\/team\/backup · off.*Fallback from one\/main: quota exhausted/s);
+	const open = (id: string) => SessionManager.open(SessionManager.findById(cwd, id, ctx.sessionManager.getSessionDir())!);
+	assert.notEqual(r.fallback.sessionId, r.sessionId);
+	assert.match(JSON.stringify(open(r.fallback.sessionId).getEntries()), /insufficient_quota/);
+	assert.doesNotMatch(JSON.stringify(open(r.sessionId).getEntries()), /insufficient_quota|Interrupted/);
+	for (const output of [updates.at(-1), result]) {
+		const view = tool.renderResult(output, { expanded: false, isPartial: output !== result }, theme, renderContext)
+			.render(85).map(stripTerminalSequences).join("\n");
+		assert.match(view, /Round 1.*two\/team\/backup · thinking: off.*Fallback from one\/main: quota exhausted/s);
+	}
+	answers.push(diff, finish);
+	await command.handler("", ctx);
+	assert.match(notices.at(-1)!, /Round 2.*Fallback from one\/main/s);
+	assert.deepEqual(accounted.slice(5), ["two", "two"]);
+});
+
+test("transient errors retry only the failed turn, then switch once without poisoning later reviews", async t => {
+	const { answers, requests, run, diff, finish, accounted } = fallbackReview(t);
+	answers.push(diff, "429 quota exceeded for requests per minute", finish);
+	assert.equal((await run()).details.outcome, "clean");
+	assert.deepEqual(requests[1].context, requests[2].context);
+	answers.push("503 Service unavailable", "502 Bad Gateway", "Fallback failed");
+	const failed = (await run()).details;
+	assert.match(failed.summary, /one\/main: 502 Bad Gateway.*two\/team\/backup: Fallback failed/);
+	assert.equal(failed.status, "failed");
+	answers.push(diff, finish);
+	assert.equal((await run()).details.model, "one/main");
+	assert.deepEqual(accounted, ["one", "one", "one", "one", "one", "two", "one", "one"]);
+});
+
+test("short-window quota wording takes priority over billing text and does not mark a model exhausted", async t => {
+	const { answers, run, requests, diff, finish } = fallbackReview(t);
+	const first = "429 You exceeded your current quota, check billing details. Quota exceeded for GenerateRequestsPerMinute";
+	const second = "429 exceeded your quota of 10 requests per minute";
+	answers.push(first, second, diff, finish);
+	const r = (await run()).details;
+	assert.equal(r.fallback.reason, "provider retries exhausted");
+	answers.push(diff, finish);
+	assert.equal((await run()).details.model, "one/main");
+	assert.deepEqual(requests.map(r => r.provider), ["one", "one", "two", "two", "one", "one"]);
+});
+
+test("Anthropic not_found_error must identify the missing model, not just a missing endpoint", async t => {
+	const { answers, run, requests, diff, finish } = fallbackReview(t);
+	const missing = (message: string) => "404 " + JSON.stringify({ type: "error", error: { type: "not_found_error", message } });
+	answers.push(missing("Unknown endpoint"));
+	assert.equal((await run()).details.status, "failed");
+	answers.push(missing("model: retired-model"), diff, finish);
+	const r = (await run()).details;
+	assert.equal(r.fallback.reason, "model unavailable");
+	assert.deepEqual(requests.map(r => r.provider), ["one", "one", "two", "two"]);
+});
+
+test("disabled retries switch without a wait and thrown credit errors from custom streams switch once", async t => {
+	const { answers, requests, run, diff, finish, retry } = fallbackReview(t);
+	retry.enabled = false;
+	answers.push("429 Too Many Requests", diff, finish);
+	assert.equal((await run()).details.model, "two/team/backup");
+	answers.push(new Error("invalid_request_error: Your credit balance is too low"), diff, finish);
+	const r = (await run()).details;
+	assert.equal(r.outcome, "clean", r.summary);
+	assert.equal(r.fallback.reason, "quota exhausted");
+	assert.deepEqual(requests.map(r => r.provider), ["one", "two", "two", "one", "two", "two"]);
+});
+
+test("unavailable pins switch once; no switch on cancellation, protocol errors, overflow or when disabled", async t => {
+	const { answers, run, config, requests, diff, finish } = fallbackReview(t);
+	for (const error of ["400 invalid request", "Provider returned error: maximum context length is 4096", []]) {
+		answers.push(error);
+		assert.equal((await run()).details.status, "failed");
+	}
+	const abort = new AbortController();
+	answers.push(() => { abort.abort(); return "insufficient_quota"; });
+	assert.equal((await run(abort.signal)).details.status, "cancelled");
+	for (const settings of [{}, { fallbackModel: "one/main" }]) {
+		config(settings);
+		answers.push("insufficient_quota");
+		assert.equal((await run()).details.status, "failed");
+	}
+	assert.deepEqual(requests.map(r => r.provider), Array(6).fill("one"));
+	config({ model: "missing/model", fallbackModel: "two/team/backup" });
+	answers.push(diff, finish);
+	assert.equal((await run()).details.fallback.from, "missing/model");
+	config({ fallbackModel: "missing/backup" });
+	answers.push("model_not_found");
+	assert.match((await run()).details.summary, /model_not_found.*missing\/backup.*No fallback model/);
+	assert.deepEqual(requests.slice(6).map(r => r.provider), ["two", "two", "one"]);
+});
+
 async function bashSession(t: TestContext) {
 	const { cwd, git } = featureRepo(t);
 	const tree = join(cwd, "reviewer's worktree $HOME");
@@ -414,13 +565,14 @@ async function bashSession(t: TestContext) {
 	const model = registry.getAll()[0];
 	session.agent.state.model = model;
 	const review = session.agent.state.tools.find(tool => tool.name === "review")!;
-	const answers: (ReturnType<typeof call> | { type: "text"; text: string })[][] = [];
+	const answers: (string | (ReturnType<typeof call> | { type: "text"; text: string })[])[] = [];
 	const transcripts: Context[] = [];
 	const message = { role: "assistant", api: model.api, provider: model.provider, model: model.id, stopReason: "toolUse", timestamp: Date.now(),
 		usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
 	t.mock.method(registry, "streamSimple", (_model: unknown, context: Context) => {
 		transcripts.push(structuredClone(context));
 		const content = answers.shift()!;
+		if (typeof content === "string") return { result: async () => ({ ...message, content: [], stopReason: "error", errorMessage: content }) };
 		return { result: async () => ({ ...message, content, stopReason: content[0].type === "text" ? "stop" : "toolUse" }) };
 	});
 	const run = () => {
@@ -431,6 +583,22 @@ async function bashSession(t: TestContext) {
 	const reaches = session.getAllTools().find(tool => tool.name === "review")!.reachesTools!;
 	return { cwd, tree, git, session, commands, answers, transcripts, run, reaches, usage: message.usage, model };
 }
+
+test("Bash fallback requires its own successful inspection through Pi", async t => {
+	const { cwd, session, commands, answers, transcripts, run, model } = await bashSession(t);
+	const backup = session.extensionRunner.getModelRegistry().getAll().find(m => m.provider !== model.provider)!;
+	const fallbackModel = `${backup.provider}/${backup.id}`;
+	writeFileSync(join(cwd, "review.json"), JSON.stringify({ bashOnly: true, fallbackModel }));
+	const report = [{ type: "text" as const, text: JSON.stringify({ summary: "Reviewed code", limits: [], findings: [] }) }];
+	const inspect = [call("bash", { command: "git log -1" })];
+	answers.push(inspect, "You have hit your ChatGPT usage limit", report, inspect, report);
+	const result = await run();
+	assert.equal(result.details.outcome, "clean", result.details.summary);
+	assert.equal(result.details.model, fallbackModel);
+	assert.equal(commands.length, 2);
+	assert.equal(transcripts[2].messages.length, 1);
+	assert.match(JSON.stringify(transcripts[3].messages.at(-1)), /If no Bash command succeeded/);
+});
 
 test("Bash only lets the reviewer fetch pinned changes without injected diffs and retains Pi hooks", async t => {
 	const { cwd, tree, git, session, commands, answers, transcripts, run, reaches } = await bashSession(t);

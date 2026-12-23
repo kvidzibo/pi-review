@@ -7,7 +7,7 @@ import { result, legacyValidation, type Result, type Run } from "./schema.ts";
 
 const { report: _report, ...fields } = result.properties;
 const historySchema = Type.Object({ version: Type.Literal(1), runs: Type.Array(Type.Object({
-	...fields, branch: Type.String(), target: Type.String(), tip: Type.String(), cycle: Type.Integer(),
+	...fields, interruptedFindings: Type.Optional(fields.findings), branch: Type.String(), target: Type.String(), tip: Type.String(), cycle: Type.Integer(),
 	requirements: Type.String(), validation: Type.Optional(legacyValidation),
 	mergeBase: Type.String(), partial: Type.Boolean(), durationMs: Type.Number(), thinking: Type.String(),
 	focus: Type.Optional(Type.Array(Type.String())), // Legacy review hints, retained only in saved history.
@@ -68,6 +68,7 @@ export function render(runs: Run[]) {
 	return runs.slice().reverse().map(run => {
 		const lines = [`### ${escape(describe(run))}`, `${escape(run.model)} · ${escape(run.thinking)} · ${Math.round(run.durationMs / 1000)}s`,
 			`Diff: ${escape(run.base)}…${escape(run.head)}`, escape(run.summary)];
+		if (run.fallback) lines.push(`Fallback from ${escape(run.fallback.from)}: ${escape(run.fallback.reason)}`);
 		for (const item of run.findings) {
 			const location = item.file ? ` — ${escape(item.file)}${item.line ? `:${item.line}` : ""}` : "";
 			lines.push(`**${escape(item.id)} · ${escape(item.severity)}** ${escape(item.title)}${location}`, escape(item.evidence));

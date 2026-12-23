@@ -149,6 +149,7 @@ export function reviewCard(r: ReviewDisplay, theme: Theme, options: CardOptions)
 		const metadata = [plain(r.head.slice(0, 10)), plain(r.model)];
 		if (r.thinking) metadata.push(`thinking: ${plain(r.thinking)}`);
 		fields(metadata.map(muted), r.status !== "running" && r.outcome === "clean" ? muted("No findings") : "");
+		if (r.fallback) lines.push(theme.fg("warning", `Fallback from ${plain(r.fallback.from)}: ${plain(r.fallback.reason)}`));
 		if (cwd) lines.push(muted(plain(cwd)));
 		if (r.status === "running") {
 			if (expanded && r.findings?.length) lines.push("", ...findingRows(r.findings, theme, width, true));

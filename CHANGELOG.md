@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add an optional **Fallback model** in `/pi-review` to restart the same round once on exhausted credits, model unavailability or persistent provider errors.
+
 - Enlarge the review bubble, ✔, ✖ and the short-format ⚠ in Kitty without adding columns. Update both the optional Kitty font and its mapping.
 
 - Choose which fields appear during and after reviews in `/pi-review` → **Bottom bar**, with live previews and an optional short format.

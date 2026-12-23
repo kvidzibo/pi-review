@@ -15,6 +15,7 @@ export function reviewNotice(r: Result, durationMs: number) {
 	const action = reviewAction(r);
 	const lines = [`Round ${r.round} · ${r.scope} · ${r.head.slice(0, 10)} · ${plain(r.model)} · ${duration(durationMs)}`,
 		`${r.status} · ${r.outcome} · ${findingCount(r.findings.length)}${action ? ` · ${action}` : ""}`];
+	if (r.fallback) lines.push(`Fallback from ${plain(r.fallback.from)}: ${plain(r.fallback.reason)}`);
 	for (const f of r.findings) {
 		const location = f.file ? ` ${plain(f.file)}${f.line ? `:${f.line}` : ""}` : "";
 		lines.push(`${f.id} ${f.severity.toUpperCase()}${location}  ${plain(f.title)}`);

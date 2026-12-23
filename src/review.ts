@@ -8,6 +8,7 @@ export interface Assignment {
 	inspection: Awaited<ReturnType<typeof gitInspector>>;
 	previous: Run["findings"];
 	signal: AbortSignal;
+	restart: (model: string, thinking: string, reason: string) => Promise<Assignment["inspection"]>;
 	recordSession: (id: string, onFailure: (message: string) => void) => void;
 	log: (finding: Issue) => void;
 }
@@ -56,13 +57,30 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 		let recordFailure: ((message: string) => void) | undefined;
 		try {
 			const report = await reviewer({ cwd, run, inspection, signal, previous: prior.flatMap(r => r.findings),
+				async restart(model, thinking, reason) {
+					// Keep the lock, range and policy round, but never inherit diff coverage or verdicts.
+					const fresh = await gitInspector(cwd, base, head);
+					signal.throwIfAborted();
+					run.fallback = { from: run.model, reason, ...(run.sessionId && { sessionId: run.sessionId }) };
+					delete run.sessionId;
+					recordFailure = undefined;
+					if (run.findings.length) run.interruptedFindings = run.findings;
+					run.findings = [];
+					run.model = model;
+					run.thinking = thinking;
+					save(dir, runs);
+					writeReport(dir, runs);
+					progress?.(run, prior);
+					return fresh;
+				},
 				recordSession(id, onFailure) {
 					recordFailure = onFailure;
 					run.sessionId = id;
 					save(dir, runs);
 				},
 				log(item) {
-					run.findings.push({ ...item, id: `R${runs.length}-F${run.findings.length + 1}` });
+					const number = (run.interruptedFindings?.length ?? 0) + run.findings.length + 1;
+					run.findings.push({ ...item, id: `R${runs.length}-F${number}` });
 					save(dir, runs);
 					progress?.(run, prior);
 				},
@@ -85,7 +103,8 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 		decide(run, settings);
 		save(dir, runs);
 		const report = writeReport(dir, runs);
-		return { round, base, head, scope: run.scope, model, status: run.status, outcome: run.outcome, rereview: run.rereview,
+		return { round, base, head, scope: run.scope, model: run.model, ...(run.fallback && { fallback: run.fallback }),
+			status: run.status, outcome: run.outcome, rereview: run.rereview,
 			summary: run.summary, limits: run.limits, findings: run.findings, report, ...(run.blocked && { blocked: true }), ...(run.sessionId && { sessionId: run.sessionId }) };
 	});
 }
