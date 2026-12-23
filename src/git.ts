@@ -8,10 +8,10 @@ export const inspectionLimit = 16000;
 const env: NodeJS.ProcessEnv = { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_OPTIONAL_LOCKS: "0" };
 for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX"]) delete env[key];
 
-export async function git(cwd: string, args: string[], allowOne = false) {
+export async function git(cwd: string, args: string[], allowOne = false, signal?: AbortSignal) {
 	try {
 		const { stdout } = await exec("git", [...gitOptions, ...args],
-			{ cwd, env, timeout: 15000, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" });
+			{ cwd, env, signal, timeout: 15000, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" });
 		return stdout;
 	} catch (error) {
 		if (allowOne && (error as { code?: number }).code === 1) return "";
@@ -51,6 +51,23 @@ export async function ancestor(cwd: string, old: string, head: string) {
 function diffArgs(head: string) {
 	return ["-c", `attr.tree=${head}`, "-c", "core.quotePath=false", "diff", "--no-ext-diff", "--no-textconv",
 		"--no-color", "--ignore-submodules=none", "--submodule=short"];
+}
+
+// Without -z Git quotes embedded newlines, so each record counts one file, even for a rename.
+// Binary records contribute a file but no text lines. This is not the worker's path coverage.
+export async function diffSize(cwd: string, base: string, head: string, signal: AbortSignal) {
+	const stats = await git(cwd, [...diffArgs(head), "--numstat", base, head, "--"], false, signal).catch(() => null);
+	if (!stats?.endsWith("\n")) return null;
+	const rows = stats.slice(0, -1).split("\n");
+	let added = 0, removed = 0;
+	for (const row of rows) {
+		if (row.startsWith("-\t-\t")) continue;
+		const counts = /^(\d+)\t(\d+)\t/.exec(row);
+		if (!counts) return null;
+		added += Number(counts[1]);
+		removed += Number(counts[2]);
+	}
+	return { files: rows.length, added, removed };
 }
 
 // With -z, status and paths are separate records, including both sides of a rename.

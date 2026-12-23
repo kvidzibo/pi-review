@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { Value } from "typebox/value";
-import { commit, defaultTarget, gitInspector, grep, inspectionLimit, listTree, readBlob, worktree } from "../src/git.ts";
+import { commit, defaultTarget, diffSize, gitInspector, grep, inspectionLimit, listTree, readBlob, worktree } from "../src/git.ts";
 import { history, locked } from "../src/history.ts";
 import { review, type Reviewer } from "../src/review.ts";
 import { defaults, result, type Issue, type Input } from "../src/schema.ts";
@@ -92,6 +92,34 @@ test("reviewer Git stays within the pinned range, including when HEAD moves", as
 		await assert.rejects(inspect({ operation, path: "../code" }));
 		await assert.rejects(inspect({ operation, path: "/code" }));
 	}
+});
+
+test("diff size counts pinned Git records, not coverage paths or working files", async t => {
+	const { cwd, git, base, head } = await fixture(t);
+	const { signal } = new AbortController();
+	git("config", "diff.renames", "true");
+	git("mv", "code", "new\tname\n1\t2\tfile");
+	git("commit", "-qm", "Rename");
+	const renamed = git("rev-parse", "HEAD");
+	writeFileSync(join(cwd, "binary"), Buffer.from([0, 1, 2]));
+	git("add", "binary");
+	git("commit", "-qm", "Binary");
+	const binary = git("rev-parse", "HEAD");
+	writeFileSync(join(cwd, "other"), "one\ntwo\n");
+	git("add", "other");
+	git("commit", "-qm", "Add text");
+	const tip = git("rev-parse", "HEAD");
+	git("rm", "-q", "other");
+	git("commit", "-qm", "Delete text");
+	writeFileSync(join(cwd, "other"), "not committed");
+	git("add", "other");
+	assert.deepEqual(await diffSize(cwd, head, renamed, signal), { files: 1, added: 0, removed: 0 });
+	assert.deepEqual(await diffSize(cwd, renamed, binary, signal), { files: 1, added: 0, removed: 0 });
+	assert.deepEqual(await diffSize(cwd, head, tip, signal), { files: 3, added: 2, removed: 0 });
+	assert.deepEqual(await diffSize(cwd, tip, git("rev-parse", "HEAD"), signal), { files: 1, added: 0, removed: 2 });
+	assert.deepEqual(await diffSize(cwd, base, head, signal), { files: 1, added: 1, removed: 1 });
+	assert.equal(await diffSize(cwd, "missing", head, signal), null);
+	assert.equal(await diffSize(cwd, base, head, AbortSignal.abort()), null);
 });
 
 test("discovery and grep inspect only the requested committed tree", async t => {
