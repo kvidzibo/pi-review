@@ -4,6 +4,8 @@
 
 - Run each review in a separate Pi process with its own provider, tools and transcript. With Pi Context 0.28.0+, choose a reviewer preset from `/pi-review → Pi Context` without a launcher command. Provider extensions must be enabled in the worker.
 
+- Add opt-in **Adaptive model** switching between Claude Bridge Opus and Sonnet based on five-hour and weekly usage. Running reviews show the usage and reason for the choice.
+
 - Show time first in the review footer and colour it and the run count to match the review icon. Replace checks and crosses with status colour in short format and plain verdict labels in full format.
 
 - Enlarge the short footer’s warning triangle in direct true-colour Kitty sessions without moving the count.

@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Container, Text } from "@earendil-works/pi-tui";
 import { Value } from "typebox/value";
+import { AdaptiveReviewer } from "./adaptive.ts";
 import { duration, findingCount, label, reviewCard, toolCallCount } from "./card.ts";
 import { worktree } from "./git.ts";
 import { describe, history, plain } from "./history.ts";
@@ -18,6 +19,10 @@ export default function piReview(pi: ExtensionAPI) {
 	const config = join(getAgentDir(), "review.json");
 	const active = new Map<string, { controller: AbortController; checkpoint: () => void }>();
 	const exhausted = new Set<string>();
+	const adaptive = new AdaptiveReviewer();
+	pi.on("after_provider_response", (event, ctx) => {
+		if (ctx.model?.provider === "claude-bridge") adaptive.observe(event);
+	});
 	const status = new ReviewStatus();
 	const settingsMenu = (ctx: ExtensionCommandContext) => openSettings(ctx, config, settings => status.configure(ctx, settings), pi.events);
 	const lifetime = new AbortController();
@@ -69,12 +74,12 @@ export default function piReview(pi: ExtensionAPI) {
 		lifetime.signal.throwIfAborted();
 		if (active.has(tree.dir)) throw new Error("Review already in progress in this worktree.");
 		let toolCalls = 0;
-		const { reviewer, model, thinking } = createReviewer(pi.events, ctx, settings, tree.sessionCwd, message => {
+		const { reviewer, model, thinking, pace } = createReviewer(pi.events, ctx, settings, tree.sessionCwd, message => {
 			pi.appendUsage({ kind: "review", model: message.model, provider: message.provider, usage: message.usage });
 		}, () => {
 			toolCalls++;
 			refresh();
-		}, exhausted, tool?.bash);
+		}, exhausted, adaptive, tool?.bash);
 		const controller = new AbortController();
 		const cancel = AbortSignal.any([lifetime.signal, controller.signal, ...(signal ? [signal] : [])]);
 		// Count attempts in this task, not completed passes against the current Git base.
@@ -112,7 +117,8 @@ export default function piReview(pi: ExtensionAPI) {
 			const line = `Reviewing round ${round} · ${scope} · ${toolCallCount(toolCalls)} · ${findingCount(count)}`;
 			const target = `${head.slice(0, 10)} · ${plain(model)}` + (fallback ? ` (fallback: ${fallback.reason})` : "");
 			if (ctx.mode !== "tui") return update(`${line} · ${target}`);
-			const progress: Progress = { status: "running", round, scope, head, model, thinking, ...(fallback && { fallback }), count, toolCalls, elapsed };
+			const progress: Progress = { status: "running", round, scope, head, model, thinking, count, toolCalls, elapsed,
+				...(fallback ? { fallback } : pace && { pace }) };
 			display?.({ ...progress, findings });
 			update(`${line} · ${elapsed} elapsed · ${target}`, progress);
 		};

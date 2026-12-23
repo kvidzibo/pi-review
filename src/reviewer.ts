@@ -7,6 +7,7 @@ import { clampThinkingLevel, type AssistantMessage } from "@earendil-works/pi-ai
 import { getPackageDir, SessionManager, type EventBus, type ExtensionContext, type ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { inspectionLimit } from "./git.ts";
 import type { Settings } from "./schema.ts";
+import { sonnet, type AdaptiveReviewer } from "./adaptive.ts";
 import type { Assignment, Reviewer } from "./review.ts";
 import { providerFailure, ProviderFailure, quota } from "./fallback.ts";
 import { launchOptions, watchWorker } from "./launch.ts";
@@ -51,14 +52,24 @@ function reviewSession(parent: ExtensionContext["sessionManager"], cwd: string) 
 
 export function createReviewer(events: EventBus, ctx: Pick<ExtensionContext, "modelRegistry" | "model" | "thinkingLevel" | "sessionManager">,
 	settings: Settings, sessionCwd: string, account: (message: AssistantMessage) => void, onToolCall: () => void,
-	exhausted: Set<string>, bash?: ReturnType<typeof bashInspection>) {
+	exhausted: Set<string>, adaptive: AdaptiveReviewer, bash?: ReturnType<typeof bashInspection>) {
 	function find(name: string) {
 		const slash = name.indexOf("/");
 		return ctx.modelRegistry.find(name.slice(0, slash), name.slice(slash + 1));
 	}
-	const primary = settings.model ? find(settings.model) : ctx.model;
-	const name = primary ? `${primary.provider}/${primary.id}` : settings.model ?? "session";
-	const fallback = settings.fallbackModel !== name ? settings.fallbackModel : undefined;
+	const configured = settings.model ? find(settings.model) : ctx.model;
+	// Pin this choice for the entire review, including any retries. Responses
+	// from this attempt inform the next review, never the current one.
+	const configuredName = configured ? `${configured.provider}/${configured.id}` : settings.model ?? "session";
+	const pace = adaptive.decide(settings.adaptive, configured ? configuredName : "");
+	const alternative = pace?.saving ? find(sonnet) : undefined;
+	if (pace?.saving && !alternative) pace.reason = "Sonnet unavailable · Using the configured reviewer";
+	const primary = alternative ?? configured;
+	const name = alternative ? sonnet : configuredName;
+	// When pacing promotes the configured backup, reverse the two models
+	// rather than silently losing the retry policy and fresh second attempt.
+	const fallback = settings.fallbackModel === configuredName ? undefined
+		: settings.fallbackModel === name ? configuredName : settings.fallbackModel;
 	if (!primary && !fallback) throw new Error("No reviewer model available. Check /pi-review.");
 	const sessionLevel = ctx.thinkingLevel ?? "off";
 	const level = settings.thinking ?? sessionLevel;
@@ -132,6 +143,7 @@ export function createReviewer(events: EventBus, ctx: Pick<ExtensionContext, "mo
 					// Pi owns transient retries on every attempt, including the backup.
 					if (lastError && (!(lastError instanceof ProviderFailure) || lastError.reason !== "provider retries exhausted")) task.stop(lastError);
 					break;
+				case "pace": adaptive.observe(event); break;
 				case "call": onToolCall(); break;
 				case "finding": log(event.finding); break;
 				case "report": report = event.report; break;
@@ -157,5 +169,5 @@ export function createReviewer(events: EventBus, ctx: Pick<ExtensionContext, "mo
 		if (!report) throw new Error("Reviewer did not call finish_review. Coverage unknown.");
 		return report;
 	}
-	return { reviewer, thinking, model: name };
+	return { reviewer, thinking, model: name, pace };
 }

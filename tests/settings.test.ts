@@ -9,7 +9,7 @@ import { createEventBus, initTheme, type ExtensionContext } from "@earendil-work
 import { getKeybindings, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { worktree } from "../src/git.ts";
 import { save } from "../src/history.ts";
-import { defaults, type Run } from "../src/schema.ts";
+import { adaptiveDefaults, defaults, type Run, type Settings } from "../src/schema.ts";
 import { openSettings, parseSettings, readSettings } from "../src/settings.ts";
 
 const enter = "\r", esc = "\x1b", down = "\x1b[B", backspace = "\x7f";
@@ -20,7 +20,7 @@ function setup(t: TestContext, models = [{ provider: "one", id: "reviewer" }, { 
 	const path = join(dir, "review.json");
 	initTheme("system");
 	const events = createEventBus();
-	const screens: string[] = [], errors: string[] = [];
+	const screens: string[] = [], errors: string[] = [], saved: Settings[] = [];
 	const theme = { appearance: "dark", bg: (_: string, text: string) => text, fg: (_: string, text: string) => text, bold: (text: string) => text, style: (text: string) => text };
 	type Factory = (tui: { terminal: { rows: number }; requestRender(): void }, palette: typeof theme, keys: ReturnType<typeof getKeybindings>, done: (value: unknown) => void) => Component;
 	const ui = {
@@ -59,11 +59,11 @@ function setup(t: TestContext, models = [{ provider: "one", id: "reviewer" }, { 
 			try { return drive(factory); }
 			catch (error) { failure = error; throw error; }
 		};
-		await openSettings(ctx, path, undefined, events);
+		await openSettings(ctx, path, settings => saved.push(settings), events);
 		if (failure) throw failure;
 		assert.deepEqual(dialogs, [], errors.join("\n"));
 	}
-	return { dir, path, ctx, events, ui, run, screens, errors, read: () => readSettings(path) };
+	return { dir, path, ctx, events, ui, run, screens, errors, saved, read: () => readSettings(path) };
 }
 
 test("unavailable review history leaves the settings menu open", async t => {
@@ -175,8 +175,10 @@ test("Pi Context appears after fallback only when available and retries a failed
 		requests.push(params);
 		reply(requests.length === 2 ? Promise.reject(new Error("Picker failed")) : Promise.resolve(params.edit ? "Focused" : "Default"));
 	});
-	await run([down, down, enter], [enter], [esc]);
+	await run([down, down, down, enter], [enter], [esc]);
 	assert.deepEqual(requests, [false, true, true].map(edit => ({ role: "pi-review", ctx, edit })));
+	assert.match(screens.at(-6)!, /→ Reviewer model & thinking/);
+	assert.match(screens.at(-5)!, /→ Adaptive model/);
 	assert.match(screens.at(-4)!, /→ Fallback model & thinking/);
 	assert.match(screens.at(-3)!, /→ Pi Context\s+Default/);
 	assert.deepEqual(errors, ["Picker failed"]);
@@ -224,7 +226,7 @@ test("fallback picker defaults to Off, respects model scope, and saves independe
 
 test("fallback thinking can follow the reviewer, follow the session, or stay pinned", async t => {
 	const { path, run, screens, read } = setup(t);
-	const fallback = [down, enter];
+	const fallback = [down, down, enter];
 	const primary = { ...defaults, thinking: "low" };
 	writeFileSync(path, JSON.stringify(primary));
 	await run(fallback, [..."two", enter], [down, enter], [esc]);
@@ -325,6 +327,70 @@ test("bottom bar previews, saves each toggle and restores defaults", async t => 
 	await run([..."reset", enter], [esc]);
 	assert.deepEqual(read(), defaults);
 	assert.deepEqual(errors, []);
+});
+
+test("adaptive thresholds require a complete, strictly ordered pair of integer points", () => {
+	assert.equal(parseSettings("{}").adaptive, undefined);
+	for (const [switchAt, returnAt] of [[1, 0], [100, 99], [17, 12]]) {
+		const adaptive = { enabled: true, switchAt, returnAt };
+		assert.deepEqual(parseSettings(JSON.stringify({ adaptive })).adaptive, adaptive);
+	}
+	for (const adaptive of [null, false, {}, ...[
+		{ enabled: undefined }, { switchAt: undefined }, { returnAt: undefined }, { enabled: 1 },
+		{ switchAt: 5 }, { returnAt: 17 }, { returnAt: -1 }, { switchAt: 101 },
+		{ switchAt: 12.5 }, { returnAt: 1.5 }, { model: "other/model" },
+	].map(change => ({ ...adaptiveDefaults, ...change }))]) {
+		assert.throws(() => parseSettings(JSON.stringify({ adaptive })), /adaptive/);
+	}
+});
+
+test("adaptive model saves each change independently of reviewer thinking and fallback", async t => {
+	const { path, run, read, screens, errors, saved } = setup(t);
+	const primary = { ...defaults, model: "claude-bridge/claude-opus-5-6", thinking: "low",
+		fallbackModel: "openai-codex/gpt-6.2-sol", fallbackThinking: "medium" };
+	writeFileSync(path, JSON.stringify(primary));
+	const open = [down, enter];
+	await run(open, [esc], [esc]);
+	assert.match(screens.at(-1)!, /→ Adaptive model\s+Off/);
+	assert.equal(readFileSync(path, "utf8"), JSON.stringify(primary));
+	await run(open, [" ", down, "\x1b[C", down, "\x1b[D", esc], [esc]);
+	assert.deepEqual(saved.map(s => s.adaptive), [
+		{ enabled: true, switchAt: 15, returnAt: 5 },
+		{ enabled: true, switchAt: 16, returnAt: 5 },
+		{ enabled: true, switchAt: 16, returnAt: 4 },
+	]);
+	assert.match(screens.at(-1)!, /→ Adaptive model\s+On · Opus → Sonnet/);
+	assert.match(screens.at(-2)!, /Primary reviewer\s+Opus 5\.6/);
+	assert.match(screens.at(-2)!, /Conserve quota with\s+Sonnet 5\.5/);
+	assert.match(screens.at(-2)!, /Switch at 36% used\. Return at 24% or less/);
+	assert.deepEqual(read(), { ...primary, adaptive: { enabled: true, switchAt: 16, returnAt: 4 } });
+	await run(open, [enter, esc], [esc]);
+	assert.deepEqual(read(), { ...primary, adaptive: { enabled: false, switchAt: 16, returnAt: 4 } });
+	assert.deepEqual(errors, []);
+});
+
+test("adaptive settings identify unsupported session reviewers and respect threshold bounds", async t => {
+	const { path, run, read, screens, errors } = setup(t);
+	const open = [..."adaptive", enter];
+	for (const [switchAt, returnAt] of [[1, 0], [100, 99]]) {
+		const adaptive = { enabled: true, switchAt, returnAt };
+		writeFileSync(path, JSON.stringify({ adaptive }));
+		await run(open, [down, switchAt === 1 ? "\x1b[D" : "\x1b[C", down, "\x1b[C", esc], [esc]);
+		assert.deepEqual(read().adaptive, adaptive);
+		assert.match(screens.at(-1)!, /Adaptive model\s+On · inactive/);
+		assert.match(screens.at(-2)!, /Primary reviewer\s+session \(one\/active\)/);
+		assert.match(screens.at(-2)!, /Inactive: requires a claude-bridge\/claude-opus-/);
+	}
+	assert.match(screens.at(-2)!, /Switch at 100% used\. Return at 99% or less/);
+	assert.deepEqual(errors, []);
+});
+
+test("adaptive model respects a settings lock", async t => {
+	const { path, run, errors } = setup(t);
+	mkdirSync(path + ".lock");
+	await run([down, enter], [enter]);
+	assert.match(errors[0], /save in progress/);
+	assert.ok(!existsSync(path));
 });
 
 test("bottom bar respects a settings lock", async t => {

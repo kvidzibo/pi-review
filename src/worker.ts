@@ -60,6 +60,7 @@ function diffProgress(remaining: Set<string>) {
 }
 
 export type Event = { type: "ready" | "started" | "call" } | { type: "failure"; error: string }
+	| { type: "pace"; headers: Record<string, string> }
 	| { type: "bash"; command: string; id: number } | { type: "finding"; finding: Issue }
 	| { type: "answer"; message: AssistantMessage } | { type: "report"; report: Awaited<ReturnType<Reviewer>> };
 
@@ -195,6 +196,12 @@ export default async function worker(pi: ExtensionAPI) {
 		}
 	});
 	pi.on("agent_start", () => send({ type: "started" }));
+	pi.on("after_provider_response", ({ headers }, ctx) => {
+		if (ctx.model?.provider !== "claude-bridge") return;
+		// Only pass pacing inputs to the parent, never unrelated provider headers.
+		const usage = Object.entries(headers).filter(([key]) => /^anthropic-ratelimit-unified-(5h|7d)-(utilization|reset)$/.test(key));
+		if (usage.length) send({ type: "pace", headers: Object.fromEntries(usage) });
+	});
 	pi.on("message_end", ({ message }) => {
 		// Pi validates the schema before execute. Tag every rejected finding,
 		// including malformed calls, in the result seen by the next turn.

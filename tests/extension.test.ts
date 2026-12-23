@@ -12,7 +12,7 @@ import { duration, reviewCard } from "../src/card.ts";
 import { history } from "../src/history.ts";
 import type { Result } from "../src/schema.ts";
 import { taskSummary } from "../src/summary.ts";
-import { getCurrentSystemPrompt, validateToolArguments, type ToolCall } from "@earendil-works/pi-ai";
+import { getCurrentSystemPrompt, validateToolArguments, type ProviderResponse, type ToolCall } from "@earendil-works/pi-ai";
 import { Value } from "typebox/value";
 import extension, { parseSettings } from "../src/index.ts";
 
@@ -382,6 +382,7 @@ type RequestBody = {
 // while the review exercises the parent/child bridge, tools and saved transcript.
 async function mockProvider(t: TestContext, cwd: string, backupReasoning = false) {
 	const answers: Answer[] = [];
+	const headers: Record<string, string>[] = [];
 	const requests: (RequestBody & { provider: string })[] = [];
 	const problems: unknown[] = [];
 	const server = createServer(async (req, res) => {
@@ -391,6 +392,7 @@ async function mockProvider(t: TestContext, cwd: string, backupReasoning = false
 			const body: RequestBody = JSON.parse(Buffer.concat(chunks).toString());
 			const [, provider] = req.url!.split("/");
 			requests.push({ ...body, provider });
+			for (const [key, value] of Object.entries(headers.shift() ?? {})) res.setHeader(key, value);
 			const next = answers.shift();
 			const answer = typeof next === "function" ? next() : next;
 			if (answer === undefined || typeof answer === "string") {
@@ -424,23 +426,24 @@ async function mockProvider(t: TestContext, cwd: string, backupReasoning = false
 	const address = server.address();
 	assert.ok(address && typeof address === "object");
 	const definitions = {
-		fake: { id: "test", reasoning: true },
-		one: { id: "main", reasoning: true },
-		two: { id: "team/backup", reasoning: backupReasoning, thinkingLevelMap: { xhigh: "xhigh" } },
+		fake: [{ id: "test", reasoning: true }],
+		one: [{ id: "main", reasoning: true }],
+		two: [{ id: "team/backup", reasoning: backupReasoning, thinkingLevelMap: { xhigh: "xhigh" } }],
+		"claude-bridge": [{ id: "claude-opus-5-6", reasoning: true }, { id: "claude-sonnet-5-5", reasoning: true }],
 	};
 	const modelsPath = join(cwd, "models.json");
-	writeFileSync(modelsPath, JSON.stringify({ providers: Object.fromEntries(Object.entries(definitions).map(([provider, model]) => [provider, {
+	writeFileSync(modelsPath, JSON.stringify({ providers: Object.fromEntries(Object.entries(definitions).map(([provider, models]) => [provider, {
 		baseUrl: `http://127.0.0.1:${address.port}/${provider}/v1`, api: "openai-completions", apiKey: "test-only",
 		compat: { supportsReasoningEffort: true, supportsDeveloperRole: false },
-		models: [{ ...model, name: model.id }],
+		models: models.map(model => ({ ...model, name: model.id })),
 	}])) }));
 	const modelRegistry = new ModelRegistry(await ModelRuntime.create({ modelsPath, authPath: join(cwd, "auth.json") }));
 	const model = (provider: keyof typeof definitions = "fake") => {
-		const found = modelRegistry.find(provider, definitions[provider].id);
+		const found = modelRegistry.find(provider, definitions[provider][0].id);
 		assert.ok(found, modelRegistry.getError());
 		return found;
 	};
-	return { answers, requests, modelRegistry, model };
+	return { answers, headers, requests, modelRegistry, model };
 }
 
 function isolatedAgentDir(t: TestContext) {
@@ -479,9 +482,10 @@ const verifyPreset = `pi.events.on("pi-context:active-v1", ({ reply }) => reply(
 
 async function fallbackReview(t: TestContext, backupReasoning = false) {
 	const { cwd, git } = featureRepo(t);
-	const { answers, requests, modelRegistry, model } = await mockProvider(t, cwd, backupReasoning);
+	const { answers, headers, requests, modelRegistry, model } = await mockProvider(t, cwd, backupReasoning);
 	const config = (settings: object) => writeFileSync(join(cwd, "review.json"), JSON.stringify(settings));
 	config({ fallbackModel: "two/team/backup" });
+	let afterResponse: (response: ProviderResponse, context: unknown) => void;
 	const accounted: string[] = [], notices: string[] = [];
 	const updates: any[] = [];
 	let tool: any, command: any;
@@ -491,7 +495,9 @@ async function fallbackReview(t: TestContext, backupReasoning = false) {
 	setRetryEnabled(true);
 
 	const events = createEventBus();
-	extension({ events, registerTool(value: any) { tool = value; }, on() {},
+	extension({ events, registerTool(value: any) { tool = value; }, on(event: string, handler: typeof afterResponse) {
+		if (event === "after_provider_response") afterResponse = handler;
+	},
 		registerCommand(name: string, value: any) { if (name === "review") command = value; },
 		appendUsage({ provider }: { provider: string }) { accounted.push(provider); }, appendEntry() {} } as any);
 	const ctx = { cwd, sessionManager: SessionManager.create(cwd, join(cwd, "sessions")), mode: "tui", thinkingLevel: "high",
@@ -501,7 +507,19 @@ async function fallbackReview(t: TestContext, backupReasoning = false) {
 		(update: any) => updates.push(update), ctx);
 	const diff = [call("git", { operation: "diff" })];
 	const finish = [call("finish_review", { summary: "Checked code", limits: [] })];
-	return { cwd, git, events, config, answers, requests, accounted, run, updates, setRetryEnabled, diff, finish, tool, ctx, command, notices };
+	const chatUsage = async (five: number) => {
+		headers.push(usage(five));
+		answers.push([]);
+		const reply = await modelRegistry.streamSimple(ctx.model, {
+			messages: [{ role: "user", content: "Hello", timestamp: Date.now() }],
+		}, { onResponse: response => afterResponse(response, ctx) }).result();
+		assert.equal(reply.stopReason, "stop", reply.errorMessage);
+		assert.deepEqual(requested(), [`${ctx.model.provider}/${ctx.model.id}`]);
+		requests.length = 0;
+	};
+	const requested = () => requests.map(r => `${r.provider}/${r.model}`);
+	return { cwd, git, events, config, answers, requests, accounted, run, updates, setRetryEnabled, diff, finish, tool, ctx, command, notices,
+		model, headers, requested, chatUsage };
 }
 
 test("review isolates defaults, suppresses compaction and exits despite an explicit preset's live handle", { timeout: 25_000 }, async t => {
@@ -597,6 +615,94 @@ test("pi-context plan errors and missing or mismatched verification fail before 
 		assert.match(details.summary, /pi-context|fingerprint|preset/i);
 	}
 	assert.equal(requests.length, 0);
+});
+
+const adaptive = { enabled: true, switchAt: 15, returnAt: 5 };
+const opus = "claude-bridge/claude-opus-5-6";
+const sonnet = "claude-bridge/claude-sonnet-5-5";
+function usage(five: number) {
+	const now = Math.floor(Date.now() / 1000);
+	return {
+		"anthropic-ratelimit-unified-5h-utilization": String(five),
+		"anthropic-ratelimit-unified-5h-reset": String(now + 14400),
+		"anthropic-ratelimit-unified-7d-utilization": "0.41",
+		"anthropic-ratelimit-unified-7d-reset": String(now + 362880),
+	};
+}
+
+test("review responses select the next reviewer, not a mid-review switch or a fallback", async t => {
+	const { config, answers, run, updates, diff, finish, tool, ctx, command, notices, cwd, headers, requested, chatUsage } = await fallbackReview(t);
+	const pinned = { adaptive, model: opus, thinking: "low", fallbackModel: "two/team/backup" };
+	config(pinned);
+	const view = () => tool.renderResult(updates.at(-1), { isPartial: true }, theme, renderContext)
+		.render(100).map(stripTerminalSequences).join("\n");
+	// Unrelated chat providers can't supply Claude's quota, even with identical headers.
+	await chatUsage(.8);
+	headers.push(usage(.45));
+	answers.push(diff, finish);
+	assert.equal((await run()).details.model, opus);
+	assert.match(view(), /Usage unavailable/);
+	headers.push(usage(.23));
+	answers.push(diff, finish);
+	const result = await run();
+	assert.equal(result.details.model, sonnet);
+	assert.equal(result.details.thinking, "low");
+	assert.equal(result.details.fallback, undefined);
+	assert.ok(!("pace" in result.structuredContent));
+	assert.match(view(), /5h 45% · 7d 41% · Conserving quota · 5h usage is 25 points ahead/);
+	assert.deepEqual(requested(), [opus, opus, sonnet, sonnet]);
+	assert.equal(ctx.model.provider, "one");
+	answers.push(diff, finish);
+	await command.handler("", ctx);
+	assert.match(notices.at(-1)!, /claude-opus-5-6/);
+	assert.deepEqual(requested().slice(-2), [opus, opus]);
+	const path = join(cwd, "models.json");
+	const catalog = JSON.parse(readFileSync(path, "utf8"));
+	catalog.providers["claude-bridge"].models.pop(); // registered Opus, missing Sonnet
+	writeFileSync(path, JSON.stringify(catalog));
+	await ctx.modelRegistry.refresh();
+	headers.push(usage(.6));
+	answers.push(diff, finish, diff, finish);
+	await run();
+	assert.equal((await run()).details.model, opus);
+	assert.match(view(), /Sonnet unavailable/);
+});
+
+test("Bridge chat usage can pace the session reviewer; exhaustion still restarts on the configured backup", async t => {
+	const { config, answers, run, updates, diff, finish, ctx, model, chatUsage, requested } = await fallbackReview(t);
+	ctx.model = model("claude-bridge");
+	const settings = { fallbackModel: "two/team/backup", adaptive };
+	config(settings);
+	await chatUsage(.6);
+	answers.push("Claude quota exceeded — rate limit (five_hour)", diff, finish);
+	const result = await run();
+	assert.equal(result.details.model, "two/team/backup");
+	assert.equal(result.details.fallback.from, sonnet);
+	assert.equal(result.details.fallback.reason, "quota exhausted");
+	assert.deepEqual(requested(), [sonnet, "two/team/backup", "two/team/backup"]);
+	assert.equal(updates.at(-1).details.pace, undefined);
+	config({ ...settings, adaptive: { ...adaptive, enabled: false } });
+	answers.push(diff, finish);
+	assert.equal((await run()).details.model, opus);
+	assert.equal(updates.at(-1).details.pace, undefined);
+});
+
+test("promoting a Sonnet fallback preserves retries and uses Opus for the fresh attempt", async t => {
+	const { config, answers, run, requests, requested, diff, finish, ctx, model, chatUsage, events } = await fallbackReview(t);
+	const launches: string[] = [];
+	onLaunch(events, async ({ model }) => { launches.push(model); return undefined; });
+	ctx.model = model("claude-bridge");
+	config({ adaptive, fallbackModel: sonnet, thinking: "low", fallbackThinking: "medium" });
+	await chatUsage(.6);
+	answers.push("503 Service unavailable", "502 Bad Gateway", diff, finish);
+	const result = (await run()).details;
+	assert.equal(result.outcome, "clean");
+	assert.equal(result.model, opus);
+	assert.equal(result.fallback.from, sonnet);
+	assert.equal(result.fallback.reason, "provider retries exhausted");
+	assert.deepEqual(launches, [sonnet, opus]);
+	assert.deepEqual(requested(), [sonnet, sonnet, opus, opus]);
+	assert.deepEqual(requests.map(r => r.reasoning_effort), ["low", "low", "medium", "medium"]);
 });
 
 test("quota fallback starts fresh against the same commits, records both sessions and skips exhausted primaries", async t => {
