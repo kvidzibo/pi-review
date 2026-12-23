@@ -30,7 +30,7 @@ Each cell is **score (%) / average USD per benchmark task**, not the cost of a r
 
 ## Choosing a reviewer
 
-Set **Reviewer model** and **Thinking level** in `/pi-review`. Effort labels differ across providers. **None** means non-reasoning. **Persistent** is a benchmark setting, not a selectable pi-review level. Artificial Analysis labels Sonnet, Opus and Fable runs “Default Fallback”.
+In `/pi-review`, open **Reviewer model & thinking** or **Fallback model & thinking**. Choose the model, then its thinking level. Effort labels differ across providers. **None** means non-reasoning. **Persistent** is a benchmark setting, not a selectable pi-review level. Artificial Analysis labels Sonnet, Opus and Fable runs “Default Fallback”.
 
 ## Updating this snapshot
 
