@@ -7,7 +7,7 @@ import { worktree } from "./git.ts";
 import { describe, history, plain } from "./history.ts";
 import { review } from "./review.ts";
 import { bashInspection, createReviewer } from "./reviewer.ts";
-import { cardResult, progress, result, reviewArgs, type CardResult, type Input, type Progress, type Result, type Run, type Settings } from "./schema.ts";
+import { cardResult, progress, result, reviewArgs, type CardResult, type Input, type Progress, type Result, type Run } from "./schema.ts";
 import { openSettings, readSettings } from "./settings.ts";
 import { ReviewStatus } from "./status.ts";
 import { historyNotice, notice, reviewNotice, showRecap, taskSummary, type ReviewGroup } from "./summary.ts";
@@ -44,10 +44,8 @@ export default function piReview(pi: ExtensionAPI) {
 	});
 
 	async function start(ctx: ExtensionContext, args: Input, signal: AbortSignal | undefined,
-		update: (line: string, details?: Progress) => void, tool?: { settings: Settings; bash?: ReturnType<typeof bashInspection> }) {
-		const { settings, bash } = tool ?? { settings: readSettings(config) };
-		// Slash commands lack executeTool. Never bypass Pi's Bash permissions with a local shell.
-		if (settings.bashOnly && !bash) throw new Error("Bash only requires Pi’s review tool. Ask Pi to call review or turn off Bash only in /pi-review.");
+		update: (line: string, details?: Progress) => void, tool?: { bash: ReturnType<typeof bashInspection> }) {
+		const settings = readSettings(config);
 		if (ctx.mode === "tui") status.configure(ctx, settings);
 		const started = performance.now();
 		const tree = await worktree(ctx.cwd, args.cwd);
@@ -59,7 +57,7 @@ export default function piReview(pi: ExtensionAPI) {
 		}, () => {
 			toolCalls++;
 			refresh();
-		}, exhausted, settings.fallbackModel ? pi.getSettings().retry : undefined, bash);
+		}, exhausted, settings.fallbackModel ? pi.getSettings().retry : undefined, tool?.bash);
 		const controller = new AbortController();
 		const cancel = AbortSignal.any([lifetime.signal, controller.signal, ...(signal ? [signal] : [])]);
 		active.set(tree.dir, controller);
@@ -125,7 +123,7 @@ export default function piReview(pi: ExtensionAPI) {
 	pi.registerTool<typeof reviewArgs.parameters, CardResult | Progress | undefined, { header?: Text }>({
 		name: "review", label: "Review", parameters: reviewArgs.parameters, outputSchema: result,
 		exposure: "model-only", executionMode: "sequential",
-		reachesTools: () => readSettings(config).bashOnly ? ["bash"] : [],
+		reachesTools: () => ["bash"],
 		description: "Review commits against base (previous target or default branch).",
 		promptSnippet: "Independent static Git review.",
 		promptGuidelines: [
@@ -133,10 +131,9 @@ export default function piReview(pi: ExtensionAPI) {
 		],
 		async execute(_id, args, signal, update, ctx) {
 			reviewArgs.validate(args);
-			const settings = readSettings(config);
 			const { r, shown, thinking } = await start(ctx, args, signal,
 				(line, details) => update?.({ content: [{ type: "text", text: line }], details }),
-				{ settings, bash: settings.bashOnly ? bashInspection(ctx) : undefined });
+				{ bash: bashInspection(ctx) });
 			return { content: [{ type: "text", text: JSON.stringify(r) }], details: { ...shown, thinking }, structuredContent: r, isError: r.status !== "completed" };
 		},
 		renderShell: "self",

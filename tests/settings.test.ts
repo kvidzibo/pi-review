@@ -313,19 +313,28 @@ test("bottom bar respects a settings lock", async t => {
 	assert.ok(!existsSync(path));
 });
 
-test("Bash only requires opt-in, persists, and turns off without another prompt", async t => {
-	const { path, run, ui, read, screens } = setup(t);
-	const bash = [..."bash", enter];
-	await run(bash, [esc]);
-	assert.ok(!existsSync(path));
-	assert.match(screens.at(-1)!, /→ Bash only\s+Off/);
-	ui.select = async (_title, options) => options[1];
-	await run(bash, [esc]);
-	assert.equal(read().bashOnly, true);
-	assert.match(screens.at(-1)!, /→ Bash only\s+On/);
-	ui.select = async () => undefined;
-	await run(bash, [esc]);
-	assert.equal(read().bashOnly, false);
+test("legacy bashOnly accepts and discards booleans without relaxing validation", () => {
+	assert.ok(!Object.hasOwn(defaults, "bashOnly"));
+	for (const bashOnly of [true, false]) {
+		assert.deepEqual(parseSettings(JSON.stringify({ bashOnly, fullRounds: 5 })), { ...defaults, fullRounds: 5 });
+	}
+	for (const bashOnly of ["true", 0, null, {}, []]) {
+		assert.throws(() => parseSettings(JSON.stringify({ bashOnly })), /Legacy bashOnly must be a boolean/);
+	}
+	assert.throws(() => parseSettings('{"bashOnly":true,"tools":["bash"]}'), /Invalid review.json/);
+});
+
+test("the settings menu omits Bash only and leaves legacy files alone until saved", async t => {
+	const { path, run, read, screens, errors } = setup(t);
+	const original = '{"bashOnly":true,"fullRounds":5}\n';
+	writeFileSync(path, original);
+	assert.deepEqual(read(), { ...defaults, fullRounds: 5 });
+	await run([esc]);
+	assert.doesNotMatch(screens.at(-1)!, /Bash only/i);
+	assert.equal(readFileSync(path, "utf8"), original);
+	await run([..."rounds", enter], [backspace, "6", enter], [esc]);
+	assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { ...defaults, fullRounds: 6 });
+	assert.deepEqual(errors, []);
 });
 
 test("after-task display modes persist, cancel and reset independently of the saved review viewer", async t => {

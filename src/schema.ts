@@ -84,7 +84,6 @@ export const settingsSchema = Type.Object({
 		short: Type.Boolean(), round: Type.Boolean(), elapsed: Type.Boolean(), findings: Type.Boolean(),
 		result: Type.Boolean(), runs: Type.Boolean(), total: Type.Boolean(),
 	}), strict)),
-	bashOnly: Type.Optional(Type.Boolean()),
 	model: Type.Optional(Type.String({ pattern: "^[^/\\s]+/\\S+$" })),
 	fallbackModel: Type.Optional(Type.String({ pattern: "^[^/\\s]+/\\S+$" })),
 	thinking: Type.Optional(StringEnum(thinkingLevels)),
@@ -93,4 +92,4 @@ export const settingsSchema = Type.Object({
 	mediumLimit: Type.Integer({ minimum: 0, maximum: 100 }),
 }, strict);
 export type Settings = Static<typeof settingsSchema>;
-export const defaults: Settings = { fullRounds: 9, mediumLimit: 2, taskSummary: "compact", bashOnly: false };
+export const defaults: Settings = { fullRounds: 9, mediumLimit: 2, taskSummary: "compact" };

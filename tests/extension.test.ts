@@ -106,7 +106,7 @@ test("/pi-review and /review settings retain the raw editor in RPC mode", async 
 	} };
 	await commands["pi-review"].handler("", ctx);
 	await commands.review.handler("settings", ctx);
-	assert.deepEqual(JSON.parse(edits[0]), { fullRounds: 9, mediumLimit: 2, taskSummary: "compact", bashOnly: false });
+	assert.deepEqual(JSON.parse(edits[0]), { fullRounds: 9, mediumLimit: 2, taskSummary: "compact" });
 	assert.equal(JSON.parse(edits[1]).thinking, "low");
 	assert.equal(readFileSync(join(agentDir, "review.json"), "utf8"), edits[1]);
 	assert.deepEqual(notices, [`Saved ${join(agentDir, "review.json")}`]);
@@ -569,7 +569,8 @@ async function bashSession(t: TestContext) {
 	const settingsManager = SettingsManager.inMemory({ packages: [] });
 	const resourceLoader = new DefaultResourceLoader({
 		cwd, agentDir: cwd, settingsManager, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-		extensionFactories: [extension, pi => {
+		additionalExtensionPaths: [fileURLToPath(new URL("../src/index.ts", import.meta.url))],
+		extensionFactories: [pi => {
 			pi.on("tool_call", async event => {
 				if (!isToolCallEventType("bash", event)) return;
 				commands.push(event.input);
@@ -604,104 +605,91 @@ async function bashSession(t: TestContext) {
 	return { cwd, tree, git, session, commands, answers, transcripts, run, reaches, usage: message.usage, model };
 }
 
-test("Bash fallback requires its own successful inspection through Pi", async t => {
+const finishReview = (count = 0) => [call("finish_review", { count, summary: "Checked code", limits: [] })];
+const reviewDiff = [call("git", { operation: "diff" })];
+
+test("fallback retains Bash but must inspect the pinned diff again", async t => {
 	const { cwd, session, commands, answers, transcripts, run, model } = await bashSession(t);
 	const backup = session.extensionRunner.getModelRegistry().getAll().find(m => m.provider !== model.provider)!;
 	const fallbackModel = `${backup.provider}/${backup.id}`;
 	writeFileSync(join(cwd, "review.json"), JSON.stringify({ bashOnly: true, fallbackModel }));
-	const report = [{ type: "text" as const, text: JSON.stringify({ summary: "Reviewed code", limits: [], findings: [] }) }];
 	const inspect = [call("bash", { command: "git log -1" })];
-	answers.push(inspect, "You have hit your ChatGPT usage limit", report, inspect, report);
+	answers.push([...inspect, ...reviewDiff], "You have hit your ChatGPT usage limit", inspect, finishReview(), reviewDiff, finishReview());
 	const result = await run();
 	assert.equal(result.details.outcome, "clean", result.details.summary);
 	assert.equal(result.details.model, fallbackModel);
 	assert.equal(commands.length, 2);
 	assert.equal(transcripts[2].messages.length, 1);
-	assert.match(JSON.stringify(transcripts[3].messages.at(-1)), /If no Bash command succeeded/);
+	assert.match(JSON.stringify(transcripts[4].messages.at(-1)), /Missing complete git diff/);
 });
 
-test("Bash only lets the reviewer fetch pinned changes without injected diffs and retains Pi hooks", async t => {
-	const { cwd, tree, git, session, commands, answers, transcripts, run, reaches } = await bashSession(t);
-	assert.deepEqual(reaches({}), []);
-	writeFileSync(join(cwd, "review.json"), '{"bashOnly":true}');
+test("default Bash retains Pi hooks and cannot replace pinned diff pages", async t => {
+	const { tree, git, commands, answers, transcripts, run, reaches } = await bashSession(t);
 	assert.deepEqual(reaches({}), ["bash"]);
 	writeFileSync(join(tree, "code"), "x".repeat(18000) + "last page\n");
 	git("-C", tree, "commit", "-qam", "long patch");
 	writeFileSync(join(tree, "code"), "uncommitted");
 	const finding = { severity: "high", title: "Broken", evidence: "Missing type", file: "code", line: 1 };
-	const report = (findings: object[]) => [{ type: "text" as const, text: JSON.stringify({ summary: "Checked types", limits: [], findings }) }];
-	const base = git("rev-parse", "main").toString().trim();
-	const head = git("-C", tree, "rev-parse", "HEAD").toString().trim();
-	answers.push([call("bash", { command: `git diff --name-only ${base} ${head}` })],
-		[call("bash", { command: `git diff ${base} ${head} -- code | tail -c 100` })],
-		[call("git", { operation: "diff" }), call("bash", { command: "echo forbidden" }),
-		call("bash", { command: "head types.d.ts" }), call("bash", { command: "printf '%20000s' x; exit 7" })],
-		report([finding, { ...finding, file: "../code" }]), report([finding]));
+	answers.push([call("bash", { command: "git diff main HEAD -- code | tail -c 100" }),
+		call("bash", { command: "echo forbidden" }), call("bash", { command: "head types.d.ts" }),
+		call("bash", { command: "printf '%20000s' x; exit 7" }), ...reviewDiff],
+		finishReview(), [call("git", { operation: "diff", page: 2 }), call("log_an_issue", finding)], finishReview(1));
 	const bash = await run();
 	assert.equal(bash.details.outcome, "changes_required", bash.details.summary);
 	assert.deepEqual(bash.details.findings, [{ ...finding, id: "R1-F1" }]);
-	assert.deepEqual(commands.map(c => c.timeout), [15, 15, 15, 15, 15]);
-	const context = transcripts.at(-2)!;
-	assert.deepEqual(context.tools?.map(tool => tool.name), ["bash"]);
-	assert.doesNotMatch(context.systemPrompt!, /finish_review|log_an_issue|No shell/);
-	assert.match(context.systemPrompt!, /git diff --stat/);
-	assert.match(context.systemPrompt!, /split.*by path or line range/);
-	assert.match(context.systemPrompt!, /separate Bash calls from contextual reads/);
-	assert.match(context.systemPrompt!, /Recover truncated output.*or report.*in limits/);
-	assert.equal(transcripts[0].messages.length, 1);
-	const users = context.messages.filter(m => m.role === "user");
-	assert.equal(users.length, 1);
-	assert.deepEqual(JSON.parse(String(users[0].content)), { cwd: tree, target: "main", scope: "full", base, head, requirements: "", previous: [] });
+	assert.deepEqual(commands.map(c => c.timeout), [15, 15, 15, 15]);
+	const context = transcripts.at(-1)!;
+	assert.deepEqual(context.tools?.map(tool => tool.name), ["read_file", "grep", "find", "ls", "git", "log_an_issue", "finish_review", "bash", "codemode"]);
+	assert.match(context.systemPrompt!, /Bash starts in the live worktree/);
 	assert.doesNotMatch(JSON.stringify(context.messages), /uncommitted/);
-	const shellResults = context.messages.filter(m => m.role === "toolResult");
-	assert.deepEqual(shellResults.map(m => m.isError), [false, false, true, true, false, true]);
-	assert.match(JSON.stringify(shellResults[0]), /code/);
-	assert.match(JSON.stringify(shellResults[1]), /last page/);
-	assert.match(JSON.stringify(shellResults[5]), /Truncated.*code 7/);
-	assert.ok(JSON.stringify(shellResults[5]).length < 17000);
-	assert.match(JSON.stringify(shellResults), /Blocked by hook.*live dependency/);
-
-	session.setActiveToolsByName(["review"]);
-	await assert.rejects(run(), /requires an enabled Bash tool/);
+	const results = context.messages.filter(m => m.role === "toolResult");
+	assert.deepEqual(results.map(m => m.isError), [false, true, false, true, false, true, false, false]);
+	assert.match(JSON.stringify(results[0]), /last page/);
+	assert.match(JSON.stringify(results[1]), /Blocked by hook/);
+	assert.match(JSON.stringify(results[2]), /live dependency/);
+	assert.match(JSON.stringify(results[3]), /Truncated.*code 7/);
+	assert.ok(JSON.stringify(results[3]).length < 17000);
+	assert.match(JSON.stringify(results[5]), /Missing complete git diff/);
+	assert.match(JSON.stringify(results[6]), /last page/);
 });
 
-test("Bash only cannot report clean without a successful command and can disclose a blocker", async t => {
-	const { cwd, answers, run, transcripts } = await bashSession(t);
-	writeFileSync(join(cwd, "review.json"), '{"bashOnly":true}');
-	const report = (limits: string[]) => [{ type: "text" as const, text: JSON.stringify({
-		summary: "Could not inspect changes", findings: [], limits, blocked: !!limits.length,
-	}) }];
-	answers.push([call("bash", { command: "echo forbidden" })], report([]), report(["Blocked by hook"]));
+test("Codemode batches pinned reads and hooked Bash but cannot consume diffs or submit reports", async t => {
+	const { tree, commands, answers, transcripts, run } = await bashSession(t);
+	writeFileSync(join(tree, "code"), "uncommitted");
+	const script = (code: string) => call("codemode", { code });
+	answers.push([script(`const [file, dep] = await Promise.all([tools.read_file({path:"code"}), tools.bash({command:"head types.d.ts"})]);
+			text(file); return dep;`),
+		script('return tools.bash({command:"echo forbidden"})'),
+		script('return tools.read_file({path:"code",start:0})'),
+		script('return ALL_TOOLS.map(t => t.name)'),
+		script('return "x".repeat(20000)'),
+		script('for (let i = 0; i < 17; i++) await tools.ls({});')],
+		finishReview(), reviewDiff, finishReview());
 	const result = await run();
-	assert.equal(result.details.outcome, "incomplete", result.details.summary);
-	assert.equal(result.details.blocked, true);
-	assert.deepEqual(result.details.limits, ["Blocked by hook"]);
-	assert.match(JSON.stringify(transcripts[2].messages.at(-1)), /bash/i);
+	assert.equal(result.details.outcome, "clean", result.details.summary);
+	const results = transcripts.at(-1)!.messages.filter(m => m.role === "toolResult");
+	assert.match(JSON.stringify(results[0]), /lines.*live dependency/);
+	assert.doesNotMatch(JSON.stringify(results[0]), /uncommitted/);
+	assert.match(JSON.stringify(results[1]), /Blocked by hook/);
+	assert.equal(commands.length, 2);
+	assert.equal(results[2].isError, true);
+	assert.match(JSON.stringify(results[3]), /read_file.*grep.*find.*ls.*bash/);
+	assert.doesNotMatch(JSON.stringify(results[3]), /git|finish_review|log_an_issue/);
+	assert.match(JSON.stringify(results[4]), /Truncated/);
+	assert.ok(JSON.stringify(results[4]).length < 17000);
+	assert.match(JSON.stringify(results[5]), /at most 16/);
+	assert.match(JSON.stringify(results[6]), /Missing complete git diff/);
 });
 
-test("Bash only preserves partial findings and correction turns at the context and turn limits", async t => {
-	const { cwd, answers, run, transcripts, commands, usage, model } = await bashSession(t);
-	writeFileSync(join(cwd, "review.json"), '{"bashOnly":true}');
-	const finding = { severity: "low", title: "Broken", evidence: "Missing type" };
-	const report = [{ type: "text" as const, text: JSON.stringify({ summary: "Checked types", findings: [finding], limits: [] }) }];
-	const inspect = [call("bash", { command: "git diff --stat main HEAD" })];
-	answers.push(inspect, ...Array(53).fill([call("bash", { command: "echo forbidden" })]),
-		...Array(5).fill([{ type: "text", text: "invalid" }]), report);
-	const partial = await run();
-	assert.equal(partial.details.blocked, true);
-	assert.match(partial.details.limits[0], /turn limit/);
-	assert.equal(partial.details.findings.length, 1);
-	assert.equal(commands.length, 53);
-	assert.match(JSON.stringify(transcripts[54].messages.at(-1)), /Submit the JSON report/);
-	assert.match(JSON.stringify(transcripts[59].messages.at(-1)), /valid review JSON/);
-
-	usage.totalTokens = model.contextWindow - 1000;
-	answers.push(inspect, report);
-	const limited = await run();
-	assert.equal(limited.details.blocked, true);
-	assert.match(limited.details.limits[0], /context limit/);
-	assert.equal(commands.length, 53);
-	assert.doesNotMatch(JSON.stringify(transcripts.at(-1)!.messages), /diff --git/);
+test("without Pi Bash, reviewer and scripts retain pinned reads but cannot call Bash", async t => {
+	const { session, answers, transcripts, commands, run } = await bashSession(t);
+	session.setActiveToolsByName(["review"]);
+	answers.push([call("codemode", { code: 'return "bash" in tools' }), ...reviewDiff], finishReview());
+	const result = await run();
+	assert.equal(result.details.outcome, "clean", result.details.summary);
+	assert.ok(!transcripts[0].tools!.some(t => t.name === "bash"));
+	assert.match(JSON.stringify(transcripts[1].messages.filter(m => m.role === "toolResult")[0].content), /false/);
+	assert.equal(commands.length, 0);
 });
 
 test("clickable status follows live tool and command reviews, including retries and cycle resets", async t => {
@@ -1145,7 +1133,7 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	assert.match(stripTerminalSequences(notices[1]), /\[review history\].*R1-F1.*pi --session/s);
 	const expanded = tools.review.renderResult(res, { expanded: true }, theme, renderContext);
 	assert.ok(expanded.render(100).join("").includes(`pi --session ${id}`));
-	assert.deepEqual(transcripts[0].tools?.map(t => t.name), ["read_file", "grep", "find", "ls", "git", "log_an_issue", "finish_review"]);
+	assert.deepEqual(transcripts[0].tools?.map(t => t.name), ["read_file", "grep", "find", "ls", "git", "log_an_issue", "finish_review", "codemode"]);
 	assert.deepEqual(res.details.limits, []);
 	assert.match(JSON.stringify(transcripts[1].messages.at(-1)), /code:1:feature text/);
 	const component = tools.review.renderResult(res, { expanded: false }, theme, renderContext);
