@@ -4,7 +4,7 @@ import { DynamicBorder, ExtensionInputComponent, getSelectListTheme, getSettings
 import { Container, SelectList, SettingsList, Spacer, Text, truncateToWidth, type KeybindingsManager, type SelectItem } from "@earendil-works/pi-tui";
 import { Value } from "typebox/value";
 import { editBottomBar } from "./bottom-bar.ts";
-import { reviewCard, type ReviewDisplay } from "./card.ts";
+import { reviewCard } from "./card.ts";
 import { worktree } from "./git.ts";
 import { atomic, history, plain, reportPath } from "./history.ts";
 import { validateLaunchCommand } from "./launch.ts";
@@ -195,26 +195,18 @@ async function showSummary(ctx: ExtensionContext) {
 	if (existsSync(join(dir, ".lock"))) return ctx.ui.notify("Review in progress or stale lock. Try again when the review finishes.", "warning");
 	if (!run) return ctx.ui.notify("No reviews in this worktree. Run /review first.");
 
-	await showReview(ctx, { result: { ...run, report: reportPath(dir) }, durationMs: run.durationMs });
-}
-
-export async function showReview(ctx: ExtensionContext, view: { result: ReviewDisplay; durationMs?: number; cwd?: string }, overlay = false) {
 	await ctx.ui.custom<void>((tui, theme, keys, done) => {
-		let cached: { result: ReviewDisplay; card: ReturnType<typeof reviewCard> } | undefined;
+		const card = reviewCard({ ...run, report: reportPath(dir) }, theme, {
+			expanded: true, saved: true, outputPad: 1, key: "", durationMs: run.durationMs,
+		});
 		const back = `${keys.getKeys("tui.select.cancel").join("/")} to go back`;
 		let top = 0;
 		const page = () => Math.max(1, tui.terminal.rows - 6);
 		return {
 			capturesViewportInput: true,
-			invalidate: () => { cached = undefined; },
+			invalidate: () => card.invalidate(),
 			render(width) {
-				const { result, cwd, durationMs } = view;
-				if (cached?.result !== result) {
-					cached = { result, card: reviewCard(result, theme, {
-						expanded: true, saved: result.status !== "running", outputPad: 1, key: "", durationMs, cwd,
-					}) };
-				}
-				const lines = cached.card.render(width);
+				const lines = card.render(width);
 				const height = page();
 				top = Math.max(0, Math.min(top, lines.length - height));
 				const hint = lines.length > height ? `${top + 1}–${top + height}/${lines.length} · ↑↓ scroll · ${back}` : back;
@@ -230,7 +222,7 @@ export async function showReview(ctx: ExtensionContext, view: { result: ReviewDi
 				tui.requestRender();
 			},
 		};
-	}, overlay ? { overlay: true, overlayOptions: { width: "96%" } } : { blocked: { kind: "question", message: "Review summary" } });
+	}, { blocked: { kind: "question", message: "Review summary" } });
 }
 
 async function change(ctx: ExtensionContext, key: string, settings: Settings, raw: string): Promise<Settings | undefined> {

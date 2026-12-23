@@ -12,7 +12,7 @@ import type { Result } from "../src/schema.ts";
 import { ReviewStatus } from "../src/status.ts";
 
 // Exercise the pinned Pi layout, footer lifecycle and mouse routing. Only the terminal is virtual.
-test("Pi fullscreen routes clicks on the shared bottom row to the review only", async t => {
+test("Pi fullscreen routes the visible review status to one above-editor overview", async t => {
 	const cwd = mkdtempSync(join(tmpdir(), "pi-review-footer-"));
 	process.env.PI_OFFLINE = "1";
 	process.env.PI_CODING_AGENT_DIR = cwd;
@@ -58,12 +58,24 @@ test("Pi fullscreen routes clicks on the shared bottom row to the review only", 
 	const dock = screen!.children.at(-1);
 	assert.ok(dock instanceof Container && dock.children[0] instanceof FooterComponent);
 	const timer = bottom.indexOf("5s") + 1;
-	assert.match(await click(timer), /Running reviews\s+1\s+Esc  close[\s\S]*#1 .*7 tool calls.*5s/);
+	const reviewText = () => frame().slice(0, -1).join("\n");
+	assert.match(await click(timer), /Running reviews\s+1\b/);
+	assert.equal(screen!.hasOverlay(), false);
 	input!("x");
 	assert.equal(ctx.ui.getEditorText(), "x");
+	const running = frame();
+	const heading = running.findIndex(line => /Running reviews\s+1\b/.test(line));
+	const editor = running.findIndex(line => line.trim() === "x");
+	assert.ok(heading >= 0 && editor > heading, running.join("\n"));
+	assert.equal(running.filter(line => line.includes("Running reviews")).length, 1);
+	const details = running.slice(heading + 1, editor).join("\n");
+	for (const field of [/(?:Round |#)1\b/, /\bfull\b/, /\bRunning\b/, /7 tool calls/, /0 findings/,
+		/\b5s\b/, /\b1234\b/, /\btest\b/, /\bthinking:\s*off\b/]) assert.match(details, field);
+	assert.ok(details.includes(cwd));
 	update({ ...progress, elapsed: "6s", toolCalls: 8 });
-	assert.match(frame().join("\n"), /8 tool calls.*6s/);
-	assert.doesNotMatch(await click(timer + 1), /Running reviews/);
+	assert.match(reviewText(), /8 tool calls/);
+	assert.match(reviewText(), /\b6s\b/);
+	assert.doesNotMatch(await click(bottom.indexOf("findings") + 1), /Running reviews/);
 	update(progress);
 	frame();
 	assert.match(await click(timer), /Running reviews/);
@@ -75,6 +87,7 @@ test("Pi fullscreen routes clicks on the shared bottom row to the review only", 
 	assert.doesNotMatch(await click(2), /7 tool calls/);
 	assert.doesNotMatch(await click(bottom.length), /7 tool calls/);
 	assert.match(await click(11), /7 tool calls/);
+	assert.equal(screen!.hasOverlay(), false);
 	input!("\x1b");
 	await setImmediate();
 	assert.doesNotMatch(frame().join("\n"), /7 tool calls/);
@@ -87,8 +100,8 @@ test("Pi fullscreen routes clicks on the shared bottom row to the review only", 
 	columns--;
 	const compact = bottom.replace("Round 1", "R1");
 	assert.equal(frame().at(-1)!.trim(), compact);
-	assert.doesNotMatch(await click(compact.indexOf("Tasks") + 1), /7 tool calls/);
-	assert.match(await click(compact.indexOf(" Tasks")), /7 tool calls/);
+	assert.doesNotMatch(await click(compact.indexOf("Tasks") + 1), /Running reviews/);
+	assert.match(await click(compact.indexOf(" Tasks")), /Running reviews/);
 	input!("\x1b");
 	await setImmediate();
 	ctx.ui.setStatus("tasks", undefined);
@@ -142,7 +155,11 @@ test("Pi fullscreen routes clicks on the shared bottom row to the review only", 
 		["cancelled", "failed", "muted", "Cancelled"],
 	] as const) {
 		const finish = ++count === 1 ? update : statusBar.start(ctx, cwd);
-		finish({ status, outcome, round: count, scope: "full", model: "test", head: "1234", base: "0123",
+		if (count > 1) {
+			finish({ ...progress, round: count });
+			assert.match(reviewText(), /Running reviews\s+1\b/);
+		}
+		finish({ status, outcome, round: count, scope: "full", model: "finished-model", head: "1234", base: "0123",
 			rereview: false, summary: "", report: "", limits: [], findings: outcome === "changes_required"
 				? [{ id: "F1", title: "Timeout", evidence: "No limit", severity: "high" }] : [] }, 5000);
 		const time = `${count * 5}s`;
@@ -153,13 +170,17 @@ test("Pi fullscreen routes clicks on the shared bottom row to the review only", 
 		assertColor(fg, time);
 		assertColor(fg, runs);
 		assertColor("muted", " · ", 2);
-		assert.doesNotMatch(finished.join("\n"), /Running reviews|Finished reviews/);
-		const total = finished.at(-1)!.indexOf(time) + 1;
-		assert.match(await click(total), new RegExp(`Finished reviews\\s+${count}[\\s\\S]*#${count} .*5s`));
+		assert.doesNotMatch(reviewText(), /Running reviews\s+[1-9]/);
+		const list = reviewText().split(/Finished reviews\s+\d+\b/)[1] ?? "";
+		assert.match(reviewText(), new RegExp(`Finished reviews\\s+${count}\\b`));
+		assert.match(list, new RegExp(`(?:Round |#)${count}\\b`));
+		assert.match(list, /\b5s\b/);
+		assert.match(list, /\bfinished-model\b/);
 		statusBar.configure(ctx, { bottomBar: { short: true, total: false } });
 		const short = { clean: "", changes_required: " · ⚠ 1", incomplete: " · Incomplete", failed: status === "failed" ? "" : " · Cancelled" };
 		assert.equal(frame().at(-1)!.trim(), `Cache 92% \uf4af  ×${count}${short[outcome]} Tasks 2`);
 		assertColor(fg, `×${count}`);
+		assert.match(reviewText(), /Finished reviews/);
 		if (outcome === "clean" || status === "failed") {
 			const bottomBar = { short: true, total: false, runs: false };
 			statusBar.configure(ctx, { bottomBar });
@@ -168,11 +189,29 @@ test("Pi fullscreen routes clicks on the shared bottom row to the review only", 
 			statusBar.configure(ctx, { statusIcon: false, bottomBar });
 			assert.equal(frame().at(-1)!.trim(), "Cache 92% [review] Tasks 2");
 			assertColor(fg, "[review]");
+			assert.doesNotMatch(await click(11), /Finished reviews/);
+			assert.match(await click(18), /Finished reviews/); // Text fallback is clickable too.
 		}
 		statusBar.configure(ctx, {});
 	}
+	await press("\x1b");
+	assert.doesNotMatch(reviewText(), /Finished reviews/);
 	const r: Result = { status: "completed", outcome: "clean", round: 1, scope: "full", model: "test", head: "1234", base: "0123",
 		rereview: false, summary: "", report: "", limits: [], findings: [] };
+	// A phase with no visible fields still updates the open panel, in either direction.
+	statusBar.configure(ctx, { bottomBar: { round: false, elapsed: false, findings: false } });
+	frame();
+	assert.match(await click(11), /Finished reviews/);
+	const next = statusBar.start(ctx, cwd);
+	next(progress);
+	assert.equal(frame().at(-1)!.trim(), "Cache 92% Tasks 2");
+	assert.match(reviewText(), /Running reviews[\s\S]*7 tool calls[\s\S]*Finished reviews/);
+	statusBar.configure(ctx, { bottomBar: { result: false, runs: false, total: false } });
+	next(r, 5000);
+	assert.equal(frame().at(-1)!.trim(), "Cache 92% Tasks 2");
+	assert.match(reviewText(), /Finished reviews\s+6\b/);
+	await press("\x1b");
+	assert.doesNotMatch(reviewText(), /Finished reviews/);
 	const prior = Array.from({ length: 12 }, (_, i) => ({ cwd, result: { ...r, round: i + 1 }, durationMs: 5000 }));
 	statusBar.restore(ctx, prior, {});
 	statusBar.start(ctx, cwd)({ ...r, round: 13 }, 7000);
@@ -181,12 +220,19 @@ test("Pi fullscreen routes clicks on the shared bottom row to the review only", 
 	assert.equal(shortFooter.trim(), "Cache 92% \uf4af  1:07 · ×13 Tasks 2");
 	assertColor("success", "1:07");
 	const shortTime = shortFooter.indexOf("1:07") + 1;
-	assert.match(await click(shortTime), /Finished reviews\s+13\s+↕/);
-	const first = frame().findIndex(line => line.includes("#1 "));
-	assert.ok(first > 0);
-	input!(`\x1b[<65;8;${first + 1}M`);
-	await setImmediate();
-	assert.match(frame()[first], /#2 /);
+	assert.match(await click(shortTime), /Finished reviews\s+13\b/);
+	const newest = /(?:Round |#)13\b/, oldest = /(?:Round |#)1\b/;
+	const initial = reviewText();
+	assert.match(initial, newest);
+	assert.doesNotMatch(initial, oldest);
+	const first = frame().findIndex(line => newest.test(line));
+	const wheel = (direction: 64 | 65) => press(`\x1b[<${direction};8;${first + 1}M`);
+	await wheel(65);
+	assert.notEqual(reviewText(), initial);
+	await wheel(64);
+	assert.equal(reviewText(), initial);
+	for (let i = 0; i < 150 && !oldest.test(reviewText()); i++) await wheel(65);
+	assert.match(reviewText(), oldest);
 	statusBar.configure(ctx, { bottomBar: { result: false, runs: false, total: false } });
 	assert.doesNotMatch(frame().join("\n"), /Finished reviews/);
 	assert.equal(frame().at(-1)!.trim(), "Cache 92% Tasks 2");

@@ -18,16 +18,11 @@ function clock(time: string) {
 }
 
 export function statusLine(theme: Theme, settings: BarSettings, r: BarState,
-	icon?: (color: "warning" | "muted") => string | undefined,
-	onTime?: (text: string) => void) {
+	icon?: (color: "warning" | "muted") => string | undefined) {
 	const bar = { ...defaults, ...settings.bottomBar };
 	const fg = r.status === "running" ? "accent" : r.status === "cancelled" ? "muted" : verdictColor(r);
 	const muted = (s: string) => theme.fg("muted", s);
-	const timer = (value: string) => {
-		const text = bar.short ? clock(value) : value;
-		onTime?.(text);
-		return theme.fg(fg, text);
-	};
+	const timer = (value: string) => theme.fg(fg, bar.short ? clock(value) : value);
 	const findings = (color: "warning" | "muted") => {
 		const image = bar.short && icon?.(color);
 		if (image) return image + theme.fg(color, String(r.count));
