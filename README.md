@@ -22,7 +22,7 @@ Commit the change on a feature branch. Run `/review main` in that worktree, or a
 - `/review recap` opens all rounds from the most recent settled review task in this terminal session, including reviews of other worktrees. Use ←/→ to switch rounds, ↑/↓ or Page Up/Down to scroll, and Esc to close.
 - `/review history` lists attempts, saved Pi sessions and findings for this worktree, newest first.
 - `/pi-review` (also `/review settings`) opens the menu. Choose **Review summary** to read the latest saved attempt in this worktree without starting a review. Scroll with the arrow keys or Page Up/Down and press Escape to return. Settings apply across projects via `review.json` in Pi's agent directory.
-- `/review stop` cancels the current review in this Pi session. A tool call also respects Pi cancellation.
+- `/review stop` cancels the current review in this Pi session, even during Git discovery. A tool call also respects Pi cancellation.
 
 The reviewer starts with the worktree path and pinned review range. No patch is sent up front. Pinned reads exclude staged, unstaged and untracked changes. **Tool reviews can also use live Bash** when Pi permits it; see [Bash and Codemode](#bash-and-codemode). A `clean` review means no findings or coverage limits, not that tests passed. Run tests separately.
 
@@ -129,7 +129,7 @@ Opening a transcript doesn't restart the review loop. Any follow-up uses normal 
 - Any finding means `changes_required` on a completed review. One critical or high, or more than two mediums, requires re-review. Lows never trigger it. Address all findings even if `rereview` is false.
 - Failed, cancelled and transiently interrupted reviews request another pass. A completed review with coverage limits but no findings is `incomplete`.
 - For gaps or skipped diffs, the reviewer must say whether the same tools and files could cover them on retry. Missing source or inaccessible dependencies need intervention: the tool returns `blocked: true` and doesn't request a retry for that gap. A second consecutive partial review on the same HEAD also sets `blocked`. Serious findings can still require re-review after fixes and unblocking. These flags guide the agent; they don't disable manual reviews.
-- The first nine complete rounds cover the full diff. Later rounds review fixes since the last fully assessed head, falling back to the full range on an unchanged head. Partial or failed attempts don't move the baseline. A branch switch, moved target, changed merge base or rewritten head lineage starts a fresh cycle.
+- The first nine complete rounds cover the full diff. Later rounds review fixes since the last fully assessed head, falling back to the full range if the reviewed tree is unchanged, even on a new commit. Partial or failed attempts don't move the baseline. A branch switch, moved target, changed merge base or rewritten head lineage starts a fresh cycle.
 
 Defaults use Pi's current model and thinking level (clamped to supported levels) in a new conversation, **not** the parent transcript. Use `/pi-review` to pin a reviewer without changing your session. The menu groups settings by purpose. Use ↑/↓ or type to filter, then press Enter to open a row. Ctrl+U clears the filter. In fullscreen you can also click a row. Long model IDs and thinking levels use separate lines when needed.
 
@@ -241,7 +241,7 @@ Binary notices (including text marked `-diff`), submodule changes and possible e
 
 The reviewer can correct up to five rejected tool calls per pass. A model context overflow, missing completion call or 60-turn limit fails the pass. Reads and searches have size limits. Results are model judgments, not proof of full coverage.
 
-`$(git rev-parse --absolute-git-dir)/pi-review/` contains private `history.json` and the current cycle's generated `comment.md`. Confirmed findings are checkpointed before the next request. Inspect the final report for sensitive content before sharing. Nothing is posted automatically. The `.lock` directory excludes concurrent writers, including across Pi sessions. After a crash, verify no review is running before manually removing a stale lock. History is authoritative; a report after a crash or write failure may be stale.
+`$(git rev-parse --absolute-git-dir)/pi-review/` contains private `history.json` and the current cycle's generated `comment.md`. Confirmed findings are checkpointed before the next request. Inspect the final report for sensitive content before sharing. Nothing is posted automatically. The `.lock` directory excludes concurrent writers, including across Pi sessions. After a crash, verify no review is running before manually removing a stale lock. History is authoritative; a report after a crash or write failure may be stale. If the initial report cannot be written, the review does not start or consume an attempt. If the final report cannot be written, the attempt keeps its findings and reports the error without advancing the policy round.
 
 ## Share a review on GitHub
 

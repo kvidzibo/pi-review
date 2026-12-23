@@ -71,6 +71,7 @@ export const legacyValidation = Type.Array(Type.Object({
 }, strict), { maxItems: 64 });
 
 export interface Run extends Omit<Result, "report"> {
+	reportFailed?: boolean;
 	interruptedFindings?: Result["findings"];
 	branch: string;
 	target: string;

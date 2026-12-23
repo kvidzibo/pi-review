@@ -7,6 +7,7 @@ import { result, legacyValidation, type Result, type Run } from "./schema.ts";
 
 const { report: _report, ...fields } = result.properties;
 const historySchema = Type.Object({ version: Type.Literal(1), runs: Type.Array(Type.Object({
+	reportFailed: Type.Optional(Type.Boolean()),
 	...fields, interruptedFindings: Type.Optional(fields.findings), branch: Type.String(), target: Type.String(), tip: Type.String(), cycle: Type.Integer(),
 	requirements: Type.String(), validation: Type.Optional(legacyValidation),
 	mergeBase: Type.String(), partial: Type.Boolean(), durationMs: Type.Number(), thinking: Type.String(),

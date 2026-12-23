@@ -201,7 +201,7 @@ async function showSummary(ctx: ExtensionContext) {
 	if (!run) return ctx.ui.notify("No reviews in this worktree. Run /review first.");
 
 	await ctx.ui.custom<void>((tui, theme, keys, done) => {
-		const card = reviewCard({ ...run, round: runs.length, report: reportPath(dir) }, theme, {
+		const card = reviewCard({ ...run, round: runs.length, report: run.reportFailed ? "" : reportPath(dir) }, theme, {
 			expanded: true, saved: true, outputPad: 1, key: "", durationMs: run.durationMs,
 		});
 		const back = `${keys.getKeys("tui.select.cancel").join("/")} to go back`;

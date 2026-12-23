@@ -38,12 +38,14 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 		// Older runs could record coverage limits without setting partial.
 		const completed = prior.filter(r => r.status === "completed" && !r.partial && !r.limits.length);
 		const round = completed.length + 1;
-		const previous = completed.at(-1);
-		const small = previous && round > settings.fullRounds && previous.head !== head;
+		const previous = round > settings.fullRounds ? completed.at(-1) : undefined;
+		// A new commit can still have the last reviewed tree. Only narrow a nonempty fix diff.
+		const trees = [`${mergeBase}^{tree}`, `${head}^{tree}`];
+		if (previous) trees.push(`${previous.head}^{tree}`);
+		const [fullTree, headTree, previousTree] = (await git(cwd, ["rev-parse", ...trees])).trim().split("\n");
+		const small = previous && previousTree !== headTree;
 		const base = small ? previous.head : mergeBase;
-		// Reject empty ranges before recording a run. The worker alone discovers paths and tracks coverage.
-		const [before, after] = (await git(cwd, ["rev-parse", `${base}^{tree}`, `${head}^{tree}`])).trim().split("\n");
-		if (before === after) throw new Error("No committed changes in the selected range.");
+		if (!small && fullTree === headTree) throw new Error("No committed changes in the selected range.");
 		signal.throwIfAborted();
 		const run: Run = {
 			branch: name, target, tip, mergeBase, base, head, round, cycle, scope: small ? "fix" : "full", model, thinking: settings.thinking ?? "off",
@@ -53,10 +55,15 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 		};
 		const start = Date.now();
 		runs.push(run);
-		save(dir, runs);
+		// Don't consume an attempt if we can't create its initial report.
 		writeReport(dir, runs);
+		save(dir, runs);
 		progress?.(run, attempt);
 		let recordFailure: ((message: string) => void) | undefined;
+		const noteFailure = (message: string) => {
+			try { recordFailure?.(message); }
+			catch { run.limits.push("Could not save the final error in the review session."); }
+		};
 		try {
 			const report = await reviewer({ cwd, run, signal, previous: prior.flatMap(r => r.findings),
 				restart(model, thinking, reason) {
@@ -95,13 +102,21 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 		} catch (error) {
 			run.status = signal.aborted ? "cancelled" : "failed";
 			run.summary = signal.aborted ? "Review cancelled." : `Review failed: ${error instanceof Error ? error.message : String(error)}`;
-			try { recordFailure?.(run.summary); }
-			catch { run.limits.push("Could not save the final error in the review session."); }
+			noteFailure(run.summary);
 		}
 		run.durationMs = Date.now() - start;
 		decide(run, settings);
+		let report = "";
+		try { report = writeReport(dir, runs); }
+		catch (error) {
+			run.reportFailed = true;
+			if (run.status === "completed") run.status = "failed";
+			const message = `Could not write review report: ${error instanceof Error ? error.message : String(error)}`;
+			run.summary = `${message}\n${run.summary}`;
+			noteFailure(message);
+			decide(run, settings);
+		}
 		save(dir, runs);
-		const report = writeReport(dir, runs);
 		return { round, base, head, scope: run.scope, model: run.model, ...(run.fallback && { fallback: run.fallback }),
 			status: run.status, outcome: run.outcome, rereview: run.rereview,
 			summary: run.summary, limits: run.limits, findings: run.findings, report, ...(run.blocked && { blocked: true }), ...(run.sessionId && { sessionId: run.sessionId }) };
