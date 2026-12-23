@@ -67,9 +67,18 @@ Once a review starts in Pi’s terminal, its status appears alongside other exte
 
 In fullscreen mode with Pi’s built-in footer, click the review status to see the reviewed worktree, live progress, findings, file locations and evidence. The view follows that attempt through completion. Use ↑/↓ or Page Up/Down to scroll and Esc to close it. Custom footers control how they display extension statuses and handle clicks. Without mouse support, use `/pi-review` → **Review summary** in the reviewed worktree for the latest saved attempt.
 
-When the shared status line would overflow, Pi’s built-in footer shows `R2` instead of `Round 2` during a review.
+Open **/pi-review → Bottom bar** to choose the fields. Use ↑/↓ and Space or Enter, or click a row in fullscreen. Each toggle saves immediately and updates the sample previews and current status. Esc returns to settings. Turn off all three fields in a section to hide the review status for that phase.
 
-The Nerd Fonts code-review bubble (U+F4AF) follows the review state: accent while running, success for clean, warning for findings or incomplete reviews, error for failures and muted for cancellations. Set `"statusIcon": false` in `review.json` to use `[review]` starting with the next review.
+| Phase | Fields | Full (default) | Short format |
+| --- | --- | --- | --- |
+| During review | Round, elapsed time, finding count | `Round 2 · 45s · 3 findings` | `R2 · 45s · ⚠ 3` |
+| After review | Result, run count, total time | `✔ Clean · 3 runs · 2m 15s` | `✔ · ×3 · 2:15` |
+
+**Short format** applies to both phases without changing field visibility. A completed review with findings shows the count as its result. Even in full format, Pi’s built-in footer shortens `Round 2` to `R2` when the shared line would overflow.
+
+In `review.json`, the optional `bottomBar` object accepts `short` (default `false`) and `round`, `elapsed`, `findings`, `result`, `runs`, `total` (default `true`). For example, `"bottomBar": { "short": true, "runs": false }` hides the run count and shortens the other fields.
+
+The Nerd Fonts code-review bubble (U+F4AF) follows the review state: accent while running, success for clean, warning for findings or incomplete reviews, error for failures and muted for cancellations. Set `"statusIcon": false` in `review.json` to use `[review]` instead.
 
 #### Larger icons in Kitty
 

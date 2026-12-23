@@ -114,7 +114,8 @@ test("/pi-review and /review settings retain the raw editor in RPC mode", async 
 
 test("settings are strict, optional, and cannot inject custom tools", () => {
 	assert.equal(parseSettings('{"model":"test/reviewer","thinking":"high"}').fullRounds, 9);
-	for (const bad of [{ model: "oops" }, { bashOnly: "true" }, { tools: ["bash"] }, { mediumLimit: -1 }, { thinking: "oops" }, { taskSummary: "always" }]) {
+	for (const bad of [{ model: "oops" }, { bashOnly: "true" }, { tools: ["bash"] }, { mediumLimit: -1 }, { thinking: "oops" }, { taskSummary: "always" },
+		{ bottomBar: false }, { bottomBar: { short: 1 } }, { bottomBar: { unknown: true } }]) {
 		assert.throws(() => parseSettings(JSON.stringify(bad)));
 	}
 });
@@ -598,6 +599,10 @@ test("clickable status follows live tool and command reviews, including retries 
 	answers.push(diff, finish());
 	await command.handler("", ctx);
 	assert.match(line(), /^New \[review\] ✔ Clean · 1 run · /);
+	writeFileSync(join(cwd, "review.json"), JSON.stringify({ bottomBar: { short: true, total: false } }));
+	answers.push(diff, finish());
+	await command.handler("", ctx);
+	assert.equal(line(), "New \uf4af  ✔ · ×2 Tasks 2");
 	assert.match(screen(), /✓ Clean · Round 2/); // An open view stays pinned to the clicked attempt.
 });
 

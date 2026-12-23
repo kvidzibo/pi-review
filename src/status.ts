@@ -1,6 +1,7 @@
-import { FooterComponent, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
+import { FooterComponent, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Container, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
-import { duration, findingCount, verdictColor, verdictLabel, type ReviewDisplay } from "./card.ts";
+import { statusLine, type BarSettings } from "./bottom-bar.ts";
+import type { ReviewDisplay } from "./card.ts";
 import { plain } from "./history.ts";
 import { showReview } from "./settings.ts";
 
@@ -10,23 +11,6 @@ interface Attempt {
 	durationMs?: number;
 	runs: number;
 	priorMs: number;
-	icon: boolean;
-}
-
-function statusLine(item: Attempt, theme: Theme) {
-	const { result: r, runs, priorMs, durationMs, icon } = item;
-	const fg = r.status === "running" ? "accent" : r.status === "cancelled" ? "muted" : verdictColor(r);
-	// The bubble draws into the first space. Style it with the icon so Pi's
-	// footer doesn't collapse it with the separator before the label.
-	const mark = theme.fg(fg, icon ? "\uf4af " : "[review]");
-	const muted = (s: string) => theme.fg("muted", s);
-	const fields = r.status === "running"
-		? [theme.fg(fg, `Round ${r.round}`), muted(r.elapsed), theme.fg(r.count ? "warning" : "muted", findingCount(r.count))]
-		: [r.status === "completed" && r.outcome === "changes_required"
-			? theme.fg(fg, findingCount(r.findings.length))
-			: theme.style(verdictLabel(r, "✔", "✖"), { fg, bold: true }),
-			theme.fg("text", `${runs} run${runs === 1 ? "" : "s"}`), muted(duration(priorMs + (durationMs ?? 0)))];
-	return mark + " " + fields.join(muted(" · "));
 }
 
 // Keep one row across worktrees. A click follows the displayed attempt through completion,
@@ -37,13 +21,26 @@ export class ReviewStatus {
 	private mounted = false;
 	private current?: Attempt;
 	private text = "";
+	private settings: BarSettings = {};
 
-	start(ctx: ExtensionContext, cwd: string, prior: { durationMs: number }[], icon: boolean) {
+	configure(ctx: ExtensionContext, settings: BarSettings) {
+		this.settings = settings;
+		this.publish(ctx);
+	}
+
+	// Manual /review uses a separate placeholder until Git setup provides a round.
+	starting(line: string) {
+		const bar = this.settings.bottomBar;
+		if (bar?.elapsed !== false) return line;
+		return bar.round === false && bar.findings === false ? undefined : "Starting review";
+	}
+
+	start(ctx: ExtensionContext, cwd: string, prior: { durationMs: number }[]) {
 		const runs = prior.length + 1;
 		const priorMs = prior.reduce((sum, r) => sum + r.durationMs, 0);
 		let item: Attempt;
 		return (result: ReviewDisplay, durationMs?: number) => {
-			item ??= { cwd, runs, priorMs, icon, result };
+			item ??= { cwd, runs, priorMs, result };
 			item.result = result;
 			item.durationMs = durationMs;
 			if (result.status === "running") this.active.add(item);
@@ -53,14 +50,17 @@ export class ReviewStatus {
 			}
 			this.current = [...this.active].at(-1) ?? this.latest;
 			this.publish(ctx);
-			if (!this.mounted) this.mount(ctx);
 		};
 	}
 
 	private publish(ctx: ExtensionContext) {
 		if (!this.current) return;
-		this.text = statusLine(this.current, ctx.ui.theme);
-		ctx.ui.setStatus("pi-review", this.text);
+		const { result, runs, priorMs, durationMs } = this.current;
+		this.text = statusLine(ctx.ui.theme, this.settings, result.status === "running" ? result : {
+			status: result.status, outcome: result.outcome, count: result.findings.length, runs, total: priorMs + (durationMs ?? 0),
+		});
+		ctx.ui.setStatus("pi-review", this.text || undefined);
+		if (this.text && !this.mounted) this.mount(ctx);
 	}
 
 	private mount(ctx: ExtensionContext) {
@@ -88,7 +88,7 @@ export class ReviewStatus {
 			render: width => {
 				// Measure the full label even when the previous frame was compact.
 				text = this.text;
-				shown = this.current;
+				shown = text ? this.current : undefined;
 				if (shown?.result.status === "running") {
 					const statuses = data.getExtensionStatuses();
 					let needed = visibleWidth(text);

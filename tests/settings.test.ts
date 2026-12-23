@@ -200,6 +200,35 @@ test("a concurrent writer owns the settings lock until its save completes", asyn
 	assert.ok(existsSync(`${path}.lock`));
 });
 
+test("bottom bar previews, saves each toggle and restores defaults", async t => {
+	const { path, run, read, errors, screens, ui } = setup(t);
+	writeFileSync(path, '{"statusIcon":false,"fullRounds":4}');
+	const bar = [..."bottom", enter];
+	await run(bar, [" ", down, down, enter, down, down, down, " ", esc], [esc]);
+	assert.deepEqual(read().bottomBar, { short: true, elapsed: false, runs: false });
+	assert.match(screens.at(-1)!, /→ Bottom bar/);
+	const first = screens.find(s => s.includes("Short format"))!;
+	assert.match(first, /During review\s+\[review\] Round 2 · 45s · 3 findings/);
+	assert.match(first, /After review\s+\[review\] ✔ Clean · 3 runs · 2m 15s/);
+	assert.match(screens.at(-2)!, /During review\s+\[review\] R2 · ⚠ 3/);
+	assert.match(screens.at(-2)!, /After review\s+\[review\] ✔ · 2:15/);
+	assert.equal(read().fullRounds, 4);
+	await run(bar, [esc], [esc]);
+	assert.match(screens.at(-2)!, /Elapsed time\s+Off/);
+	ui.select = async (_title, choices) => choices[1];
+	await run([..."reset", enter], [esc]);
+	assert.deepEqual(read(), defaults);
+	assert.deepEqual(errors, []);
+});
+
+test("bottom bar respects a settings lock", async t => {
+	const { path, run, errors } = setup(t);
+	mkdirSync(path + ".lock");
+	await run([..."bottom", enter], [enter]);
+	assert.match(errors[0], /save in progress/);
+	assert.ok(!existsSync(path));
+});
+
 test("Bash only requires opt-in, persists, and turns off without another prompt", async t => {
 	const { path, run, ui, read, screens } = setup(t);
 	const bash = [..."bash", enter];

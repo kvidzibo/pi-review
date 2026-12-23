@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { DynamicBorder, ExtensionInputComponent, getSelectListTheme, getSettingsListTheme, ModelSelectorComponent, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Container, SelectList, SettingsList, Spacer, Text, truncateToWidth, type KeybindingsManager, type SelectItem } from "@earendil-works/pi-tui";
 import { Value } from "typebox/value";
+import { editBottomBar } from "./bottom-bar.ts";
 import { reviewCard, type ReviewDisplay } from "./card.ts";
 import { worktree } from "./git.ts";
 import { atomic, history, plain, reportPath } from "./history.ts";
@@ -11,7 +12,7 @@ import { defaults, settingsSchema, summaryModes, thinkingLevels, type Settings }
 export function parseSettings(raw: string): Settings {
 	const obj = JSON.parse(raw);
 	if (!obj || typeof obj !== "object" || Array.isArray(obj) || !Value.Check(settingsSchema, { ...defaults, ...obj })) {
-		throw new Error("Invalid review.json. Expected optional model (provider/id), thinking, fullRounds (1–100), mediumLimit (0–100), taskSummary (compact, detailed, issues, off), statusIcon (boolean), bashOnly (boolean).");
+		throw new Error("Invalid review.json. Expected optional model (provider/id), thinking, fullRounds (1–100), mediumLimit (0–100), taskSummary (compact, detailed, issues, off), statusIcon (boolean), bottomBar (short, round, elapsed, findings, result, runs, total as booleans), bashOnly (boolean).");
 	}
 	return { ...defaults, ...obj };
 }
@@ -36,6 +37,7 @@ function saveSettings(path: string, original: string | undefined, settings: Sett
 	try {
 		if (rawSettings(path) !== original) throw new Error("review.json changed while editing. Reopen /pi-review to try again.");
 		atomic(path, content);
+		return content;
 	} finally { rmdirSync(lock); }
 }
 
@@ -60,6 +62,7 @@ function menu(ctx: ExtensionContext, settings: Settings, selected: string) {
 		row("mediumLimit", "Medium finding limit", String(mediumLimit), `Require another review for ${mediumLimit + 1}+ medium findings or any high or critical finding.`),
 		row("summary", "Review summary", "latest", "View the latest saved review in this worktree without running another review."),
 		row("taskSummary", "After task", summaryLabels[settings.taskSummary], "Show a terminal-only recap of review rounds after Pi finishes. Issues include limits and failed reviews."),
+		row("bottomBar", "Bottom bar", "Fields & format…", "Choose what appears during a review and after it finishes."),
 		row("bashOnly", "Bash only", settings.bashOnly ? "On" : "Off", "Give the reviewer only Pi’s Bash tool. No sandbox. Requires the review tool, not /review."),
 		row("json", "Edit raw JSON", "review.json", "Open the global review settings in Pi’s editor."),
 		row("reset", "Restore defaults", "confirm…", "Reset all review settings for every project."),
@@ -230,7 +233,7 @@ async function change(ctx: ExtensionContext, key: string, settings: Settings, ra
 		return edited === undefined ? undefined : parseSettings(edited);
 	}
 	if (key === "reset") {
-		const summary = `Use session settings, turn off Bash only, and use ${defaults.fullRounds} full rounds, a limit of ${defaults.mediumLimit} medium findings and compact task summaries.`;
+		const summary = `Use session settings, turn off Bash only, and use ${defaults.fullRounds} full rounds, a limit of ${defaults.mediumLimit} medium findings, compact task summaries and all bottom bar fields in full format.`;
 		const choice = await ctx.ui.select(`Restore review defaults for all projects?\n${summary}`, ["Keep current settings", "Restore defaults"]);
 		return choice === "Restore defaults" ? defaults : undefined;
 	}
@@ -256,7 +259,7 @@ async function change(ctx: ExtensionContext, key: string, settings: Settings, ra
 	}
 }
 
-export async function openSettings(ctx: ExtensionContext, path: string) {
+export async function openSettings(ctx: ExtensionContext, path: string, onSave?: (settings: Settings) => void) {
 	const report = (error: unknown) => ctx.ui.notify(plain(error instanceof Error ? error.message : String(error)), "error");
 	try {
 		let selected = "model";
@@ -270,11 +273,18 @@ export async function openSettings(ctx: ExtensionContext, path: string) {
 			const key = ctx.mode === "tui" && settings ? await menu(ctx, settings, selected) : "json";
 			if (!key) return;
 			selected = key;
-			const next = await change(ctx, key, settings ?? defaults, raw);
-			if (next) {
-				saveSettings(path, original, next);
-				ctx.ui.notify(`Saved ${path}`);
+			let snapshot = original;
+			const save = (next: Settings) => {
+				snapshot = saveSettings(path, snapshot, next);
+				onSave?.(next);
+			};
+			if (key === "bottomBar" && settings) {
+				await editBottomBar(ctx, settings, save);
+			} else {
+				const next = await change(ctx, key, settings ?? defaults, raw);
+				if (next) save(next);
 			}
+			if (snapshot !== original) ctx.ui.notify(`Saved ${path}`);
 			if (ctx.mode !== "tui" || !settings) return;
 		}
 	} catch (error) { report(error); }

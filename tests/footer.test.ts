@@ -7,6 +7,7 @@ import { setImmediate } from "node:timers/promises";
 import { createAgentSessionFromServices, createAgentSessionRuntime, createAgentSessionServices, InteractiveMode,
 	SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { Container, stripTerminalSequences, type Terminal, type TuiAltScreen } from "@earendil-works/pi-tui";
+import { openSettings, readSettings } from "../src/settings.ts";
 import { ReviewStatus } from "../src/status.ts";
 
 // Exercise the pinned Pi layout, footer lifecycle and mouse routing. Only the terminal is virtual.
@@ -36,15 +37,16 @@ test("Pi fullscreen routes clicks on the shared bottom row to the review only", 
 	ctx.ui.setWidget("probe", tui => { screen = tui as TuiAltScreen; return new Container(); }, { placement: "belowEditor" });
 	ctx.ui.setStatus("tasks", "Tasks 2");
 	ctx.ui.setStatus("cache", "Cache  92%"); // Pi collapses adjacent spaces before measuring.
-	const update = new ReviewStatus().start(ctx, cwd, [], true);
+	const statusBar = new ReviewStatus();
+	const update = statusBar.start(ctx, cwd, []);
 	update({ status: "running", round: 1, scope: "full", model: "test",
 		head: "1234", thinking: "off", toolCalls: 7, count: 0, elapsed: "5s" });
 	const frame = () => {
 		screen.renderNow();
 		return screen.getScreenLines().map(stripTerminalSequences);
 	};
-	const click = async (column: number) => {
-		for (const suffix of ["M", "m"]) input(`\x1b[<0;${column};${terminal.rows}${suffix}`);
+	const click = async (column: number, row = terminal.rows) => {
+		for (const suffix of ["M", "m"]) input(`\x1b[<0;${column};${row}${suffix}`);
 		await setImmediate();
 		return frame().join("\n");
 	};
@@ -75,6 +77,33 @@ test("Pi fullscreen routes clicks on the shared bottom row to the review only", 
 	assert.equal(frame().at(-1)!.trim(), compact);
 	columns = 90;
 	assert.equal(frame().at(-1)!.trim(), bottom);
+	// Change the live review from the menu without disturbing neighboring statuses.
+	const path = join(cwd, "review.json");
+	const menu = openSettings(ctx, path, next => statusBar.configure(ctx, next));
+	const press = async (data: string) => { input!(data); await setImmediate(); };
+	for (const key of "bottom\r") await press(key);
+	const row = frame().findIndex(line => line.includes("Short format"));
+	assert.ok(row >= 0, frame().join("\n"));
+	assert.match(await click(6, row + 1), /Short format\s+On/);
+	assert.equal(frame().at(-1)!.trim(), "Cache 92% \uf4af  R1 · 5s · ⚠ 0 Tasks 2");
+	assert.equal(readSettings(path).bottomBar?.short, true);
+	for (let i = 0; i < 3; i++) {
+		await press("\x1b[B");
+		await press(" ");
+	}
+	assert.match(frame().join("\n"), /During review\s+Hidden/);
+	assert.equal(statusBar.starting("Starting review · 1s elapsed"), undefined);
+	assert.equal(frame().at(-1)!.trim(), "Cache 92% Tasks 2");
+	await press("\x1b");
+	await press("\x1b");
+	await menu;
+	assert.doesNotMatch(await click(11), /7 tool calls/);
+	statusBar.configure(ctx, { bottomBar: { short: true, elapsed: false } });
+	assert.equal(statusBar.starting("Starting review · 1s elapsed"), "Starting review");
+	assert.equal(frame().at(-1)!.trim(), "Cache 92% \uf4af  R1 · ⚠ 0 Tasks 2");
+	assert.match(await click(11), /7 tool calls/);
+	await press("\x1b");
+	statusBar.configure(ctx, {});
 	const mark = (fg: "accent" | "success" | "warning" | "error" | "muted") => ctx.ui.theme.fg(fg, "\uf4af ");
 	assert.ok(screen!.getScreenLines().at(-1)!.includes(mark("accent")));
 	for (const [status, outcome, fg, label] of [
@@ -89,5 +118,11 @@ test("Pi fullscreen routes clicks on the shared bottom row to the review only", 
 				? [{ id: "F1", title: "Timeout", evidence: "No limit", severity: "high" }] : [] }, 5000);
 		assert.equal(frame().at(-1)!.trim(), `Cache 92% \uf4af  ${label} · 1 run · 5s Tasks 2`);
 		assert.ok(screen!.getScreenLines().at(-1)!.includes(mark(fg)), label);
+		statusBar.configure(ctx, { bottomBar: { short: true, total: false } });
+		const short = { clean: "✔", changes_required: "⚠ 1", incomplete: "Incomplete", failed: status === "failed" ? "✖" : "✖ Cancelled" };
+		assert.equal(frame().at(-1)!.trim(), `Cache 92% \uf4af  ${short[outcome]} · ×1 Tasks 2`);
+		statusBar.configure(ctx, {});
 	}
+	statusBar.configure(ctx, { bottomBar: { result: false, runs: false, total: false } });
+	assert.equal(frame().at(-1)!.trim(), "Cache 92% Tasks 2");
 });

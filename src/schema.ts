@@ -77,6 +77,10 @@ export const summaryModes = ["compact", "detailed", "issues", "off"] as const;
 export const settingsSchema = Type.Object({
 	taskSummary: StringEnum(summaryModes),
 	statusIcon: Type.Optional(Type.Boolean()),
+	bottomBar: Type.Optional(Type.Partial(Type.Object({
+		short: Type.Boolean(), round: Type.Boolean(), elapsed: Type.Boolean(), findings: Type.Boolean(),
+		result: Type.Boolean(), runs: Type.Boolean(), total: Type.Boolean(),
+	}), strict)),
 	bashOnly: Type.Optional(Type.Boolean()),
 	model: Type.Optional(Type.String({ pattern: "^[^/\\s]+/\\S+$" })),
 	thinking: Type.Optional(StringEnum(thinkingLevels)),
