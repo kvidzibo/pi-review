@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Count review attempts and time per task and worktree in the terminal. Retries and base changes no longer reset the displayed round. Use `/review recap` to inspect all rounds when a long summary is shortened.
+
 - Color the footer icon by review state and use heavier ✔ and ✖ marks. Update both the optional Kitty font and its mapping for larger marks.
 
 - Give the review icon a clear gap, remove the running dot and shorten “Round 2” to “R2” when Pi’s shared footer would overflow.
@@ -16,7 +18,7 @@
 
 - Bundle an optional Pi Review Icons font and Kitty mapping for a larger code-review bubble in the existing footer row.
 
-- Show a clickable review status alongside other extensions in Pi’s footer with live progress, the latest result, attempt count and total cycle time. Click in fullscreen mode to inspect findings without starting another review.
+- Show a clickable review status alongside other extensions in Pi’s footer with live progress, the latest result, attempt count and total review time. Click in fullscreen mode to inspect findings without starting another review.
 
 - Show every round and retry in chronological order in detailed after-task summaries. Group rounds by cycle and target, with each verdict beside its round and all findings and evidence intact.
 

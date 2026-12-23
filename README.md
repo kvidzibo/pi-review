@@ -19,6 +19,7 @@ Commit the change on a feature branch. Run `/review main` in that worktree, or a
 > Review this branch against main. The change should retain logged issues when a job is cancelled. Address confirmed findings and re-review when required.
 
 - `/review [base]` starts a foreground review. The optional base is a local Git revision, not a PR URL. No fetch occurs.
+- `/review recap` opens all rounds from the most recent settled review task in this terminal session, including reviews of other worktrees. Use ←/→ to switch rounds, ↑/↓ or Page Up/Down to scroll, and Esc to close.
 - `/review history` lists attempts, saved Pi sessions and findings for this worktree, newest first.
 - `/pi-review` (also `/review settings`) opens the menu. Choose **Review summary** to read the latest saved attempt in this worktree without starting a review. Scroll with the arrow keys or Page Up/Down and press Escape to return. Settings apply across projects via `review.json` in Pi's agent directory.
 - `/review stop` cancels the current review in this Pi session. A tool call also respects Pi cancellation.
@@ -62,7 +63,7 @@ The reviewer uses Git through Bash to discover and inspect changes between the p
 
 ### Review status
 
-Once a review starts in Pi’s terminal, its status appears alongside other extensions on the bottom line of Pi’s footer. Both the tool and `/review` show the current round, elapsed time and finding count here. When the review finishes, the row shows the latest result, number of attempts (including retries) and total recorded review time for that worktree’s current review cycle. A running review takes priority over a finished one. The row resets on session change or reload.
+Once a review starts in Pi’s terminal, its status appears alongside other extensions on the bottom line of Pi’s footer. Both the tool and `/review` show the current round, elapsed time and finding count here. When the review finishes, the row shows the latest result, number of attempts and total recorded review time. For tool reviews, the footer, cards and recap count each attempt in the current task separately per worktree. Retries and base changes advance the displayed round. After Pi settles, the next task starts at Round 1. Manual `/review` commands still use the worktree’s review cycle. A running review takes priority over a finished one. The row resets on session change or reload.
 
 In fullscreen mode with Pi’s built-in footer, click the review status to see the reviewed worktree, live progress, findings, file locations and evidence. The view follows that attempt through completion. Use ↑/↓ or Page Up/Down to scroll and Esc to close it. Custom footers control how they display extension statuses and handle clicks. Without mouse support, use `/pi-review` → **Review summary** in the reviewed worktree for the latest saved attempt.
 
@@ -87,16 +88,18 @@ Add `globinclude pi-review.conf` to `kitty.conf` if not already present, then re
 
 When Pi uses the review tool, a terminal notification shows one card per worktree once Pi finishes retries and queued follow-ups. Each verdict applies only to its reviewed range. Compact cards lead with the latest verdict. For multiple attempts, the card shows their count and total review time. Earlier reviewer gaps remain unconfirmed unless a later review covers the same pinned base and head without reviewer gaps in the same cycle. Limits repeated on the latest range appear as current limits, not new warnings.
 
-The notification adds nothing to model context and doesn't run another review. Manual `/review` commands don't trigger a second notification.
+When a multi-round recap would overflow the terminal, Pi shows a shorter overview with the latest range and verdict, earlier coverage warnings and a link to `/review recap` for the full evidence. The recap is kept in memory until another review task settles, the session changes or Pi reloads. The notification adds nothing to model context and doesn't run another review. Manual `/review` commands don't trigger a second notification.
 
 Choose **After task** in `/pi-review` or set `taskSummary` in `review.json`:
 
 - `compact` (default): latest summary, up to three finding titles, review history and up to three distinct earlier unconfirmed limits. Across cycles, the history shows pinned ranges and groups identical retries. After a clean full review, it highlights findings not reported again within that cycle. This isn't proof of a fix.
-- `detailed`: every round and retry in chronological order, each with its own verdict, finding count, commit range, scope, model, duration, full summary, coverage limits and all findings with evidence. When round numbers restart, the recap groups rounds by cycle and shows each cycle’s target. If the final review is clean and full, it lists earlier finding IDs from that cycle that weren’t reported again. Only the latest review sets the next step.
+- `detailed`: every round and retry in chronological order, each with its own verdict, finding count, commit range, scope, model, duration, full summary, coverage limits and all findings with evidence. If a new cycle starts, the recap shows each cycle’s target without restarting the displayed round number. If the final review is clean and full, it lists earlier finding IDs from that cycle that weren’t reported again. Only the latest review sets the next step.
 - `issues`: compact summary for worktrees with unconfirmed gaps or any cycle ending with findings, coverage limits, failure or cancellation.
 - `off`: no automatic summary. Inline cards and the saved **Review summary** remain available.
 
 ## Inspect a review session
+
+The model-facing result, reviewer session, saved worktree history and report use the review policy’s round number, not the task display number. Only complete passes advance the policy round; a new cycle resets it.
 
 Each attempt that reaches the reviewer gets a separate native Pi session named `Review · <commit> · Round <n> · <scope>`. From the directory where you ran the review (the tool's `cwd` if specified), use `/resume` or copy the `pi --session <id>` command from `/review history`, the command result or the expanded review card. If you use a custom session directory, use the same directory when reopening. The tool result and worktree history include the saved `sessionId`; the generated report does not.
 

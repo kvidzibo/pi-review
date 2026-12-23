@@ -1,5 +1,5 @@
-import type { Theme } from "@earendil-works/pi-coding-agent";
-import { sliceByColumn, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
+import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
+import { sliceByColumn, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
 import { duration, findingCount, findingRows, label, nextStep, panel, verdict, verdictLabel } from "./card.ts";
 import { plain, reviewAction } from "./history.ts";
 import type { Result, Run, Settings } from "./schema.ts";
@@ -85,20 +85,26 @@ function earlierGaps(groups: ReviewGroup[]) {
 	return { rechecked, limits: [...unconfirmed] };
 }
 
+// Task numbering advances even when the reviewer needs to retry a partial pass.
+function needsRetry(previous?: Result) {
+	return previous && (previous.status !== "completed" || previous.limits.length > 0);
+}
+
 function timeline({ rounds }: ReviewGroup, multipleCycles: boolean) {
 	const { r: end } = rounds.at(-1)!;
-	if (multipleCycles && rounds.every(({ r }) => r.round === end.round && r.head === end.head && r.base === end.base &&
+	if (multipleCycles && rounds.every(({ r }, i) => (!i || needsRetry(rounds[i - 1].r)) && r.head === end.head && r.base === end.base &&
 		r.status === end.status && r.outcome === end.outcome && !r.findings.length)) {
-		return `${range(end)}  ${verdictLabel(end)}${rounds.length > 1 ? ` (${rounds.length} attempts)` : ""}`;
+		const span = rounds.length > 1 ? `Rounds ${rounds[0].r.round}–${end.round}` : `Round ${end.round}`;
+		return `${span}  ${range(end)}  ${verdictLabel(end)}`;
 	}
 	return rounds.map(({ r }, i) => {
-		const retry = rounds[i - 1]?.r.round === r.round ? " (retry)" : "";
+		const retry = needsRetry(rounds[i - 1]?.r) ? " (retry)" : "";
 		const status = r.outcome === "changes_required" ? findingCount(r.findings.length) : verdictLabel(r);
 		return `${multipleCycles ? range(r) + "  " : ""}Round ${r.round}${retry}: ${status}`;
 	}).join(multipleCycles ? "\n" : " → ");
 }
 
-function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof earlierGaps>, detailed: boolean, theme: Theme, width: number) {
+function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof earlierGaps>, mode: Settings["taskSummary"] | "overview", theme: Theme, width: number) {
 	const { cwd, target, rounds } = groups.at(-1)!;
 	const { r: last } = rounds.at(-1)!;
 	const attempts = groups.flatMap(group => group.rounds);
@@ -110,7 +116,42 @@ function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof e
 	const stats = `${attempts.length} review${attempts.length === 1 ? "" : "s"} · ${duration(total)}`;
 	// IDs are per attempt. A smaller count alone doesn't establish which issues disappeared.
 	const earlier = last.outcome === "clean" && last.scope === "full" ? rounds.flatMap(({ r }) => r.findings) : [];
-	if (detailed) {
+	if (mode === "overview") {
+		const dir = plain(cwd);
+		const gap = width - visibleWidth(title) - visibleWidth(dir) - visibleWidth(stats) - 2;
+		const header = gap >= 2 ? [title + muted("  " + dir + " ".repeat(gap) + stats)] : [title + muted("  " + stats), muted(dir)];
+		const lines = [...header, "",
+			verdict(last, theme) + muted(`  ${range(last)} · Round ${last.round} · ${last.scope} · ${findingCount(last.findings.length)}`),
+			theme.fg("text", preview(last.summary, width))];
+		const firstOf = (notes: string[]) => (notes.length > 1 ? `1 of ${notes.length}: ` : "") + notes[0];
+		if (last.limits.length) lines.push(warning(preview(`Limit: ${firstOf(last.limits)}`, width)));
+		for (const group of groups.slice(0, -1)) {
+			const { r } = group.rounds.at(-1)!;
+			if (r.status !== "completed" || r.findings.length) {
+				lines.push(warning(`Earlier cycle · Round ${r.round} · ${verdictLabel(r)} · ${range(r)}`));
+			}
+		}
+		if (limits.length) {
+			lines.push("", warning("Earlier coverage gaps · resolution unconfirmed"), muted(preview(firstOf(limits), width)));
+		}
+		const findings = last.findings.length ? last.findings : attempts.slice(0, -1).flatMap(({ r }) => r.findings);
+		if (findings.length) {
+			lines.push("", muted(last.findings.length ? "Findings" : "Earlier findings · see rounds for status"));
+			for (const f of findings.slice(0, 3)) {
+				const prefix = `${plain(f.id)}  ${f.severity}  `;
+				const title = plain(f.title);
+				const room = Math.max(1, width - visibleWidth(prefix));
+				const shown = visibleWidth(title) <= room ? title : sliceByColumn(title, 0, room - 1, true) + "…";
+				lines.push(muted(prefix) + theme.fg("text", shown));
+			}
+			if (findings.length > 3) lines.push(muted(`… ${findings.length - 3} more`));
+		}
+		const action = reviewAction(last);
+		if (action) lines.push("", warning(action));
+		lines.push("", theme.fg("mdLink", "/review recap") + muted("  All rounds, findings and reviewer notes"));
+		return lines;
+	}
+	if (mode === "detailed") {
 		const accent = (s: string) => theme.style(s, { fg: "accent", bold: true });
 		const gap = width - visibleWidth(title) - visibleWidth(stats);
 		const lines = gap >= 2 ? [title + " ".repeat(gap) + muted(stats)] : [title, muted(stats)];
@@ -118,7 +159,7 @@ function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof e
 		for (const [cycle, group] of groups.entries()) {
 			if (groups.length > 1) lines.push("", accent(`Cycle ${cycle + 1}`) + muted(` · vs ${plain(group.target)}`));
 			for (const [i, { r, durationMs }] of group.rounds.entries()) {
-				const retry = group.rounds[i - 1]?.r.round === r.round ? " (retry)" : "";
+				const retry = needsRetry(group.rounds[i - 1]?.r) ? " (retry)" : "";
 				const heading = accent(`Round ${r.round}${retry}`) + muted(" · ") + verdict(r, theme);
 				const count = muted(findingCount(r.findings.length));
 				const rule = width - visibleWidth(heading) - visibleWidth(count) - 2;
@@ -169,7 +210,7 @@ function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof e
 	return lines;
 }
 
-export function taskSummary(groups: ReviewGroup[], mode: Settings["taskSummary"], theme: Theme) {
+export function taskSummary(groups: ReviewGroup[], mode: Settings["taskSummary"], theme: Theme, rows?: number) {
 	if (mode === "off") return "";
 	const trees = new Map<string, ReviewGroup[]>();
 	for (const group of groups) {
@@ -181,7 +222,69 @@ export function taskSummary(groups: ReviewGroup[], mode: Settings["taskSummary"]
 	for (const cycles of trees.values()) {
 		const gaps = earlierGaps(cycles);
 		if (mode === "issues" && !gaps.limits.length && cycles.every(group => group.rounds.at(-1)!.r.outcome === "clean")) continue;
-		cards.push(notice(panel(theme, "summary", 1, width => recap(cycles, gaps, mode === "detailed", theme, width))));
+		const render = (style: typeof mode | "overview") => notice(panel(theme, "summary", 1, width => recap(cycles, gaps, style, theme, width)));
+		const multiple = cycles.length > 1 || cycles[0].rounds.length > 1;
+		cards.push({ full: render(mode), overview: multiple ? () => render("overview") : undefined });
 	}
-	return cards.join("\n\n");
+	// Pi sends a single notification for all worktrees. Leave room for its editor and footer.
+	const full = cards.map(card => card.full).join("\n\n");
+	if (!rows || full.split("\n").length <= rows - 8) return full;
+	return cards.map(card => card.overview?.() ?? card.full).join("\n\n");
+}
+
+// The parent session may be outside the reviewed worktree. Use the settled task snapshot,
+// never the current worktree's history or a comment.md that may since have been replaced.
+export async function showRecap(ctx: ExtensionContext, groups: ReviewGroup[]) {
+	const entries = groups.flatMap(({ cwd, target, rounds }) => rounds.map(a => ({ ...a, cwd, target })));
+	const multipleTrees = groups.some(group => group.cwd !== groups[0].cwd);
+	await ctx.ui.custom<void>((tui, theme, keys, done) => {
+		let selected = 0, top = 0;
+		let card: Component | undefined;
+		const count = () => Math.min(entries.length, Math.max(1, Math.floor(tui.terminal.rows / 4)));
+		const page = () => Math.max(1, tui.terminal.rows - count() - 9);
+		const muted = (s: string) => theme.fg("muted", s);
+		return {
+			capturesViewportInput: true,
+			invalidate() { card = undefined; },
+			render(width) {
+				const { r, durationMs, cwd, target } = entries[selected];
+				const start = Math.max(0, selected - count() + 1);
+				const index = entries.slice(start, start + count()).map(({ r, durationMs, cwd: tree }, i) => {
+					const name = `Round ${r.round}  ${range(r)}  `;
+					const prefix = start + i === selected ? theme.fg("accent", "› " + name) : muted("  " + name);
+					const time = duration(durationMs).padStart(7);
+					const notes = r.limits.length ? `  ${r.limits.length} note${r.limits.length > 1 ? "s" : ""}` : "";
+					const pad = " ".repeat(Math.max(1, 18 - visibleWidth(verdictLabel(r))));
+					return truncateToWidth(prefix + verdict(r, theme) + muted(pad + time + notes + (multipleTrees ? "  " + plain(tree) : "")), width);
+				});
+				card ??= panel(theme, "summary", 1, inner => {
+					const lines = [label(theme, "review details") + muted(`  ${plain(cwd)} vs ${plain(target)}`),
+						muted(`Round ${r.round} · ${r.scope} · ${range(r)} · ${plain(r.model)} · ${duration(durationMs)}`),
+						"", theme.fg("text", plain(r.summary))];
+					if (r.findings.length) lines.push("", ...findingRows(r.findings, theme, inner, true));
+					if (r.limits.length) lines.push("", theme.fg("warning", "Coverage limits"), ...r.limits.map(s => "• " + plain(s)));
+					return lines;
+				});
+				const lines = card.render(width);
+				const height = page();
+				top = Math.max(0, Math.min(top, lines.length - height));
+				const hint = `← → round · ↑ ↓ scroll · Esc back  ${top + 1}–${Math.min(top + height, lines.length)}/${lines.length}`;
+				return [...index, ...lines.slice(top, top + height), truncateToWidth(muted(hint), width)];
+			},
+			handleInput(data) {
+				if (keys.matches(data, "tui.select.cancel") || keys.matches(data, "tui.select.confirm")) return done();
+				if (keys.matches(data, "tui.select.up")) top--;
+				else if (keys.matches(data, "tui.select.down")) top++;
+				else if (keys.matches(data, "tui.select.pageUp")) top -= page();
+				else if (keys.matches(data, "tui.select.pageDown")) top += page();
+				else if (keys.matches(data, "tui.editor.cursorLeft") || keys.matches(data, "tui.editor.cursorRight")) {
+					const step = keys.matches(data, "tui.editor.cursorLeft") ? -1 : 1;
+					selected = (selected + step + entries.length) % entries.length;
+					card = undefined;
+					top = 0;
+				} else return;
+				tui.requestRender();
+			},
+		};
+	}, { overlay: true, overlayOptions: { width: "100%", anchor: "top-left" } });
 }

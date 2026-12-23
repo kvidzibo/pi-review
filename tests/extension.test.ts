@@ -148,35 +148,49 @@ test("compact previews wrap to three rows without clearing the background at the
 });
 
 test("one recap per worktree keeps the latest verdict separate from earlier gaps", () => {
-	const attempt = (base: string, head: string, seconds: number, limits: string[] = []) => ({
+	const attempt = (base: string, head: string, seconds: number, limits: string[] = [], round = 1) => ({
 		durationMs: seconds * 1000,
 		r: { base, head, limits, status: "completed", outcome: limits.length ? "incomplete" : "clean", rereview: !!limits.length,
-			round: 1, scope: "full", model: "test/model", summary: `Reviewed ${head}`, report: "comment.md", findings: [] } satisfies Result,
+			round, scope: "full", model: "test/model", summary: `Reviewed ${head}`, report: "comment.md", findings: [] } satisfies Result,
 	});
 	const cwd = "/tmp/example";
 	const first = attempt("base1", "head1", 143, ["Missing Codemode"]);
-	const retry = attempt("base1", "head1", 99, ["Missing Codemode", "Missing pi-tui"]);
+	const retry = attempt("base1", "head1", 99, ["Missing Codemode", "Missing pi-tui"], 2);
 	const groups = [
 		{ cwd, target: "base1", rounds: [first, retry] },
 		{ cwd: "/tmp/other", target: "main", rounds: [attempt("main", "other", 50)] },
-		{ cwd, target: "base2", rounds: [attempt("base2", "head2", 145)] },
-		{ cwd, target: "base3", rounds: [attempt("base3", "head3", 100)] },
+		{ cwd, target: "base2", rounds: [attempt("base2", "head2", 145, [], 3)] },
+		{ cwd, target: "base3", rounds: [attempt("base3", "head3", 100, [], 4)] },
 	];
 	for (const mode of ["compact", "issues", "detailed"] as const) {
 		const text = stripTerminalSequences(taskSummary(groups, mode, theme));
 		assert.equal(text.match(/\[review summary\]/g)?.length, mode === "issues" ? 1 : 2);
 		if (mode === "detailed") {
 			assert.match(text, /\[review summary\]\s+4 reviews · 8m 7s\s+\/tmp\/example\s+Cycle 1 · vs base1\s+Round 1 · Incomplete/s);
-			assert.match(text, /Reviewed head1.*Missing Codemode.*Round 1 \(retry\) · Incomplete.*Reviewed head1.*Missing pi-tui.*Cycle 2 · vs base2\s+Round 1 · ✓ Clean.*Reviewed head2/s);
-			assert.match(text, /Cycle 3 · vs base3\s+Round 1 · ✓ Clean.*0 findings.*base3…head3.*Reviewed head3.*Earlier coverage gaps · resolution unconfirmed/s);
+			assert.match(text, /Reviewed head1.*Missing Codemode.*Round 2 \(retry\) · Incomplete.*Reviewed head1.*Missing pi-tui.*Cycle 2 · vs base2\s+Round 3 · ✓ Clean.*Reviewed head2/s);
+			assert.match(text, /Cycle 3 · vs base3\s+Round 4 · ✓ Clean.*0 findings.*base3…head3.*Reviewed head3.*Earlier coverage gaps · resolution unconfirmed/s);
 		} else {
 			assert.match(text, /\[review summary\] ✓ Clean · head3.*4 reviews · 8m 7s · 0 findings on latest.*Reviewed head3/s);
-			assert.match(text, /base1…head1 +Incomplete \(2 attempts\).*base2…head2 +✓ Clean.*base3…head3 +✓ Clean/s);
+			assert.match(text, /Rounds 1–2 +base1…head1 +Incomplete.*Round 3 +base2…head2 +✓ Clean.*Round 4 +base3…head3 +✓ Clean/s);
 			assert.match(text, /Earlier coverage gaps · resolution unconfirmed.*Missing Codemode.*Missing pi-tui/s);
 			assert.equal(text.match(/Missing Codemode/g)?.length, 1);
 		}
 		assert.doesNotMatch(text, /Re-review required|comment\.md/);
 	}
+	const short = stripTerminalSequences(taskSummary(groups, "detailed", theme, 26));
+	assert.match(short, /4 reviews · 8m 7s.*✓ Clean +base3…head3 · Round 4 · full · 0 findings.*Earlier coverage gaps.*Missing Codemode.*\/review recap/s);
+	assert.doesNotMatch(short, /Reviewed head1|\/review recap.*\/review recap/s);
+	assert.match(short, /Round 1 · ✓ Clean.*Reviewed other/s);
+	assert.match(short, /1 of 2: Missing Codemode/);
+	const multiple = { ...groups[0], rounds: [first, { ...retry, r: { ...retry.r, limits: ["A", "B", "C"] } }] };
+	const height = taskSummary([multiple], "detailed", theme).split("\n").length + 8;
+	assert.doesNotMatch(taskSummary([multiple], "detailed", theme, height), /\/review recap/);
+	const combined = stripTerminalSequences(taskSummary([multiple, { ...multiple, cwd: "/tmp/second" }], "detailed", theme, height));
+	assert.equal(combined.match(/\/review recap/g)?.length, 2);
+	assert.equal(combined.match(/Limit: 1 of 3: A/g)?.length, 2);
+	const failed = { ...first, r: { ...first.r, status: "failed" as const, outcome: "failed" as const, limits: [] } };
+	const issues = stripTerminalSequences(taskSummary([{ cwd, target: "base1", rounds: [failed] }, groups[2]], "issues", theme, 12));
+	assert.match(issues, /✓ Clean.*Earlier cycle · Round 1 · × Failed · base1…head1/s);
 	const oneCycle = (base: string, head: string) => stripTerminalSequences(taskSummary([
 		{ cwd, target: "main", rounds: [first, attempt(base, head, 2)] },
 	], "issues", theme));
@@ -184,10 +198,10 @@ test("one recap per worktree keeps the latest verdict separate from earlier gaps
 	assert.match(oneCycle("base2", "head1"), /resolution unconfirmed/);
 	assert.match(oneCycle("base1", "head2"), /resolution unconfirmed/);
 
-	const blocked = { ...first, r: { ...first.r, blocked: true, rereview: false } };
+	const blocked = { ...first, r: { ...first.r, round: 2, blocked: true, rereview: false } };
 	for (const mode of ["compact", "issues", "detailed"] as const) {
 		const repeated = stripTerminalSequences(taskSummary([{ cwd, target: "main", rounds: [first, blocked] }], mode, theme));
-		if (mode === "detailed") assert.match(repeated, /Round 1 \(retry\) · Incomplete.*Coverage limit\s+Missing Codemode.*Next +Blocked/s);
+		if (mode === "detailed") assert.match(repeated, /Round 2 \(retry\) · Incomplete.*Coverage limit\s+Missing Codemode.*Next +Blocked/s);
 		else assert.match(repeated, /Limit: Missing Codemode.*Blocked/s);
 		assert.doesNotMatch(repeated, /Earlier limit|resolution unconfirmed/);
 		assert.equal(repeated.match(/Missing Codemode/g)?.length, mode === "detailed" ? 2 : 1);
@@ -209,6 +223,11 @@ test("detailed recap gives each round its own verdict and evidence in chronologi
 	const render = (last: Result) => stripTerminalSequences(taskSummary([{ cwd: "/tmp/tree", target: "main",
 		rounds: [{ r, durationMs: 85000 }, { r: last, durationMs: 57000 }],
 	}], "detailed", theme));
+	const overview = stripTerminalSequences(taskSummary([{ cwd: "/tmp/tree", target: "main",
+		rounds: [{ r, durationMs: 85000 }, { r: latest, durationMs: 57000 }],
+	}], "detailed", theme, 26));
+	assert.match(overview, /Round 2 · full · 1 finding.*R2-F1.*Re-review after fixes.*\/review recap/s);
+	assert.doesNotMatch(overview, /Evidence 1|R1-F5/);
 	const text = render(latest);
 	assert.match(text, /\[review summary\]\s+2 reviews · 2m 22s\s+\/tmp\/tree vs main\s+Round 1 · Changes required +─+ +5 findings/);
 	assert.match(text, /base…first · full · test\/model · 1m 25s\s+First pass.*R1-F5.*code.ts:5\s+Evidence 5\s+Round 2 · Changes required +─+ +1 finding/s);
@@ -221,9 +240,9 @@ test("detailed recap gives each round its own verdict and evidence in chronologi
 	assert.doesNotMatch(render({ ...clean, scope: "fix" }), /Not reported again/);
 	const failed: Result = { ...r, status: "failed", outcome: "failed" };
 	const retry = stripTerminalSequences(taskSummary([{ cwd: "/tmp/tree", target: "main",
-		rounds: [{ r: failed, durationMs: 500 }, { r: { ...clean, round: 1 }, durationMs: 57000 }],
+		rounds: [{ r: failed, durationMs: 500 }, { r: clean, durationMs: 57000 }],
 	}], "detailed", theme));
-	assert.match(retry, /Round 1 · × Failed.*5 findings.*First pass.*Evidence 5\s+Round 1 \(retry\) · ✓ Clean.*Checked fixes/s);
+	assert.match(retry, /Round 1 · × Failed.*5 findings.*First pass.*Evidence 5\s+Round 2 \(retry\) · ✓ Clean.*Checked fixes/s);
 	const single = stripTerminalSequences(taskSummary([{ cwd: "/tmp/tree", target: "main",
 		rounds: [{ r, durationMs: 85000 }],
 	}], "detailed", theme));
@@ -582,6 +601,94 @@ test("clickable status follows live tool and command reviews, including retries 
 	assert.match(screen(), /✓ Clean · Round 2/); // An open view stays pinned to the clicked attempt.
 });
 
+test("task rounds count retries across bases without advancing the review policy", async t => {
+	const { cwd, git } = featureRepo(t);
+	const first = git("rev-parse", "HEAD").toString().trim();
+	writeFileSync(join(cwd, "code"), "new text\n");
+	git("commit", "-qam", "change");
+	const events: Record<string, any> = {};
+	let tool: any, command: any;
+	extension({
+		registerTool(value: any) { tool = value; },
+		registerCommand(name: string, value: any) { if (name === "review") command = value; },
+		on(event: string, handler: any) { events[event] = handler; }, appendUsage() {},
+	} as any);
+	initTheme("dark");
+	let status = "";
+	const answers: ReturnType<typeof call>[] = [];
+	const ctx = {
+		cwd, mode: "tui", sessionManager: SessionManager.inMemory(cwd),
+		ui: { theme, setWidget() {}, notify() {}, setStatus(key: string, value: string) {
+			if (key === "pi-review") status = stripTerminalSequences(value);
+		} },
+		model: { provider: "fake", id: "test", reasoning: false },
+		modelRegistry: { streamSimple: () => ({ result: async () => ({
+			role: "assistant", content: answers.splice(0, 1), stopReason: "toolUse",
+		}) }) },
+	};
+	const run = async (round: number, base: string, partial: boolean, tree = cwd) => {
+		answers.push(call("git", { operation: "diff" }), call("finish_review", { count: 0,
+			summary: `Pass ${round}`, limits: partial ? ["Missing file"] : [], blocked: partial }));
+		const updates: number[] = [];
+		const result = await tool.execute("id", { base, cwd: tree }, undefined, (update: any) => {
+			if (!update.details) return;
+			updates.push(update.details.round);
+			assert.ok(status.includes(`Round ${round} ·`), status);
+		}, ctx);
+		assert.deepEqual([...new Set(updates)], [round]);
+		assert.equal(result.details.round, round);
+		assert.equal(result.details.outcome, partial ? "incomplete" : "clean");
+		return result.structuredContent.round;
+	};
+	const policy = [];
+	const other = join(cwd, "other");
+	git("worktree", "add", "--detach", "-q", other);
+	for (let i = 1; i <= 6; i++) {
+		if (i === 4) await run(1, "main", false, other);
+		policy.push(await run(i, i === 6 ? first : "main", i !== 3 && i !== 6));
+	}
+	assert.deepEqual(policy, [1, 1, 1, 2, 2, 1]);
+	const runs = history(join(cwd, ".git", "pi-review"));
+	assert.deepEqual(runs.map(r => r.round), policy);
+	assert.ok(status.endsWith(`✔ Clean · 6 runs · ${duration(runs.reduce((sum, r) => sum + r.durationMs, 0))}`), status);
+	await events.agent_settled({}, ctx);
+	let opened = false;
+	await command.handler("recap", { ...ctx, ui: { ...ctx.ui, custom(factory: any) {
+		const tui = { terminal: { rows: 32 }, requestRender() {} };
+		const view = factory(tui, theme, getKeybindings(), () => {});
+		const render = () => stripTerminalSequences(view.render(100).join("\n"));
+		assert.match(render(), /Round 1 · full.*Pass 1.*Missing file/s);
+		view.handleInput("\x1b[C");
+		assert.match(render(), /Round 2 · full.*Pass 2/s);
+		view.handleInput("\x1b[D");
+		view.handleInput("\x1b[D");
+		assert.match(render(), /Round 6 · full.*Pass 6/s);
+		assert.doesNotMatch(render(), /comment\.md/);
+		for (const width of [10, 40, 70]) assert.ok(view.render(width).every((line: string) => visibleWidth(line) <= width));
+		opened = true;
+	} } });
+	assert.ok(opened);
+	assert.equal(await run(1, first, false), 2);
+	assert.match(status, /✔ Clean · 1 run ·/);
+
+	// Fail the final report write after the initial checkpoint and live row.
+	const report = join(cwd, ".git", "pi-review", "comment.md");
+	answers.push(call("git", { operation: "diff" }), call("finish_review", { count: 0, summary: "Lost", limits: [] }));
+	await assert.rejects(tool.execute("id", { base: first }, undefined, (update: any) => {
+		if (update.details?.toolCalls === 2) {
+			rmSync(report);
+			mkdirSync(report);
+		}
+	}, ctx), /EISDIR|ENOTDIR|EPERM/);
+	assert.match(status, /✖ Failed · 2 runs/);
+	rmSync(report, { recursive: true });
+	await run(3, first, false);
+	assert.match(status, /✔ Clean · 3 runs/);
+	const notices: string[] = [];
+	await events.agent_settled({}, { ...ctx, ui: { ...ctx.ui, notify: (s: string) => notices.push(stripTerminalSequences(s)) } });
+	assert.match(notices[0], /Round 2: × Failed → Round 3 \(retry\): ✓ Clean/);
+});
+
 test("only current task review results reach the terminal once at settlement", async t => {
 	const { cwd, git } = featureRepo(t);
 	const tools: Record<string, any> = {}, commands: Record<string, any> = {}, events: Record<string, any> = {};
@@ -636,8 +743,8 @@ test("only current task review results reach the terminal once at settlement", a
 	await run(finish("Different branch"));
 	await settle();
 	assert.equal(notices[1].match(/\[review summary\]/g)?.length, 1);
-	assert.match(notices[1], /Cycle 1 · vs .*Round 3 · Changes required.*Third.*No timeout.*Round 4 · Incomplete.*Coverage limit\s+Coverage gap/s);
-	assert.match(notices[1], /Coverage gap.*Cycle 2 · vs .*Round 1 · ✓ Clean.*Different branch.*resolution unconfirmed/s);
+	assert.match(notices[1], /Cycle 1 · vs .*Round 1 · Changes required.*Third.*No timeout.*Round 2 · Incomplete.*Coverage limit\s+Coverage gap/s);
+	assert.match(notices[1], /Coverage gap.*Cycle 2 · vs .*Round 3 · ✓ Clean.*Different branch.*resolution unconfirmed/s);
 	assert.doesNotMatch(notices[1], /Original|Not reported again|comment\.md/);
 
 	mode("issues");
@@ -685,7 +792,7 @@ test("only current task review results reach the terminal once at settlement", a
 	await run(finish("No defects", 0, ["Missing dependency sources"]));
 	await run(finish("Checked the API contract"));
 	await settle();
-	assert.match(notices[7], /Round (\d+): Incomplete → Round \1 \(retry\): ✓ Clean\s+Earlier limit \(Round \1\): Missing dependency sources/);
+	assert.match(notices[7], /Round 1: Incomplete → Round 2 \(retry\): ✓ Clean\s+Earlier limit \(Round 1\): Missing dependency sources/);
 
 	writeFileSync(join(cwd, "review.json"), JSON.stringify({ fullRounds: 1, taskSummary: "issues" }));
 	writeFileSync(join(cwd, "icon"), Buffer.from([0, 1, 2, 255]));
