@@ -552,12 +552,12 @@ test("clickable status follows live tool and command reviews, including retries 
 	details!.handleInput!("\x1b");
 	assert.equal(details, undefined);
 	await command.handler("", ctx);
-	assert.match(line(), /× Failed · 2 runs/);
+	assert.match(line(), /✖ Failed · 2 runs/);
 	answers.push(diff, finish());
 	await command.handler("", ctx);
 	const total = history(join(cwd, ".git", "pi-review")).reduce((sum, r) => sum + r.durationMs, 0);
 	statuses.set("first", "New");
-	assert.equal(line(), `New \uf4af  ✓ Clean · 3 runs · ${duration(total)} Tasks 2`);
+	assert.equal(line(), `New \uf4af  ✔ Clean · 3 runs · ${duration(total)} Tasks 2`);
 	line(7); // The review is entirely clipped.
 	assert.equal(click(4, "left", 2, 7), undefined);
 	line(18);
@@ -567,7 +567,7 @@ test("clickable status follows live tool and command reviews, including retries 
 	writeFileSync(join(cwd, "review.json"), JSON.stringify({ statusIcon: false }));
 	answers.push(diff, finish());
 	await command.handler("", ctx);
-	assert.match(line(), /^New \[review\] ✓ Clean · 1 run · /);
+	assert.match(line(), /^New \[review\] ✔ Clean · 1 run · /);
 	assert.match(screen(), /✓ Clean · Round 2/); // An open view stays pinned to the clicked attempt.
 });
 

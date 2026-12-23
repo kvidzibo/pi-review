@@ -68,11 +68,11 @@ In fullscreen mode with Pi’s built-in footer, click the review status to see t
 
 When the shared status line would overflow, Pi’s built-in footer shows `R2` instead of `Round 2` during a review.
 
-The footer uses the Nerd Fonts code-review bubble (U+F4AF). Set `"statusIcon": false` in `review.json` to use `[review]` starting with the next review.
+The Nerd Fonts code-review bubble (U+F4AF) follows the review state: accent while running, success for clean, warning for findings or incomplete reviews, error for failures and muted for cancellations. Set `"statusIcon": false` in `review.json` to use `[review]` starting with the next review.
 
-#### Larger icon in Kitty
+#### Larger icons in Kitty
 
-The optional **Pi Review Icons** font draws the same bubble across the icon cell and the space after it, without moving the status text. On Linux, run these commands from the package or checkout directory:
+The optional **Pi Review Icons** font enlarges the bubble, ✔ and ✖ into the space after each symbol without moving the status text. If you already use the bubble, update both the font and the mapping. On Linux, run these commands from the package or checkout directory:
 
 ```sh
 mkdir -p ~/.local/share/fonts ~/.config/kitty
@@ -81,7 +81,7 @@ fc-cache -f ~/.local/share/fonts
 cp fonts/pi-review.conf ~/.config/kitty/
 ```
 
-Add `globinclude pi-review.conf` to `kitty.conf` if not already present, then restart Kitty. The mapping applies to U+F4AF in all Kitty windows. Remove `~/.config/kitty/pi-review.conf` before uninstalling the font to restore normal rendering.
+Add `globinclude pi-review.conf` to `kitty.conf` if not already present, then restart Kitty. The mappings apply in all Kitty windows. To enlarge only the bubble, omit the `symbol_map U+2714,U+2716` line from `pi-review.conf`. Remove `~/.config/kitty/pi-review.conf` before uninstalling the font to restore normal rendering.
 
 ### After Pi finishes
 

@@ -1,6 +1,6 @@
 import { FooterComponent, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import { Container, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
-import { duration, findingCount, verdict, type ReviewDisplay } from "./card.ts";
+import { duration, findingCount, verdictColor, verdictLabel, type ReviewDisplay } from "./card.ts";
 import { plain } from "./history.ts";
 import type { Run } from "./schema.ts";
 import { showReview } from "./settings.ts";
@@ -16,13 +16,16 @@ interface Attempt {
 
 function statusLine(item: Attempt, theme: Theme) {
 	const { result: r, runs, priorMs, durationMs, icon } = item;
+	const fg = r.status === "running" ? "accent" : r.status === "cancelled" ? "muted" : verdictColor(r);
 	// The bubble draws into the first space. Style it with the icon so Pi's
 	// footer doesn't collapse it with the separator before the label.
-	const mark = theme.fg("customMessageLabel", icon ? "\uf4af " : "[review]");
+	const mark = theme.fg(fg, icon ? "\uf4af " : "[review]");
 	const muted = (s: string) => theme.fg("muted", s);
 	const fields = r.status === "running"
-		? [theme.fg("accent", `Round ${r.round}`), muted(r.elapsed), theme.fg(r.count ? "warning" : "muted", findingCount(r.count))]
-		: [r.status === "completed" && r.outcome === "changes_required" ? theme.fg("warning", findingCount(r.findings.length)) : verdict(r, theme),
+		? [theme.fg(fg, `Round ${r.round}`), muted(r.elapsed), theme.fg(r.count ? "warning" : "muted", findingCount(r.count))]
+		: [r.status === "completed" && r.outcome === "changes_required"
+			? theme.fg(fg, findingCount(r.findings.length))
+			: theme.style(verdictLabel(r, "✔", "✖"), { fg, bold: true }),
 			theme.fg("text", `${runs} run${runs === 1 ? "" : "s"}`), muted(duration(priorMs + (durationMs ?? 0)))];
 	return mark + " " + fields.join(muted(" · "));
 }
