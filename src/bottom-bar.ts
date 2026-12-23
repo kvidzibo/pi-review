@@ -18,7 +18,7 @@ function clock(time: string) {
 }
 
 export function statusLine(theme: Theme, settings: BarSettings, r: BarState,
-	icon?: (color: ThemeColor, glyph: "✔" | "✖") => string | undefined,
+	icon?: (color: ThemeColor, glyph: "✔" | "✖" | "⚠") => string | undefined,
 	onTime?: (text: string) => void) {
 	const bar = { ...defaults, ...settings.bottomBar };
 	const fg = r.status === "running" ? "accent" : r.status === "cancelled" ? "muted" : verdictColor(r);
@@ -28,16 +28,20 @@ export function statusLine(theme: Theme, settings: BarSettings, r: BarState,
 		onTime?.(text);
 		return muted(text);
 	};
-	const findings = bar.short ? `⚠ ${r.count}` : findingCount(r.count);
+	const findings = (color: ThemeColor) => {
+		const image = bar.short && icon?.(color, "⚠");
+		if (image) return image + theme.fg(color, String(r.count));
+		return theme.fg(color, bar.short ? `⚠ ${r.count}` : findingCount(r.count));
+	};
 	const fields: string[] = [];
 	let compactIcon = "";
 	if (r.status === "running") {
 		if (bar.round) fields.push(theme.fg(fg, bar.short ? `R${r.round}` : `Round ${r.round}`));
 		if (bar.elapsed) fields.push(timer(r.elapsed));
-		if (bar.findings) fields.push(theme.fg(r.count ? "warning" : "muted", findings));
+		if (bar.findings) fields.push(findings(r.count ? "warning" : "muted"));
 	} else {
 		if (bar.result) {
-			if (r.status === "completed" && r.outcome === "changes_required") fields.push(theme.fg(fg, findings));
+			if (r.status === "completed" && r.outcome === "changes_required") fields.push(findings(fg));
 			else {
 				let label = verdictLabel(r, "✔", "✖");
 				if (bar.short && r.status === "completed" && r.outcome === "clean") label = "✔";

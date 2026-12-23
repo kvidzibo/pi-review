@@ -4,8 +4,10 @@ import { randomInt } from "node:crypto";
 import { deflateSync, gunzipSync } from "node:zlib";
 
 // Verdict masks and virtual placements adapted from pi-child (see LICENSE-pi-child.txt).
-// Keep the original source resolution; both placements use two footer cells.
+// Keep the original source resolution; all placements use two footer cells.
 const masks = {
+	// rsvg-convert fonts/warning.svg | convert png:- -alpha extract -depth 8 gray:- | gzip -n | base64 -w0
+	"⚠": "H4sIAAAAAAAAA7XSPSxDURQH8KOIFgkibSK+2wFpEMEmTIgYSISBRSKWGtTAYJKIRYh0sFhq0EmCxYCoj8F3wkYsYhBBkFY0Qdu/856+19e+vmcQZ3nn5PzuvefePKL/iaTfQJHH/3nWpUtKnyDEiJ7xigRfFdqkjfsz7a/AqiYxnANXKTTGskHL9HOzk8h4Cxxp3E7uCbYjsRmVzoicmSCyn4E1osoWE7WzHkxkpoGgnRzASTJtA3cZapL/DiwQ7fEWZVQfBsbVxg0ECokO2VQRLQN+SzypDAJTJBvrBzAXb9aBl5yooXngwxZLGrnlJIWx+IGlGJJ0ANykKQ1NAOFapenmTh/FmMx7wKsgKZfAhUFMN9gUi9kQZ81R44iWTY9frp8s9VpeGNl2Rx7NKGU9vLJXKlTjxV+EyOwDPFLDfno3rHyQSBHzXFtAyCoV/LBPWUJi+wRc8gHHvLZaKqpCwKSQ8D/hM8um9Q3u6EiLwIPws20Cs4pJM/IURTnvWsLfFWCv3Jo4nGxy2QxANw7F99zXI4E68dD0OZ+WCO3WSKMZCjTmMalf/0/xDSUNUlAQBQAA",
 	"✔": "H4sIAAAAAAAAA5XTO0gDQRAG4D93mMTOBwkWIYigghZiJRgbG+EKOxs7BRubw85KCAaxEIIEbMROsBCxEKwkTQQDUdOZQu1MoYURDsWoya1kZ9dgc5nd6gbmY29mZwDmmb9plFLcZHWGz4UQwkuYmK5MXcjjGqDBohDGauFNI/4fWjvaiHt2NyJH2nyko1zUV9DojN+/gYoydTfERvE7XdEk26D3VqFijI96rhU67eaj6KVCuxYfhQ414htgS6F9fvOAZYUOTND0N6HjwJpSpX87F68SugrsXsJrTXRSh/YFocfgd3JlUk6HGUKvo8FlkHrvp8hpyrDpBCMkf2Tehgxiz3TVZgcE0Ba9yOJPCOXtjmrCl5mrAFYIPXEmlrr2YGPIk1+NGQbCHN2wZKuZ3eYggHapuk6oHOapRUqn+j7HeQhWWbTPGhMBThsVDPYwr9HXGB9hylcqbYD+hqISMVIjchX9WSME5FpqzxAhnK3Vspz3/QVY25dZmAcAAA==",
 	"✖": "H4sIAAAAAAAAA2NgIAqw9b1718eGX7z//////1cyoithXAkS74dw3oLY/1vR1bSChd8iq/mfiKok8T+ymn4I75cTshKnXxBRqF0cRyHcjzoIJRrvIGKnuKACIrchAvfEGXCKYOjCZjKD3Q+I4ComsK+XQF3oguKLBIgoJATaoJx0tNBAEkdRjxKqcPNR7UUBHMcgUu+g7j/GgaEE4V8MXyMDWAhg+BoZwFyC4WtkkAhTk4hTCdzXGCFDkl1EuJkIvxMRhsTEBRFxSkTaICKNEZFWiUjzxOQdYvIgMXmZmDKBmLKFmDKKIAAAeMydAxAFAAA=",
 };
@@ -34,7 +36,7 @@ function directKitty() {
 // redraws the entire alternate screen whenever an image line changes.
 export function footerIcons(ui: Pick<ExtensionUIContext, "setWidget">,
 	terminal: { isTTY?: boolean; write(text: string): void } = process.stdout) {
-	const firstId = randomInt(65536, 0x1000000 - Object.keys(masks).length);
+	const firstId = randomInt(65536, 0x1000000 - Object.keys(masks).length - 1);
 	const cache = new Map<string, { id: number; tint: string; text: string; data: string }>();
 	const widget = "pi-review-icon-screen";
 
@@ -62,7 +64,9 @@ export function footerIcons(ui: Pick<ExtensionUIContext, "setWidget">,
 		const tint = theme.getFgAnsi?.(color);
 		const match = tint?.match(/38;2;(\d+);(\d+);(\d+)m/);
 		if (!match) return undefined;
-		const cached = cache.get(glyph);
+		// Reusing an ID recolours earlier placements, including printed statuses.
+		const key = glyph === "⚠" && color === "muted" ? "muted-warning" : glyph;
+		const cached = cache.get(key);
 		if (cached?.tint === tint) return cached.text;
 
 		const id = cached?.id ?? firstId + cache.size;
@@ -72,7 +76,7 @@ export function footerIcons(ui: Pick<ExtensionUIContext, "setWidget">,
 		// Kitty reads the 24-bit image ID from the placeholder's foreground color.
 		const idColor = `\x1b[38;2;${id >> 16};${(id >> 8) & 255};${id & 255}m`;
 		const text = idColor + "\u{10eeee}".repeat(2) + "\x1b[39m";
-		cache.set(glyph, { id, tint, text, data });
+		cache.set(key, { id, tint, text, data });
 		return text;
 	}
 

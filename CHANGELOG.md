@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Enlarge the short footer’s warning triangle in direct true-colour Kitty sessions without moving the count.
+
 - Keep finished review counts and total review time across tasks, worktrees, reloads and resumes in the same Pi session.
 
 - Click the footer time to toggle a Pi Child–style review overview above the editor.

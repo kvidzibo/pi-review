@@ -5,7 +5,7 @@ import { resetCapabilitiesCache, setCapabilities, stripTerminalSequences, visibl
 import { statusLine } from "../src/bottom-bar.ts";
 import { footerIcons } from "../src/footer-icon.ts";
 
-test("Kitty verdicts share the existing two cells and fall back when unavailable", t => {
+test("Kitty footer icons share the existing two cells and fall back when unavailable", t => {
 	const original = process.env;
 	process.env = { TERM: "xterm-kitty", KITTY_WINDOW_ID: "1" };
 	setCapabilities({ images: "kitty", trueColor: true, hyperlinks: false });
@@ -31,11 +31,23 @@ test("Kitty verdicts share the existing two cells and fall back when unavailable
 			assert.equal(visibleWidth(line), visibleWidth(plain));
 		}
 	}
+	const running = { status: "running", round: 2, elapsed: "12s", count: 0 } as const;
+	const settings = { bottomBar: { short: true } };
+	statusLine(theme, {}, running, render);
+	statusLine(theme, { bottomBar: { short: true, findings: false } }, running, render);
 	assert.equal(writes.length, 2);
+	for (const state of [running, { ...running, count: 3 },
+		{ status: "completed", outcome: "changes_required", count: 12, runs: 1, total: 5000 } as const]) {
+		const plain = statusLine(theme, settings, state);
+		const line = statusLine(theme, settings, state, render);
+		assert.equal(stripTerminalSequences(line), plain.replace("⚠ ", cells));
+		assert.equal(visibleWidth(line), visibleWidth(plain));
+	}
+	assert.equal(writes.length, 4); // Separate muted and warning placements.
 	for (const upload of writes) assert.match(upload, /^\x1b_Ga=T,U=1,.*c=2,r=1;/);
 	tui.mode = "normal";
 	widget!.render();
-	assert.deepEqual(writes.slice(2), writes.slice(0, 2));
+	assert.deepEqual(writes.slice(4), writes.slice(0, 4));
 	process.env.TMUX = "pane";
 	assert.equal(render("success", "✔"), undefined);
 	delete process.env.TMUX;
@@ -43,5 +55,5 @@ test("Kitty verdicts share the existing two cells and fall back when unavailable
 	assert.equal(render("success", "✔"), undefined);
 	icons.clear();
 	assert.equal(widget, undefined);
-	assert.equal(writes.filter(s => s.startsWith("\x1b_Ga=d,d=I,")).length, 2);
+	assert.equal(writes.filter(s => s.startsWith("\x1b_Ga=d,d=I,")).length, 4);
 });
