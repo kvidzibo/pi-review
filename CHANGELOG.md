@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Click the footer time to toggle a Pi Child–style review overview above the editor.
+
 - Reuse Pi Child’s check and cross in direct Kitty sessions without widening the review footer.
 
 - Choose a model and then its thinking level for each reviewer in `/pi-review`. The fallback follows the main reviewer’s setting unless you set `fallbackThinking`.

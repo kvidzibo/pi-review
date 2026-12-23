@@ -4,10 +4,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
-import { createAgentSessionFromServices, createAgentSessionRuntime, createAgentSessionServices, InteractiveMode,
+import { createAgentSessionFromServices, createAgentSessionRuntime, createAgentSessionServices, FooterComponent, InteractiveMode,
 	SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { Container, stripTerminalSequences, type Terminal, type TuiAltScreen } from "@earendil-works/pi-tui";
 import { openSettings, readSettings } from "../src/settings.ts";
+import type { Result } from "../src/schema.ts";
 import { ReviewStatus } from "../src/status.ts";
 
 // Exercise the pinned Pi layout, footer lifecycle and mouse routing. Only the terminal is virtual.
@@ -39,8 +40,9 @@ test("Pi fullscreen routes clicks on the shared bottom row to the review only", 
 	ctx.ui.setStatus("cache", "Cache  92%"); // Pi collapses adjacent spaces before measuring.
 	const statusBar = new ReviewStatus();
 	const update = statusBar.start(ctx, cwd, []);
-	update({ status: "running", round: 1, scope: "full", model: "test",
-		head: "1234", thinking: "off", toolCalls: 7, count: 0, elapsed: "5s" });
+	const progress = { status: "running", round: 1, scope: "full", model: "test",
+		head: "1234", thinking: "off", toolCalls: 7, count: 0, elapsed: "5s" } as const;
+	update(progress);
 	const frame = () => {
 		screen.renderNow();
 		return screen.getScreenLines().map(stripTerminalSequences);
@@ -52,6 +54,24 @@ test("Pi fullscreen routes clicks on the shared bottom row to the review only", 
 	};
 	const bottom = frame().at(-1)!.trim();
 	assert.equal(bottom, "Cache 92% \uf4af  Round 1 · 5s · 0 findings Tasks 2");
+	// pi-child dispatches its own timer clicks only with the built-in footer.
+	const dock = screen!.children.at(-1);
+	assert.ok(dock instanceof Container && dock.children[0] instanceof FooterComponent);
+	const timer = bottom.indexOf("5s") + 1;
+	assert.match(await click(timer), /Running reviews\s+1\s+Esc  close[\s\S]*#1 .*7 tool calls.*5s/);
+	input!("x");
+	assert.equal(ctx.ui.getEditorText(), "x");
+	update({ ...progress, elapsed: "6s", toolCalls: 8 });
+	assert.match(frame().join("\n"), /8 tool calls.*6s/);
+	assert.doesNotMatch(await click(timer + 1), /Running reviews/);
+	update(progress);
+	frame();
+	assert.match(await click(timer), /Running reviews/);
+	input!("\x1b");
+	await setImmediate();
+	assert.doesNotMatch(frame().join("\n"), /Running reviews/);
+	assert.equal(ctx.ui.getEditorText(), "x");
+	ctx.ui.setEditorText("");
 	assert.doesNotMatch(await click(2), /7 tool calls/);
 	assert.doesNotMatch(await click(bottom.length), /7 tool calls/);
 	assert.match(await click(11), /7 tool calls/);
@@ -105,7 +125,9 @@ test("Pi fullscreen routes clicks on the shared bottom row to the review only", 
 	await press("\x1b");
 	statusBar.configure(ctx, {});
 	const mark = (fg: "accent" | "success" | "warning" | "error" | "muted") => ctx.ui.theme.fg(fg, "\uf4af ");
+	assert.equal(frame().at(-1)!.trim(), bottom);
 	assert.ok(screen!.getScreenLines().at(-1)!.includes(mark("accent")));
+	assert.match(await click(timer), /Running reviews/);
 	for (const [status, outcome, fg, label] of [
 		["completed", "clean", "success", "✔ Clean"],
 		["completed", "changes_required", "warning", "1 finding"],
@@ -118,11 +140,27 @@ test("Pi fullscreen routes clicks on the shared bottom row to the review only", 
 				? [{ id: "F1", title: "Timeout", evidence: "No limit", severity: "high" }] : [] }, 5000);
 		assert.equal(frame().at(-1)!.trim(), `Cache 92% \uf4af  ${label} · 1 run · 5s Tasks 2`);
 		assert.ok(screen!.getScreenLines().at(-1)!.includes(mark(fg)), label);
+		assert.doesNotMatch(frame().join("\n"), /Running reviews|Finished reviews/);
+		const total = frame().at(-1)!.indexOf("5s") + 1;
+		assert.match(await click(total), /Finished reviews\s+1[\s\S]*#1 .*5s/);
 		statusBar.configure(ctx, { bottomBar: { short: true, total: false } });
 		const short = { clean: "✔", changes_required: "⚠ 1", incomplete: "Incomplete", failed: status === "failed" ? "✖" : "✖ Cancelled" };
 		assert.equal(frame().at(-1)!.trim(), `Cache 92% \uf4af  ${short[outcome]} · ×1 Tasks 2`);
 		statusBar.configure(ctx, {});
 	}
+	const r: Result = { status: "completed", outcome: "clean", round: 1, scope: "full", model: "test", head: "1234", base: "0123",
+		rereview: false, summary: "", report: "", limits: [], findings: [] };
+	const prior = Array.from({ length: 12 }, (_, i) => ({ r: { ...r, round: i + 1 }, durationMs: 5000 }));
+	statusBar.start(ctx, cwd, prior)({ ...r, round: 13 }, 7000);
+	statusBar.configure(ctx, { bottomBar: { short: true } });
+	const shortTime = frame().at(-1)!.indexOf("1:07") + 1;
+	assert.match(await click(shortTime), /Finished reviews\s+13\s+↕/);
+	const first = frame().findIndex(line => line.includes("#1 "));
+	assert.ok(first > 0);
+	input!(`\x1b[<65;8;${first + 1}M`);
+	await setImmediate();
+	assert.match(frame()[first], /#2 /);
 	statusBar.configure(ctx, { bottomBar: { result: false, runs: false, total: false } });
+	assert.doesNotMatch(frame().join("\n"), /Finished reviews/);
 	assert.equal(frame().at(-1)!.trim(), "Cache 92% Tasks 2");
 });
