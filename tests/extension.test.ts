@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, FooterComponent, initTheme, isToolCallEventType, ModelRegistry, ModelRuntime, SessionManager, SettingsManager, Theme } from "@earendil-works/pi-coding-agent";
+import { createAgentSession, createCodemodeExtension, createEventBus, DefaultResourceLoader, FooterComponent, initTheme, isToolCallEventType, ModelRegistry, ModelRuntime, SessionManager, SettingsManager, Theme } from "@earendil-works/pi-coding-agent";
 import { backgroundAnsi, Container, getKeybindings, parseColor, stripTerminalSequences, visibleWidth, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { duration, reviewCard } from "../src/card.ts";
 import { history } from "../src/history.ts";
@@ -465,6 +465,18 @@ function featureRepo(t: TestContext) {
 	return { cwd, git };
 }
 
+type LaunchPlan = { fingerprint: string; extensions?: string[] } | undefined;
+type LaunchRequest = { role: string; model: string; cwd: string; reply(plan: Promise<LaunchPlan>): void };
+
+function onLaunch(events: ReturnType<typeof createEventBus>, plan: (request: LaunchRequest) => Promise<LaunchPlan>) {
+	return events.on("pi-context:launch-v1", data => {
+		const request = data as LaunchRequest;
+		request.reply(plan(request));
+	});
+}
+
+const verifyPreset = `pi.events.on("pi-context:active-v1", ({ reply }) => reply(process.env.PI_CONTEXT_FINGERPRINT));`;
+
 async function fallbackReview(t: TestContext, backupReasoning = false) {
 	const { cwd, git } = featureRepo(t);
 	const { answers, requests, modelRegistry, model } = await mockProvider(t, cwd, backupReasoning);
@@ -478,7 +490,8 @@ async function fallbackReview(t: TestContext, backupReasoning = false) {
 		JSON.stringify({ retry: { baseDelayMs: 1, maxRetries: 1, enabled } }));
 	setRetryEnabled(true);
 
-	extension({ registerTool(value: any) { tool = value; }, on() {},
+	const events = createEventBus();
+	extension({ events, registerTool(value: any) { tool = value; }, on() {},
 		registerCommand(name: string, value: any) { if (name === "review") command = value; },
 		appendUsage({ provider }: { provider: string }) { accounted.push(provider); }, appendEntry() {} } as any);
 	const ctx = { cwd, sessionManager: SessionManager.create(cwd, join(cwd, "sessions")), mode: "tui", thinkingLevel: "high",
@@ -488,15 +501,16 @@ async function fallbackReview(t: TestContext, backupReasoning = false) {
 		(update: any) => updates.push(update), ctx);
 	const diff = [call("git", { operation: "diff" })];
 	const finish = [call("finish_review", { summary: "Checked code", limits: [] })];
-	return { cwd, git, config, answers, requests, accounted, run, updates, setRetryEnabled, diff, finish, tool, ctx, command, notices };
+	return { cwd, git, events, config, answers, requests, accounted, run, updates, setRetryEnabled, diff, finish, tool, ctx, command, notices };
 }
 
 test("review isolates defaults, suppresses compaction and exits despite an explicit preset's live handle", { timeout: 25_000 }, async t => {
-	const { cwd, answers, requests, run, config, ctx, diff, finish } = await fallbackReview(t);
+	const { cwd, answers, requests, run, events, ctx, diff, finish } = await fallbackReview(t);
 	writeFileSync(join(cwd, "AGENTS.md"), "not-for-review");
 	writeFileSync(join(cwd, "APPEND_SYSTEM.md"), "not-for-review-global");
 	const preset = join(cwd, "preset.ts");
 	writeFileSync(preset, `export default function(pi) {
+		pi.events.on("pi-context:active-v1", ({ reply }) => reply("preset"));
 		setInterval(() => {}, 60_000); // Simulate an extension that forgot to release a watcher.
 		pi.on("before_agent_start", event => ({systemPrompt: event.systemPrompt + " Role: " + process.env.PI_CONTEXT_ROLE}));
 		pi.on("context_with_system", ({messages}) => ({messages: messages.map(message => message.toolsAdded
@@ -504,11 +518,12 @@ test("review isolates defaults, suppresses compaction and exits despite an expli
 	}`);
 	writeFileSync(join(cwd, "settings.json"), JSON.stringify({ extensions: [preset],
 		compaction: { enabled: true, reserveTokens: ctx.model.contextWindow - 1, keepRecentTokens: 1 } }));
-	for (const enabled of [false, true]) {
-		const launchArgsCommand = [process.execPath, "-e", "console.log(JSON.stringify({env:{PI_CONTEXT_ROLE:'pi-review'}}))"];
-		config(enabled ? { launchArgsCommand } : {});
+	for (const mode of ["standalone", "default", "preset"]) {
+		const enabled = mode === "preset";
+		const off = mode === "standalone" ? undefined : onLaunch(events, async () => enabled ? { fingerprint: "preset" } : undefined);
 		answers.push(diff, finish);
 		const { details } = await run();
+		off?.();
 		assert.equal(details.outcome, "clean", details.summary);
 		assert.equal(requests.length, 2);
 		for (const request of requests.splice(0)) {
@@ -552,21 +567,42 @@ test("worker rejects a non-exact CLI model match before any provider call", asyn
 });
 
 test("worker rejects a missing provider extension and a rejected preset before any provider call", async t => {
-	const { ctx, cwd, config, requests, run } = await fallbackReview(t);
+	const { ctx, cwd, events, requests, run } = await fallbackReview(t);
 	// A disk model has the same provider/id as the parent's extension provider.
 	const registered = t.mock.method(ctx.modelRegistry, "getRegisteredProviderIds", () => ["one"]);
 	assert.match((await run()).details.summary, /Enable the one provider extension/);
 	registered.mock.restore();
 	const guard = join(cwd, "reject.ts");
-	writeFileSync(guard, `export default pi => pi.on("input", () => ({action:"handled"}));`);
-	const plan = JSON.stringify({ args: ["--no-extensions", "-e", guard] });
-	config({ launchArgsCommand: [process.execPath, "-e", `console.log(${JSON.stringify(plan)})`] });
+	writeFileSync(guard, `export default pi => {
+		${verifyPreset}
+		pi.on("input", () => ({action:"handled"}));
+	};`);
+	onLaunch(events, async () => ({ fingerprint: "guard", extensions: [guard] }));
 	assert.match((await run()).details.summary, /prompt was not started/);
 	assert.equal(requests.length, 0);
 });
 
+test("pi-context plan errors and missing or mismatched verification fail before any provider call", async t => {
+	const { cwd, events, requests, run } = await fallbackReview(t);
+	const off = onLaunch(events, async () => { throw new Error("preset resolution failed"); });
+	assert.match((await run()).details.summary, /preset resolution failed/);
+	off();
+	const changed = join(cwd, "changed.ts");
+	writeFileSync(changed, `export default pi => pi.events.on("pi-context:active-v1", ({ reply }) => reply("changed"));`);
+	for (const extensions of [[], [changed]]) {
+		const stop = onLaunch(events, async () => ({ fingerprint: "expected", extensions }));
+		const { details } = await run();
+		stop();
+		assert.equal(details.status, "failed");
+		assert.match(details.summary, /pi-context|fingerprint|preset/i);
+	}
+	assert.equal(requests.length, 0);
+});
+
 test("quota fallback starts fresh against the same commits, records both sessions and skips exhausted primaries", async t => {
-	const { cwd, git, answers, requests, accounted, run, updates, diff, finish, tool, ctx, command, notices } = await fallbackReview(t);
+	const { cwd, git, events, answers, requests, accounted, run, updates, diff, finish, tool, ctx, command, notices } = await fallbackReview(t);
+	const launches: string[] = [];
+	onLaunch(events, async ({ model }) => { launches.push(model); return undefined; });
 	const head = git("rev-parse", "HEAD").toString().trim();
 	answers.push([...diff, call("log_an_issue", { title: "Interrupted", severity: "high", evidence: "Observed" })],
 		() => {
@@ -576,6 +612,7 @@ test("quota fallback starts fresh against the same commits, records both session
 	const result = await run();
 	const r = result.structuredContent;
 	assert.equal(r.outcome, "clean", r.summary);
+	assert.deepEqual(launches, ["one/main", "two/team/backup"]);
 	assert.equal(r.head, head);
 	assert.equal(r.round, 1);
 	assert.equal(r.model, "two/team/backup");
@@ -1301,7 +1338,8 @@ test("registered review tool runs a separate Pi CLI with an isolated transcript 
 	let accounted = 0;
 	const tools: Record<string, any> = {};
 	const commands: Record<string, any> = {};
-	extension({ registerTool(tool: any) { tools[tool.name] = tool; }, on() {},
+	const events = createEventBus();
+	extension({ events, registerTool(tool: any) { tools[tool.name] = tool; }, on() {},
 		registerCommand(name: string, command: any) { commands[name] = command; }, appendUsage() { accounted++; },
 		appendEntry(type: string, data: unknown) { ctx.sessionManager.appendCustomEntry(type, data); } } as any);
 	const { answers, requests: transcripts, modelRegistry, model } = await mockProvider(t, cwd);
@@ -1309,13 +1347,18 @@ test("registered review tool runs a separate Pi CLI with an isolated transcript 
 	t.mock.timers.enable({ apis: ["setInterval"] });
 	const probe = join(cwd, "probe.ts"), witness = join(cwd, "reviewer-pid.json");
 	writeFileSync(probe, `import { writeFileSync } from "node:fs";
-		export default pi => pi.on("before_agent_start", () => {
-			writeFileSync(${JSON.stringify(witness)}, JSON.stringify({ pid: process.pid, cwd: process.cwd() }));
-		});`);
-	const plan = JSON.stringify({ args: ["-e", probe] });
-	writeFileSync(join(cwd, "review.json"), JSON.stringify({
-		launchArgsCommand: [process.execPath, "-e", `console.log(${JSON.stringify(plan)})`],
-	}));
+		export default pi => {
+			${verifyPreset}
+			pi.on("before_agent_start", () => {
+				writeFileSync(${JSON.stringify(witness)}, JSON.stringify({ pid: process.pid, cwd: process.cwd() }));
+			});
+		};`);
+	const removeProbe = onLaunch(events, async request => {
+		assert.equal(request.role, "pi-review");
+		assert.equal(request.cwd, cwd);
+		assert.equal(request.model, "fake/test");
+		return { fingerprint: "probe", extensions: [probe] };
+	});
 	answers.push(() => {
 		t.mock.timers.tick(1000);
 		return [call("git", { operation: "diff" }), call("grep", { pattern: "FEATURE", literal: true, ignoreCase: true, path: "code" })];
@@ -1328,6 +1371,7 @@ test("registered review tool runs a separate Pi CLI with an isolated transcript 
 	const execute = (signal?: AbortSignal) => tools.review.execute("id", { cwd }, signal,
 		(update: typeof updates[number]) => updates.push(update), ctx);
 	const res = await execute();
+	removeProbe();
 	// The timer and finding refresh don't count as calls. A batch counts per call.
 	assert.deepEqual(updates.map(u => u.content[0].text.match(/\d+ tool calls?/)?.[0]), [
 		"0 tool calls", "0 tool calls", "1 tool call", "2 tool calls", "3 tool calls", "3 tool calls", "4 tool calls",

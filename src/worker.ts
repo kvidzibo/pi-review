@@ -176,9 +176,15 @@ export default async function worker(pi: ExtensionAPI) {
 		send({ type: "failure", error });
 		return { action: "handled" as const };
 	}
+	const expected = process.env.PI_CONTEXT_FINGERPRINT;
 	pi.on("input", (_, ctx) => {
+		if (expected) {
+			let active: string | undefined;
+			pi.events.emit("pi-context:active-v1", { reply(id: string) { active = id; } });
+			if (active !== expected) return rejectInput("pi-context preset changed or did not load. Check /pi-context.");
+		}
 		if (provider && !ctx.modelRegistry.getRegisteredProviderIds().includes(provider)) {
-			return rejectInput(`Enable the ${provider} provider extension in the reviewer launch plan.`);
+			return rejectInput(`Enable the ${provider} provider extension in the reviewer preset.`);
 		}
 		if (!ctx.model || ctx.model.provider + "/" + ctx.model.id !== model || ctx.thinkingLevel !== thinking) {
 			return rejectInput("Review model or thinking level unavailable in worker: " + model);

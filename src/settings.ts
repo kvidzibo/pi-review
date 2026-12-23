@@ -7,7 +7,6 @@ import { editBottomBar } from "./bottom-bar.ts";
 import { reviewCard } from "./card.ts";
 import { worktree } from "./git.ts";
 import { atomic, history, plain, reportPath } from "./history.ts";
-import { validateLaunchCommand } from "./launch.ts";
 import { defaults, settingsSchema, summaryModes, thinkingLevels, type Settings } from "./schema.ts";
 
 export function parseSettings(raw: string): Settings {
@@ -18,11 +17,8 @@ export function parseSettings(raw: string): Settings {
 		throw new Error("Invalid review.json. Legacy bashOnly must be a boolean.");
 	}
 	const settings = { ...defaults, ...current };
-	if (current.launchArgsCommand !== undefined && !validateLaunchCommand(current.launchArgsCommand)) {
-		throw new Error("Invalid review.json. launchArgsCommand must be an array with an executable and optional string arguments.");
-	}
 	if (!Value.Check(settingsSchema, settings)) {
-		throw new Error("Invalid review.json. Expected optional model and fallbackModel (provider/id), thinking, fallbackThinking, fullRounds (1–100), mediumLimit (0–100), taskSummary (compact, detailed, issues, off), statusIcon (boolean), bottomBar (short, round, elapsed, findings, result, runs, total as booleans).");
+		throw new Error("Invalid review.json. Expected optional model and fallbackModel (provider/id), providerExtensions (PROVIDER=PATH strings), thinking, fallbackThinking, fullRounds (1–100), mediumLimit (0–100), taskSummary (compact, detailed, issues, off), statusIcon (boolean), bottomBar (short, round, elapsed, findings, result, runs, total as booleans).");
 	}
 	return settings;
 }

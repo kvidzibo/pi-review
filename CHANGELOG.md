@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Run each review in a separate Pi process with its own provider, tools and transcript. Optionally configure `launchArgsCommand` for a dedicated pi-context preset. Provider extensions must be enabled in the worker.
+- Run each review in a separate Pi process with its own provider, tools and transcript. Optional pi-context presets are resolved through Pi’s event bus without a launcher command. Provider extensions must be enabled in the worker.
 
 - Show time first in the review footer and colour it and the run count to match the review icon. Replace checks and crosses with status colour in short format and plain verdict labels in full format.
 

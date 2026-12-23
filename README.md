@@ -153,19 +153,19 @@ Use a real provider/model available in Pi. Thinking levels: `off`, `minimal`, `l
 
 Each attempt runs the host’s bundled `pi --print` in a fresh process. Standalone reviews disable extension discovery, project context files, skills, prompt templates, MCP and built-in tools. Pi in the worker calls the provider, handles retries, runs the reviewer tools and saves its own transcript. The parent checkpoints findings, accounts for usage and handles Bash through the original permission hooks. The reviewer must submit a valid `finish_review`; text or a successful process exit alone never counts.
 
-The worker must be able to load the exact model, thinking level and credentials independently. Settings or keys available only in the parent process are not copied. If your model uses a provider extension, enable it in the launch plan (e.g. return `{"args":["--no-extensions","-e","/absolute/path/to/provider.ts"]}`) or keep it enabled in the reviewer preset. A missing provider extension fails the review rather than silently routing to a built-in provider with the same name.
+The worker must be able to load the exact model, thinking level and credentials independently. It does not inherit session-only keys or provider registrations. A missing provider extension fails the review rather than silently routing to a built-in provider with the same name.
 
-To customize reviewer context, enable pi-context in the user’s Pi settings, assign a preset to **pi-review** in **/pi-context → Presets → Agent assignments**, then add this to `review.json` via **Edit raw JSON**:
+**Optional presets:** Enable [pi-context](https://github.com/kvidzibo/pi-context) in Pi’s user settings. In **/pi-context → Presets → Agent assignments**, assign a preset to **pi-review**. No launcher command or executable on PATH is needed. Before each attempt, including fallback, pi-review requests a plan through Pi’s event bus for the review worktree and model. A role assignment takes precedence over a matching model preset. Without pi-context or a matching preset, the reviewer stays standalone.
+
+A filtered preset loads only its selected extensions alongside the reviewer. Other presets allow Pi’s normal extension discovery. Use trusted extensions only. If the plan fails or the worker cannot verify the same preset before the first model request, the review stops.
+
+For a provider-only preset like **Bundled · Reviewer**, list any extension-backed providers in `review.json` via **Edit raw JSON**. Use an absolute path to each enabled user extension. Pi-context selects the matching provider for each attempt. Built-in providers need no entry.
 
 ```json
 {
-  "launchArgsCommand": ["pi-context", "launch", "--role", "pi-review"]
+  "providerExtensions": ["claude-bridge=/absolute/path/to/pi-claude-bridge/index.ts"]
 }
 ```
-
-Use pi-context 0.19+ on PATH, or replace `"pi-context"` with `"node", "/absolute/path/to/pi-context/bin/pi-context.js"`. Remove the field to return to standalone operation. Merely installing pi-context does not change the default. Preset rules and description overrides can change what the reviewer sees; the review tool set and completion checks are enforced by pi-review.
-
-The optional command is an executable and arguments, not shell text. It runs in the reviewed worktree before **each** worker starts, including fallback, with `PI_CHILD_MODEL` and `PI_CHILD_THINKING` set for that attempt. It must print one JSON object containing Pi `args` (string array) and/or `env` (string map) within 15 seconds. Invalid output or a failed command fails the review. Launch plans may enable extension discovery. Use trusted commands and extensions only: they run as your user, can inspect review data and are not sandboxed.
 
 ### Fallback reviewer
 

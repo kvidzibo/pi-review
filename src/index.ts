@@ -69,7 +69,7 @@ export default function piReview(pi: ExtensionAPI) {
 		lifetime.signal.throwIfAborted();
 		if (active.has(tree.dir)) throw new Error("Review already in progress in this worktree.");
 		let toolCalls = 0;
-		const { reviewer, model, thinking } = createReviewer(ctx, settings, tree.sessionCwd, message => {
+		const { reviewer, model, thinking } = createReviewer(pi.events, ctx, settings, tree.sessionCwd, message => {
 			pi.appendUsage({ kind: "review", model: message.model, provider: message.provider, usage: message.usage });
 		}, () => {
 			toolCalls++;

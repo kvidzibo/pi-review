@@ -4,12 +4,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { clampThinkingLevel, type AssistantMessage } from "@earendil-works/pi-ai";
-import { getPackageDir, SessionManager, type ExtensionContext, type ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import { getPackageDir, SessionManager, type EventBus, type ExtensionContext, type ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { inspectionLimit } from "./git.ts";
 import type { Settings } from "./schema.ts";
 import type { Assignment, Reviewer } from "./review.ts";
 import { providerFailure, ProviderFailure, quota } from "./fallback.ts";
-import { childOptions, launchOptions, watchChild } from "./launch.ts";
+import { launchOptions, watchWorker } from "./launch.ts";
 import { reviewTools, type Event } from "./worker.ts";
 
 function instructions(bash: boolean) {
@@ -49,7 +49,7 @@ function reviewSession(parent: ExtensionContext["sessionManager"], cwd: string) 
 	return SessionManager.create(cwd, dir, { parentSession });
 }
 
-export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "model" | "thinkingLevel" | "sessionManager">,
+export function createReviewer(events: EventBus, ctx: Pick<ExtensionContext, "modelRegistry" | "model" | "thinkingLevel" | "sessionManager">,
 	settings: Settings, sessionCwd: string, account: (message: AssistantMessage) => void, onToolCall: () => void,
 	exhausted: Set<string>, bash?: ReturnType<typeof bashInspection>) {
 	function find(name: string) {
@@ -91,7 +91,7 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 	};
 	async function attempt({ cwd, run, previous, recordSession, log, signal }: Assignment,
 		model: NonNullable<ExtensionContext["model"]>, thinking: typeof level) {
-		const plan = await launchOptions(settings.launchArgsCommand, run.model, thinking, cwd, signal);
+		const plan = await launchOptions(events, run.model, cwd, signal, settings.providerExtensions);
 		signal.throwIfAborted();
 		const brief = { cwd, target: run.target, scope: run.scope, base: run.base, head: run.head,
 			requirements: run.requirements, previous };
@@ -115,12 +115,12 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 			"--thinking", thinking, "--system-prompt", instructions(!!bash), "--append-system-prompt", "",
 			...plan.args, "-e", fileURLToPath(new URL("./worker.ts", import.meta.url))],
 			{ cwd, env: { ...plan.env, PI_SUBAGENT_DEPTH: "1", PI_REVIEW_WORKER: JSON.stringify(setup) },
-				...childOptions, execArgv: [], stdio: ["pipe", "ignore", "pipe", "ipc"] });
+				detached: process.platform !== "win32", windowsHide: true, execArgv: [], stdio: ["pipe", "ignore", "pipe", "ipc"] });
 
 		let report: Awaited<ReturnType<Reviewer>> | undefined;
 		let lastError: Error | undefined;
 		let diagnostics = "", started = false;
-		const task = watchChild(child, signal, 30_000, "Pi review worker startup timed out.");
+		const task = watchWorker(child, signal);
 		async function handle(event: Event) {
 			if (task.stopped) return;
 			switch (event.type) {
