@@ -1,6 +1,7 @@
 import { clampThinkingLevel, StringEnum, validateToolCall, type AssistantMessage, type Context, type Message, type Tool } from "@earendil-works/pi-ai";
 import { SessionManager, type ExtensionContext, type ExtensionToolContext, type RetrySettings } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { sonnet, type AdaptiveReviewer } from "./adaptive.ts";
 import { runCode } from "./codemode.ts";
 import { grep, inspectionLimit, listTree, readBlob } from "./git.ts";
 import { issue, text, type Settings } from "./schema.ts";
@@ -98,7 +99,7 @@ function reviewSession(parent: ExtensionContext["sessionManager"], cwd: string) 
 
 export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "model" | "thinkingLevel" | "sessionManager">,
 	settings: Settings, sessionCwd: string, account: (message: AssistantMessage) => void, onToolCall: () => void,
-	exhausted: Set<string>, retry?: RetrySettings, bash?: ReturnType<typeof bashInspection>) {
+	exhausted: Set<string>, adaptive: AdaptiveReviewer, retry?: RetrySettings, bash?: ReturnType<typeof bashInspection>) {
 	const inspections = bash ? [...reads, bashTool] : reads;
 	const tools: Tool[] = [...reads, ...direct, ...(bash ? [bashTool] : []), {
 		name: "codemode",
@@ -110,7 +111,13 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 		const slash = name.indexOf("/");
 		return ctx.modelRegistry.find(name.slice(0, slash), name.slice(slash + 1));
 	}
-	const primary = settings.model ? find(settings.model) : ctx.model;
+	const configured = settings.model ? find(settings.model) : ctx.model;
+	// Pin this choice for the entire review, including any retries. Responses
+	// from this attempt inform the next review, never the current one.
+	const pace = adaptive.decide(settings.adaptive, configured ? `${configured.provider}/${configured.id}` : "");
+	const alternative = pace?.saving ? find(sonnet) : undefined;
+	if (pace?.saving && !alternative) pace.reason = "Sonnet unavailable · Using the configured reviewer";
+	const primary = alternative ?? configured;
 	const name = primary ? `${primary.provider}/${primary.id}` : settings.model ?? "session";
 	const fallback = settings.fallbackModel !== name ? settings.fallbackModel : undefined;
 	if (!primary && !fallback) throw new Error("No reviewer model available. Check /pi-review.");
@@ -183,7 +190,10 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 				default: throw new Error("Unknown tool.");
 			}
 		}
-		const request = async () => ctx.modelRegistry.streamSimple(model, context, { signal, reasoning }).result();
+		// Direct registry calls bypass the main agent's after_provider_response hook.
+		const request = async () => ctx.modelRegistry.streamSimple(model, context, {
+			signal, reasoning, onResponse: model.provider === "claude-bridge" ? response => adaptive.observe(response) : undefined,
+		}).result();
 		function record(answer: AssistantMessage) {
 			account(answer);
 			session?.appendMessage(answer);
@@ -283,5 +293,5 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 		}
 		throw new Error(`Reviewer reached the ${maxTurns}-turn limit.`);
 	}
-	return { reviewer, thinking, model: name };
+	return { reviewer, thinking, model: name, pace };
 }

@@ -107,6 +107,11 @@ interface CardOptions { expanded: boolean; outputPad: number; key: string; cwd?:
 
 export type ReviewDisplay = CardResult | (Progress & { findings?: Result["findings"] });
 
+export function paceLine(pace: NonNullable<Progress["pace"]>, theme: Theme) {
+	const usage = pace.usage ? theme.fg("text", plain(pace.usage)) + theme.fg("muted", " · ") : "";
+	return usage + theme.fg(pace.saving ? "warning" : pace.usage ? "success" : "muted", plain(pace.reason));
+}
+
 export function reviewCard(r: ReviewDisplay, theme: Theme, options: CardOptions): Component {
 	const bg = options.saved ? "summary" : r.status === "running" ? "toolPendingBg"
 		: r.status !== "completed" || r.outcome === "failed" ? "toolErrorBg"
@@ -149,6 +154,7 @@ export function reviewCard(r: ReviewDisplay, theme: Theme, options: CardOptions)
 		const metadata = [plain(r.head.slice(0, 10)), plain(r.model)];
 		if (r.thinking) metadata.push(`thinking: ${plain(r.thinking)}`);
 		fields(metadata.map(muted), r.status !== "running" && r.outcome === "clean" ? muted("No findings") : "");
+		if (r.status === "running" && r.pace) lines.push(paceLine(r.pace, theme));
 		if (r.fallback) lines.push(theme.fg("warning", `Fallback from ${plain(r.fallback.from)}: ${plain(r.fallback.reason)}`));
 		if (cwd) lines.push(muted(plain(cwd)));
 		if (r.status === "running") {
