@@ -696,26 +696,33 @@ test("without Pi Bash, reviewer and scripts retain pinned reads but cannot call 
 	assert.equal(commands.length, 0);
 });
 
-test("clickable status follows live tool and command reviews, including retries and cycle resets", async t => {
+test("clickable footer keeps session totals across tasks, worktrees, manual reviews, reload and resume", async t => {
 	const { cwd, git } = featureRepo(t);
 	let tool: any, command: any;
-	extension({ registerTool(value: any) { tool = value; }, registerCommand(name: string, value: any) {
+	const events: Record<string, any> = {};
+	const load = () => extension({ registerTool(value: any) { tool = value; }, registerCommand(name: string, value: any) {
 		if (name === "review") command = value;
-	}, on() {}, appendUsage() {} } as any);
+	}, on(event: string, handler: any) { events[event] = handler; }, appendUsage() {},
+	appendEntry(type: string, data: unknown) { ctx.sessionManager.appendCustomEntry(type, data); } } as any);
 	initTheme("dark");
-	let details: Component | undefined, opened = 0;
+	let details: Component | undefined, overview: Component | undefined, opened = 0;
 	const statuses = new Map([["first", "界  cache"], ["tasks", "Tasks 2"]]);
 	const dock = new Container();
-	const session = { sessionManager: SessionManager.inMemory(cwd), state: {}, getContextUsage() {} };
+	const sessionDir = join(cwd, "sessions");
+	const parent = SessionManager.create(cwd, sessionDir);
+	const root = parent.appendMessage({ role: "user", content: "Review this change", timestamp: Date.now() });
+	const session = { sessionManager: parent, state: {}, getContextUsage() {} };
 	const data = { getExtensionStatuses: () => statuses, getGitBranch: () => "feature", getAvailableProviderCount: () => 0, onBranchChange: () => () => {} };
-	const original = new FooterComponent(session as any, data);
+	let original = new FooterComponent(session as any, data);
 	dock.addChild(original);
 	const tui = { children: [dock], terminal: { rows: 30 }, requestRender() {} };
 	const ui = {
 		theme, notify() {},
-		setStatus(key: string, text: string) { statuses.set(key, text); },
-		setWidget(_key: string, factory?: (t: typeof tui, palette: typeof theme) => Component) {
-			if (factory) assert.deepEqual(factory(tui, theme).render(80), []);
+		setStatus(key: string, text?: string) { if (text === undefined) statuses.delete(key); else statuses.set(key, text); },
+		onTerminalInput() { return () => {}; },
+		setWidget(key: string, factory?: (t: typeof tui, palette: typeof theme) => Component) {
+			if (key === "pi-review-overview") overview = factory?.(tui, theme);
+			else if (factory) assert.deepEqual(factory(tui, theme).render(80), []);
 		},
 		setFooter(factory: (t: typeof tui, palette: typeof theme, footerData: typeof data) => Component) {
 			dock.clear();
@@ -740,8 +747,10 @@ test("clickable status follows live tool and command reviews, including retries 
 	const diff = call("git", { operation: "diff" });
 	const finish = (count = 0) => call("finish_review", { count, summary: "Checked", limits: [] });
 	const answers = [diff, call("log_an_issue", { title: "Missing timeout", severity: "high", file: "code", line: 1, evidence: "Never expires" }), finish(1)];
-	const ctx = { cwd, ui, mode: "tui", sessionManager: SessionManager.inMemory(cwd), model: { provider: "fake", id: "test", reasoning: false },
+	const ctx = { cwd, ui, mode: "tui", sessionManager: parent, model: { provider: "fake", id: "test", reasoning: false },
 		modelRegistry: { streamSimple: () => ({ result: async () => ({ role: "assistant", content: answers.splice(0, 1), stopReason: "toolUse" }) }) } };
+	load();
+	await events.session_start({ type: "session_start", reason: "startup" }, ctx);
 	const live: string[] = [];
 	await tool.execute("id", { cwd }, undefined, () => {
 		if (!live.length) {
@@ -762,6 +771,9 @@ test("clickable status follows live tool and command reviews, including retries 
 	assert.ok(screen().includes(cwd));
 	assert.doesNotMatch(screen(), /comment\.md/);
 	assert.match(line(), /\uf4af  1 finding · 1 run · /);
+	const firstFooter = line();
+	await events.agent_settled({ type: "agent_settled" }, ctx);
+	assert.equal(line(), firstFooter);
 	for (const width of [1, 8, 23]) assert.ok(visibleWidth(line(width)) <= width);
 	details!.handleInput!("\x1b");
 	assert.equal(details, undefined);
@@ -781,12 +793,72 @@ test("clickable status follows live tool and command reviews, including retries 
 	writeFileSync(join(cwd, "review.json"), JSON.stringify({ statusIcon: false }));
 	answers.push(diff, finish());
 	await command.handler("", ctx);
-	assert.match(line(), /^New \[review\] ✔ Clean · 1 run · /);
+	assert.match(line(), /^New \[review\] ✔ Clean · 4 runs · /);
 	writeFileSync(join(cwd, "review.json"), JSON.stringify({ bottomBar: { short: true, total: false } }));
 	answers.push(diff, finish());
 	await command.handler("", ctx);
-	assert.equal(line(), "New \uf4af  ✔ · ×2 Tasks 2");
+	assert.equal(line(), "New \uf4af  ✔ · ×5 Tasks 2");
 	assert.match(screen(), /✓ Clean · Round 2/); // An open view stays pinned to the clicked attempt.
+	details!.handleInput!("\x1b");
+	await Promise.resolve();
+
+	const other = join(cwd, "second-worktree");
+	git("worktree", "add", "--detach", "-q", other);
+	writeFileSync(join(cwd, "review.json"), "{}");
+	answers.push(diff, call("finish_review", { count: 0, summary: "Checked second worktree", limits: [] }));
+	const result = await tool.execute("id", { cwd: other }, undefined, undefined, ctx);
+	assert.equal(result.details.round, 1);
+	assert.equal(result.details.outcome, "clean");
+	const otherGitDir = git("-C", other, "rev-parse", "--absolute-git-dir").toString().trim();
+	const elapsed = [...history(join(cwd, ".git", "pi-review")), ...history(join(otherGitDir, "pi-review"))]
+		.reduce((sum, run) => sum + run.durationMs, 0);
+	const fullFooter = `New \uf4af  ✔ Clean · 6 runs · ${duration(elapsed)} Tasks 2`;
+	assert.equal(line(), fullFooter);
+	await events.agent_settled({ type: "agent_settled" }, ctx);
+	assert.equal(line(), fullFooter);
+
+	const checkRestoredFooter = () => {
+		assert.equal(line(), fullFooter);
+		const time = visibleWidth(fullFooter.slice(0, fullFooter.lastIndexOf(" · ") + 3));
+		assert.ok(click(time)?.handled);
+		const list = stripTerminalSequences(overview!.render(140).join("\n"));
+		assert.match(list, /Finished reviews\s+6\b/);
+		assert.ok(list.includes(`${cwd} ·`));
+		assert.ok(list.includes(`${other} ·`));
+		assert.ok(click(4)?.handled);
+		assert.equal(overview, undefined);
+		assert.match(screen(), /Checked second worktree/);
+		assert.ok(screen().includes(other));
+		details!.handleInput!("\x1b");
+	};
+	const restart = async (reason: "reload" | "fork" | "resume", manager: SessionManager) => {
+		const previousSessionFile = ctx.sessionManager.getSessionFile()!;
+		await events.session_shutdown({ type: "session_shutdown", reason, targetSessionFile: manager.getSessionFile() }, ctx);
+		statuses.delete("pi-review");
+		ctx.sessionManager = session.sessionManager = manager;
+		original = new FooterComponent(session as any, data);
+		dock.clear();
+		dock.addChild(original);
+		load();
+		await events.session_start({ type: "session_start", reason, ...(reason !== "reload" && { previousSessionFile }) }, ctx);
+	};
+	// Reviews on another conversation branch still belong to this session.
+	parent.branch(root);
+	parent.appendMessage({ role: "user", content: "Continue on a different branch", timestamp: Date.now() });
+	await restart("reload", parent);
+	checkRestoredFooter();
+
+	const file = parent.getSessionFile()!;
+	const fork = SessionManager.forkFrom(file, cwd, sessionDir);
+	assert.notEqual(fork.getSessionId(), parent.getSessionId());
+	assert.deepEqual(fork.getEntries(), parent.getEntries());
+	await restart("fork", fork);
+	assert.equal(line(), "New Tasks 2");
+	await restart("resume", SessionManager.open(file, sessionDir));
+	checkRestoredFooter();
+	answers.push(diff, finish());
+	await tool.execute("id", {}, undefined, undefined, ctx);
+	assert.match(line(), /✔ Clean · 7 runs ·/);
 });
 
 test("task rounds count retries across bases without advancing the review policy", async t => {
@@ -799,7 +871,7 @@ test("task rounds count retries across bases without advancing the review policy
 	extension({
 		registerTool(value: any) { tool = value; },
 		registerCommand(name: string, value: any) { if (name === "review") command = value; },
-		on(event: string, handler: any) { events[event] = handler; }, appendUsage() {},
+		on(event: string, handler: any) { events[event] = handler; }, appendUsage() {}, appendEntry() {},
 	} as any);
 	initTheme("dark");
 	let status = "";
@@ -838,7 +910,9 @@ test("task rounds count retries across bases without advancing the review policy
 	assert.deepEqual(policy, [1, 1, 1, 2, 2, 1]);
 	const runs = history(join(cwd, ".git", "pi-review"));
 	assert.deepEqual(runs.map(r => r.round), policy);
-	assert.ok(status.endsWith(`✔ Clean · 6 runs · ${duration(runs.reduce((sum, r) => sum + r.durationMs, 0))}`), status);
+	const otherGitDir = git("-C", other, "rev-parse", "--absolute-git-dir").toString().trim();
+	const elapsed = [...runs, ...history(join(otherGitDir, "pi-review"))].reduce((sum, r) => sum + r.durationMs, 0);
+	assert.ok(status.endsWith(`✔ Clean · 7 runs · ${duration(elapsed)}`), status);
 	await events.agent_settled({}, ctx);
 	let opened = false;
 	await command.handler("recap", { ...ctx, ui: { ...ctx.ui, custom(factory: any) {
@@ -857,7 +931,7 @@ test("task rounds count retries across bases without advancing the review policy
 	} } });
 	assert.ok(opened);
 	assert.equal(await run(1, first, false), 2);
-	assert.match(status, /✔ Clean · 1 run ·/);
+	assert.match(status, /✔ Clean · 8 runs ·/);
 
 	// Fail the final report write after the initial checkpoint and live row.
 	const report = join(cwd, ".git", "pi-review", "comment.md");
@@ -868,10 +942,10 @@ test("task rounds count retries across bases without advancing the review policy
 			mkdirSync(report);
 		}
 	}, ctx), /EISDIR|ENOTDIR|EPERM/);
-	assert.match(status, /✖ Failed · 2 runs/);
+	assert.match(status, /✖ Failed · 9 runs/);
 	rmSync(report, { recursive: true });
 	await run(3, first, false);
-	assert.match(status, /✔ Clean · 3 runs/);
+	assert.match(status, /✔ Clean · 10 runs/);
 	const notices: string[] = [];
 	await events.agent_settled({}, { ...ctx, ui: { ...ctx.ui, notify: (s: string) => notices.push(stripTerminalSequences(s)) } });
 	assert.match(notices[0], /Round 2: × Failed → Round 3 \(retry\): ✓ Clean/);
@@ -884,7 +958,7 @@ test("only current task review results reach the terminal once at settlement", a
 		registerTool(tool: any) { tools[tool.name] = tool; },
 		registerCommand(name: string, command: any) { commands[name] = command; },
 		on(event: string, handler: any) { events[event] = handler; },
-		appendUsage() {},
+		appendUsage() {}, appendEntry() {},
 	} as any);
 	const notices: string[] = [];
 	const answers: ReturnType<typeof call>[] = [];
@@ -1002,7 +1076,7 @@ test("diff pages report outstanding paths and other limits cannot hide missing d
 	writeFileSync(join(cwd, "large"), "x".repeat(18000) + "end\n");
 	git("add", "large"); git("commit", "-qm", "add large");
 	const tools: Record<string, any> = {};
-	extension({ registerTool(tool: any) { tools[tool.name] = tool; }, registerCommand() {}, on() {}, appendUsage() {} } as any);
+	extension({ registerTool(tool: any) { tools[tool.name] = tool; }, registerCommand() {}, on() {}, appendUsage() {}, appendEntry() {} } as any);
 	const answers: ReturnType<typeof call>[] = [];
 	const replies: string[] = [];
 	const ctx = { cwd, sessionManager: SessionManager.inMemory(cwd), model: { provider: "fake", id: "test", reasoning: false },
@@ -1126,7 +1200,8 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	assert.equal(parent.buildSessionContext().messages.length, 1);
 	const link = parent.getLeafEntry();
 	assert.equal(link?.type, "custom");
-	assert.deepEqual(link.data, { sessionId: id });
+	assert.equal(link.customType, "pi-review");
+	assert.equal((link.data as { sessionId: string }).sessionId, id);
 	assert.ok(!readFileSync(res.details.report, "utf8").includes(id));
 	const notices: string[] = [];
 	await commands.review.handler("history", { cwd, ui: { notify: (s: string) => notices.push(s) } });

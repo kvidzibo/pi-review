@@ -50,6 +50,9 @@ export type Result = Static<typeof result>;
 // Older sessions have no thinking level; don't infer one from current settings.
 export const cardResult = Type.Object({ ...result.properties, thinking: Type.Optional(Type.String()) }, strict);
 export type CardResult = Static<typeof cardResult>;
+export const sessionReview = Type.Object({
+	parentId: Type.String(), cwd: Type.String(), durationMs: Type.Number({ minimum: 0 }), result: cardResult,
+});
 export const progress = Type.Object({
 	status: Type.Literal("running"), round: result.properties.round, scope: result.properties.scope,
 	head: Type.String(), model: Type.String(), fallback, thinking: Type.String(), count: Type.Integer(), toolCalls: Type.Integer(), elapsed: Type.String(),

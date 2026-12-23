@@ -4,24 +4,21 @@ import { statusLine, type BarSettings } from "./bottom-bar.ts";
 import type { ReviewDisplay } from "./card.ts";
 import { footerIcons } from "./footer-icon.ts";
 import { plain } from "./history.ts";
-import { overview, type Entry } from "./overview.ts";
-import type { Run } from "./schema.ts";
-import type { ReviewGroup } from "./summary.ts";
+import { overview } from "./overview.ts";
 import { showReview } from "./settings.ts";
 
 interface Attempt {
 	cwd: string;
 	result: ReviewDisplay;
 	durationMs?: number;
-	prior: Entry[];
-	priorMs: number;
 }
 
 // Keep one row across worktrees. A click follows the displayed attempt through completion,
 // even if another worktree starts a review while the details are open.
 export class ReviewStatus {
 	private active = new Set<Attempt>();
-	private latest?: Attempt;
+	private finished: Attempt[] = [];
+	private total = 0;
 	private mounted = false;
 	private current?: Attempt;
 	private text = "";
@@ -48,32 +45,38 @@ export class ReviewStatus {
 		return bar.round === false && bar.findings === false ? undefined : "Starting review";
 	}
 
-	start(ctx: ExtensionContext, cwd: string, history: Run[] | ReviewGroup["rounds"]) {
-		const prior = history.map(run => ({ cwd, result: "r" in run ? run.r : run, durationMs: run.durationMs }));
-		const priorMs = prior.reduce((sum, r) => sum + r.durationMs, 0);
+	restore(ctx: ExtensionContext, finished: Attempt[], settings: BarSettings) {
+		this.finished = finished;
+		this.total = finished.reduce((sum, item) => sum + (item.durationMs ?? 0), 0);
+		this.current = finished.at(-1);
+		this.configure(ctx, settings);
+	}
+
+	start(ctx: ExtensionContext, cwd: string) {
 		let item: Attempt;
 		return (result: ReviewDisplay, durationMs?: number) => {
 			const wasRunning = this.active.size > 0;
-			item ??= { cwd, prior, priorMs, result };
+			item ??= { cwd, result };
 			item.result = result;
 			item.durationMs = durationMs;
 			if (result.status === "running") this.active.add(item);
 			else {
 				this.active.delete(item);
-				this.latest = item;
+				this.finished.push(item);
+				this.total += durationMs ?? 0;
 			}
 			if (wasRunning !== (this.active.size > 0)) this.panel?.close();
-			this.current = [...this.active].at(-1) ?? this.latest;
+			this.current = [...this.active].at(-1) ?? this.finished.at(-1);
 			this.publish(ctx);
 		};
 	}
 
 	private publish(ctx: ExtensionContext) {
 		if (!this.current) return;
-		const { result, prior, priorMs, durationMs } = this.current;
+		const { result } = this.current;
 		this.time = "";
 		this.text = statusLine(ctx.ui.theme, this.settings, result.status === "running" ? result : {
-			status: result.status, outcome: result.outcome, count: result.findings.length, runs: prior.length + 1, total: priorMs + (durationMs ?? 0),
+			status: result.status, outcome: result.outcome, count: result.findings.length, runs: this.finished.length, total: this.total,
 		}, ctx.mode !== "tui" ? undefined : (color, glyph) => (this.icons ??= footerIcons(ctx.ui)).render(ctx.ui.theme, color, glyph),
 		time => this.time = time);
 		if (!this.time) this.panel?.close();
@@ -99,7 +102,7 @@ export class ReviewStatus {
 		let shown: Attempt | undefined;
 		const panel = overview(ctx.ui, () => {
 			if (this.active.size) return [...this.active];
-			return this.latest ? [...this.latest.prior, this.latest] : [];
+			return this.finished;
 		});
 		this.panel = panel;
 		let row = -1, line = "", text = "", time = "", open = false;

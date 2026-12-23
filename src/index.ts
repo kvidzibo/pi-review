@@ -7,7 +7,7 @@ import { worktree } from "./git.ts";
 import { describe, history, plain } from "./history.ts";
 import { review } from "./review.ts";
 import { bashInspection, createReviewer } from "./reviewer.ts";
-import { cardResult, progress, result, reviewArgs, type CardResult, type Input, type Progress, type Result, type Run } from "./schema.ts";
+import { cardResult, progress, result, reviewArgs, sessionReview, type CardResult, type Input, type Progress, type Result, type Run } from "./schema.ts";
 import { openSettings, readSettings } from "./settings.ts";
 import { ReviewStatus } from "./status.ts";
 import { historyNotice, notice, reviewNotice, showRecap, taskSummary, type ReviewGroup } from "./summary.ts";
@@ -23,6 +23,16 @@ export default function piReview(pi: ExtensionAPI) {
 	const lifetime = new AbortController();
 	const pending = new Map<string, ReviewGroup>();
 	let latest: ReviewGroup[] = [];
+	pi.on("session_start", (_event, ctx) => {
+		if (ctx.mode !== "tui") return;
+		// A fork can inherit entries from a different session. Within this session,
+		// count all work, including reviews on other branches of the conversation.
+		const parentId = ctx.sessionManager.getSessionId();
+		const finished = ctx.sessionManager.getEntries().flatMap(entry =>
+			entry.type === "custom" && entry.customType === "pi-review" && Value.Check(sessionReview, entry.data) &&
+			entry.data.parentId === parentId ? [entry.data] : []);
+		if (finished.length) status.restore(ctx, finished, readSettings(config));
+	});
 	pi.on("session_shutdown", event => {
 		lifetime.abort();
 		// On quit Pi can leave the last footer in the terminal transcript.
@@ -87,20 +97,19 @@ export default function piReview(pi: ExtensionAPI) {
 		};
 		const timer = ctx.mode === "tui" ? setInterval(refresh, 1000).unref() : undefined;
 		try {
-			const r = await review(tree, args, { ...settings, thinking }, model, cancel, reviewer, (run, prior) => {
+			const r = await review(tree, args, { ...settings, thinking }, model, cancel, reviewer, run => {
 				current = run;
-				if (ctx.mode === "tui") display ??= status.start(ctx, tree.cwd, taskPrior ?? prior);
+				if (ctx.mode === "tui") display ??= status.start(ctx, tree.cwd);
 				refresh();
 			});
-			// Link back without adding model context. Write the working session last for
-			// --continue; Pi decides ties when the filesystem gives both files the same mtime.
-			if (r.sessionId && !lifetime.signal.aborted) pi.appendEntry("pi-review", { sessionId: r.sessionId });
 			shown = taskRound ? { ...r, round: taskRound } : r;
 			return { r, shown, thinking: current!.thinking, durationMs: performance.now() - started };
 		} catch (error) {
 			// A persistence error after the first progress update still consumed a visible round.
 			failedDuration = performance.now() - started;
-			if (current) shown = { ...current, round: taskRound ?? current.round, report: "", status: "failed", outcome: "failed",
+			if (current) shown = { base: current.base, head: current.head, scope: current.scope, model: current.model,
+				findings: current.findings, limits: current.limits, fallback: current.fallback, sessionId: current.sessionId,
+				round: taskRound ?? current.round, report: "", status: "failed", outcome: "failed",
 				blocked: false, rereview: true, summary: plain(String(error)) };
 			throw error;
 		} finally {
@@ -115,7 +124,11 @@ export default function piReview(pi: ExtensionAPI) {
 					pending.set(key, group);
 				}
 				// The status can outlive comment.md, which is replaced on the next attempt.
-				display?.({ ...shown, thinking: current.thinking, report: "" }, durationMs);
+				const result = { ...shown, thinking: current.thinking, report: "" };
+				display?.(result, durationMs);
+				// Keep the child link and write the working session last for --continue.
+				pi.appendEntry("pi-review", { sessionId: shown.sessionId, parentId: ctx.sessionManager.getSessionId(),
+					cwd: tree.cwd, durationMs, result });
 			}
 		}
 	}
