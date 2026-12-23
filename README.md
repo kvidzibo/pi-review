@@ -174,7 +174,7 @@ The fallback model is off by default. Set it in `/pi-review` or use `fallbackMod
 By default, the fallback follows the `reviewer` thinking setting (omit `fallbackThinking` in JSON). Choose `session` to follow Pi’s active level instead, or pin a level such as `low`. Pi adjusts the requested level separately for each model.
 
 - On a recognized credit or quota error, or if the primary model is unavailable, pi-review switches immediately. With fallback enabled, it skips models that reported exhausted quota for the rest of this Pi session. Reload to try them again after topping up.
-- For temporary provider errors such as throttling or outages, pi-review retries the failed primary request using Pi’s `retry` settings before switching. Cancellation, Git errors, context overflow and invalid review output do not trigger a switch.
+- For temporary provider errors such as throttling or outages, Pi retries the failed request using the worker’s `retry` settings. This applies with or without a fallback and to the backup itself. Cancellation, Git errors, context overflow and invalid review output do not trigger a switch.
 - The backup starts **one fresh review** of the same pinned commits in the same round. It gets its own transcript and must inspect the diff itself. Only its findings count toward the verdict. Any interrupted findings stay in local history. The card and report show the switch; the result’s `model` names the final reviewer. If both fail, the result reports both errors.
 
 Both attempts can incur charges. Only configure a fallback provider you trust with the same review data and tool access, including Bash if enabled.

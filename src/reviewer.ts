@@ -139,8 +139,8 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 					case "answer":
 						account(event.message);
 						lastError = providerFailure(event.message);
-						if (lastError && (!fallback || run.fallback || !(lastError instanceof ProviderFailure) ||
-							lastError.reason !== "provider retries exhausted")) stop(lastError);
+						// Pi owns transient retries on every attempt, including the backup.
+						if (lastError && (!(lastError instanceof ProviderFailure) || lastError.reason !== "provider retries exhausted")) stop(lastError);
 						break;
 					case "call": onToolCall(); break;
 					case "finding": log(event.finding); break;

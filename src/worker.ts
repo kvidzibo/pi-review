@@ -198,16 +198,19 @@ export default async function worker(pi: ExtensionAPI) {
 		if (message.stopReason === "error" && message.errorMessage && shortThrottle(message.errorMessage)) {
 			return { message: { ...message, errorMessage: "429 rate limit: short-window throttle" } };
 		}
+		// Account completed responses before any tools can fail or be cancelled.
+		if (message.stopReason !== "error") send({ type: "answer", message: { ...message, content: [] } });
 		calls = message.content.filter(c => c.type === "toolCall");
 		if (message.stopReason === "length") send({ type: "failure", error: "Reviewer stopped: length" });
 	});
 	pi.on("turn_end", ({ message, toolResults }) => {
 		if (message.role !== "assistant") return;
-		// The parent only needs usage and stop metadata, never the transcript.
-		send({ type: "answer", message: { ...message, content: [] } });
+		// Provider failures have no tools. Let Pi persist them before a hard limit
+		// can stop this worker and start the fallback.
+		if (message.stopReason === "error") return send({ type: "answer", message: { ...message, content: [] } });
 		if (report && toolResults.length === 1 && toolResults[0].toolName === "finish_review" && !toolResults[0].isError) {
 			send({ type: "report", report });
-		} else if (message.stopReason !== "error" && ++turns >= 60 && calls.length) {
+		} else if (++turns >= 60 && calls.length) {
 			send({ type: "failure", error: "Reviewer reached the 60-turn limit." });
 		}
 		report = undefined;

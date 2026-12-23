@@ -608,6 +608,17 @@ test("transient errors retry only the failed turn, then switch once without pois
 	assert.deepEqual(accounted, ["one", "one", "one", "one", "one", "two", "one", "one"]);
 });
 
+test("native retries apply without a fallback and within the backup attempt", async t => {
+	const { answers, config, run, diff, finish, accounted } = await fallbackReview(t);
+	config({});
+	answers.push(diff, "503 Service unavailable", finish);
+	assert.equal((await run()).details.outcome, "clean");
+	config({ fallbackModel: "two/team/backup" });
+	answers.push("429 insufficient_quota", diff, "503 Service unavailable", finish);
+	assert.equal((await run()).details.outcome, "clean");
+	assert.deepEqual(accounted, ["one", "one", "one", "one", "two", "two", "two"]);
+});
+
 test("short-window quota wording takes priority over billing text and does not mark a model exhausted", async t => {
 	const { answers, run, requests, diff, finish } = await fallbackReview(t);
 	const first = "429 You exceeded your current quota, check billing details. Quota exceeded for GenerateRequestsPerMinute";
@@ -1403,6 +1414,7 @@ test("registered review tool runs a separate Pi CLI with an isolated transcript 
 	assert.match(JSON.stringify(transcripts.at(-2)!.messages.at(-1)), /Missing complete git diff/);
 	for (const bad of [[], [call("bash", {})], [finish]]) {
 		const before = transcripts.length;
+		const billed: number = accounted;
 		answers.push(...Array.from({ length: bad.length ? 6 : 1 }, () => bad));
 		const failure = await execute();
 		assert.equal(failure.isError, true);
@@ -1413,6 +1425,7 @@ test("registered review tool runs a separate Pi CLI with an isolated transcript 
 		assert.equal(last.content, failure.details.summary);
 		assert.deepEqual(transcripts[before].messages.map(m => m.role), ["system", "user"]);
 		if (bad.length) assert.match(failure.details.summary, /correction limit/);
+		assert.equal(accounted - billed, bad.length ? 6 : 1);
 		assert.match(JSON.stringify(transcripts.at(-1)), /R1-F1/);
 	}
 
