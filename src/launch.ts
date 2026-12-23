@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { resolve } from "node:path";
 import { getAgentDir, getPackageDir, parseArgs } from "@earendil-works/pi-coding-agent";
 
@@ -61,53 +61,66 @@ function workerEnvironment(): NodeJS.ProcessEnv {
 	return env;
 }
 
-function runCommand([file, ...args]: string[], cwd: string, env: NodeJS.ProcessEnv, signal: AbortSignal): Promise<string> {
-	return new Promise((done, reject) => {
-		// execFile cannot start a detached process group for POSIX tree cleanup.
-		const child = spawn(file, args, { cwd, env, detached: !windows, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-		const chunks: Buffer[] = [];
-		let settled = false, drain: NodeJS.Timeout | undefined;
-		const timeout = setTimeout(() => finish("timed out after 15 seconds"), 15_000);
-		const abort = () => finish();
-		function stop() {
-			if (!child.pid) return;
-			if (windows) { child.kill("SIGKILL"); return; }
-			try { process.kill(-child.pid, "SIGKILL"); }
-			catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") child.kill("SIGKILL"); }
-		}
-		function finish(reason?: string) {
-			if (settled) return;
-			settled = true;
-			clearTimeout(timeout);
+// Both the optional launcher and Pi may leave descendants holding a pipe open.
+// On POSIX give each a process group so cancellation reaches the whole tree.
+export const childOptions = { detached: !windows, windowsHide: true };
+
+export function watchChild(child: ChildProcess, signal: AbortSignal, ms: number, timeoutMessage: string) {
+	let failure: Error | undefined, drain: NodeJS.Timeout | undefined, closed = false;
+	const deadline = setTimeout(() => stop(new Error(timeoutMessage)), ms);
+	function kill() {
+		if (!child.pid) return;
+		if (windows) { child.kill("SIGKILL"); return; }
+		try { process.kill(-child.pid, "SIGKILL"); }
+		catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") child.kill("SIGKILL"); }
+	}
+	function stop(error: Error) {
+		if (closed || failure) return;
+		failure = error;
+		kill();
+		child.stdout?.destroy();
+		child.stderr?.destroy();
+	}
+	const abort = () => stop(signal.reason);
+	process.once("exit", kill);
+	signal.addEventListener("abort", abort, { once: true });
+	child.once("exit", () => {
+		drain = setTimeout(() => stop(new Error("Child output streams did not close.")), 1_000);
+	});
+	// Do not expose spawn arguments or helper diagnostics: they can contain credentials.
+	child.on("error", (error: NodeJS.ErrnoException) => {
+		stop(new Error(error.code === "ENOENT" ? "Executable or working directory not found." : `Child process error: ${error.code ?? "unknown"}`));
+	});
+	const done = new Promise<number | string>((resolve, reject) => {
+		child.once("close", (code, termination) => {
+			closed = true;
+			clearTimeout(deadline);
 			clearTimeout(drain);
 			signal.removeEventListener("abort", abort);
-			process.removeListener("exit", stop);
-			if (reason === undefined && !signal.aborted) return done(Buffer.concat(chunks).toString("utf8"));
-			stop();
-			child.stdout.destroy();
-			child.stderr.destroy();
-			// Do not echo helper output: diagnostics can include credentials.
-			reject(signal.aborted ? signal.reason : new Error(`Launch command failed (${reason}).`));
-		}
-		for (const stream of ["stdout", "stderr"] as const) {
-			let bytes = 0;
-			child[stream].on("data", (chunk: Buffer) => {
-				bytes += chunk.length;
-				if (bytes > 256 * 1024) finish(`${stream} maxBuffer length exceeded`);
-				else if (stream === "stdout") chunks.push(chunk);
-			});
-		}
-		child.once("error", (error: NodeJS.ErrnoException) => {
-			finish(error.code === "ENOENT" ? "executable or working directory not found" : error.code ?? "could not start");
+			process.removeListener("exit", kill);
+			if (failure) reject(failure);
+			else resolve(termination ?? code!);
 		});
-		child.once("exit", () => {
-			if (!settled) drain = setTimeout(() => finish("output streams did not close"), 1_000);
-		});
-		child.once("close", (code, termination) => finish(code === 0 ? undefined : termination ?? `exit code ${code}`));
-		process.once("exit", stop);
-		signal.addEventListener("abort", abort, { once: true });
-		if (signal.aborted) abort();
 	});
+	if (signal.aborted) abort();
+	return { done, stop, started: () => clearTimeout(deadline), get stopped() { return !!failure; } };
+}
+
+async function runCommand([file, ...args]: string[], cwd: string, env: NodeJS.ProcessEnv, signal: AbortSignal) {
+	const child = spawn(file, args, { ...childOptions, cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+	const task = watchChild(child, signal, 15_000, "Launch command timed out after 15 seconds.");
+	const chunks: Buffer[] = [];
+	for (const stream of ["stdout", "stderr"] as const) {
+		let bytes = 0;
+		child[stream].on("data", (chunk: Buffer) => {
+			bytes += chunk.length;
+			if (bytes > 256 * 1024) task.stop(new Error(`Launch command ${stream} maxBuffer length exceeded.`));
+			else if (stream === "stdout") chunks.push(chunk);
+		});
+	}
+	const code = await task.done;
+	if (code !== 0) throw new Error(`Launch command failed (exit code ${code}).`);
+	return Buffer.concat(chunks).toString("utf8");
 }
 
 export async function launchOptions(command: string[] | undefined, model: string, thinking: string, cwd: string, signal: AbortSignal):

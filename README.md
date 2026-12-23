@@ -151,7 +151,7 @@ Use a real provider/model available in Pi. Thinking levels: `off`, `minimal`, `l
 
 ### Reviewer process and optional pi-context preset
 
-Each attempt runs Pi’s agent loop in a fresh Node process using the host’s bundled Pi CLI. Standalone reviews disable extension discovery, project context files, skills, prompt templates, MCP and built-in tools. Pi in the worker calls the provider, handles retries, runs the reviewer tools and saves its own transcript. The parent checkpoints findings, accounts for usage and handles Bash through the original permission hooks. The reviewer must submit a valid `finish_review`; text or a successful process exit alone never counts.
+Each attempt runs the host’s bundled `pi --print` in a fresh process. Standalone reviews disable extension discovery, project context files, skills, prompt templates, MCP and built-in tools. Pi in the worker calls the provider, handles retries, runs the reviewer tools and saves its own transcript. The parent checkpoints findings, accounts for usage and handles Bash through the original permission hooks. The reviewer must submit a valid `finish_review`; text or a successful process exit alone never counts.
 
 The worker must be able to load the exact model, thinking level and credentials independently. Settings or keys available only in the parent process are not copied. If your model uses a provider extension, enable it in the launch plan (e.g. return `{"args":["--no-extensions","-e","/absolute/path/to/provider.ts"]}`) or keep it enabled in the reviewer preset. A missing provider extension fails the review rather than silently routing to a built-in provider with the same name.
 

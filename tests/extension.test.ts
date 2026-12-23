@@ -518,6 +518,38 @@ test("review isolates defaults, admits an explicit preset and suppresses compact
 	}
 });
 
+// Change only the worker's catalog, leaving the parent's resolved model intact.
+function editWorkerPrimary(cwd: string, edit: (primary: { apiKey?: string; models: { id: string }[] }) => void) {
+	const path = join(cwd, "models.json");
+	const models = JSON.parse(readFileSync(path, "utf8"));
+	edit(models.providers.one);
+	writeFileSync(path, JSON.stringify(models));
+}
+
+test("missing worker API key fails at startup or switches to the configured backup", async t => {
+	const { cwd, config, answers, requests, run, diff, finish } = await fallbackReview(t);
+	editWorkerPrimary(cwd, primary => { delete primary.apiKey; });
+	config({});
+	const failed = (await run()).details;
+	assert.equal(failed.status, "failed");
+	assert.match(failed.summary, /No API key/i);
+	config({ fallbackModel: "two/team/backup" });
+	answers.push(diff, finish);
+	const result = (await run()).details;
+	assert.equal(result.outcome, "clean", result.summary);
+	assert.equal(result.fallback.reason, "model unavailable");
+	assert.deepEqual(requests.map(r => r.provider), ["two", "two"]);
+});
+
+test("worker rejects a non-exact CLI model match before any provider call", async t => {
+	const { cwd, requests, run } = await fallbackReview(t);
+	editWorkerPrimary(cwd, primary => { primary.models[0].id = "main-v2"; });
+	const { details } = await run();
+	assert.equal(details.status, "failed");
+	assert.match(details.summary, /model or thinking level unavailable.*one\/main/i);
+	assert.equal(requests.length, 0);
+});
+
 test("worker rejects a missing provider extension and a rejected preset before any provider call", async t => {
 	const { ctx, cwd, config, requests, run } = await fallbackReview(t);
 	// A disk model has the same provider/id as the parent's extension provider.

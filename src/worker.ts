@@ -59,7 +59,7 @@ function diffProgress(remaining: Set<string>) {
 		(sample.length ? ` [${sample.join(",")}]` : "") + (remaining.size > sample.length ? " …" : "");
 }
 
-export type Event = { type: "ready" | "call" } | { type: "failure"; error: string }
+export type Event = { type: "ready" | "started" | "call" } | { type: "failure"; error: string }
 	| { type: "bash"; command: string; id: number } | { type: "finding"; finding: Issue }
 	| { type: "answer"; message: AssistantMessage } | { type: "report"; report: Awaited<ReturnType<Reviewer>> };
 
@@ -70,7 +70,7 @@ function result(text: string, terminate = false) {
 
 export function reviewTools(bash: boolean) {
 	const inspections = bash ? [...reads, bashTool] : reads;
-	const tools: Tool[] = [...reads, ...direct, ...(bash ? [bashTool] : []), {
+	const tools: Tool[] = [...inspections, ...direct, {
 		name: "codemode",
 		description: `Run async JavaScript in a fresh sandbox. Batch up to 16 reads with await tools.<name>(args) (${inspections.map(t => t.name).join(", ")}); returns text, throws on failure. Use text(value) or return. Call git and reporting tools directly.`,
 		parameters: Type.Object({ code: text(inspectionLimit) }, strict),
@@ -83,7 +83,11 @@ export default async function worker(pi: ExtensionAPI) {
 	process.once("disconnect", () => process.exit(1));
 	const { base, head, model, thinking, bash, provider } = JSON.parse(process.env.PI_REVIEW_WORKER);
 	const cwd = process.cwd();
-	const { inspect, remaining } = await gitInspector(cwd, base, head);
+	const inspection = await gitInspector(cwd, base, head).catch(error => {
+		send({ type: "failure", error: error.message });
+	});
+	if (!inspection) return;
+	const { inspect, remaining } = inspection;
 	const { inspections, tools } = reviewTools(bash);
 	const pending = new Set<number>();
 	let nextRetry = 1, corrections = 0, turns = 0, sequence = 0;
@@ -166,19 +170,25 @@ export default async function worker(pi: ExtensionAPI) {
 		});
 	}
 
-	pi.on("session_start", (_, ctx) => {
+	// Stop before auth or a provider request, even when the parent has not
+	// received the failure yet.
+	function rejectInput(error: string) {
+		send({ type: "failure", error });
+		return { action: "handled" as const };
+	}
+	pi.on("input", (_, ctx) => {
 		if (provider && !ctx.modelRegistry.getRegisteredProviderIds().includes(provider)) {
-			return send({ type: "failure", error: `Enable the ${provider} provider extension in the reviewer launch plan.` });
+			return rejectInput(`Enable the ${provider} provider extension in the reviewer launch plan.`);
 		}
 		if (!ctx.model || ctx.model.provider + "/" + ctx.model.id !== model || ctx.thinkingLevel !== thinking) {
-			return send({ type: "failure", error: "Review model or thinking level unavailable in worker: " + model });
+			return rejectInput("Review model or thinking level unavailable in worker: " + model);
 		}
 		const active = pi.getActiveTools();
 		if (tools.length !== active.length || tools.some(t => !active.includes(t.name))) {
-			return send({ type: "failure", error: "Unexpected review worker tools: " + active.join(", ") });
+			return rejectInput("Unexpected review worker tools: " + active.join(", "));
 		}
-		send({ type: "ready" });
 	});
+	pi.on("agent_start", () => send({ type: "started" }));
 	pi.on("message_end", ({ message }) => {
 		// Pi validates the schema before execute. Tag every rejected finding,
 		// including malformed calls, in the result seen by the next turn.
@@ -220,5 +230,6 @@ export default async function worker(pi: ExtensionAPI) {
 	});
 	pi.on("tool_execution_start", () => send({ type: "call" }));
 	pi.on("session_before_compact", () => ({ cancel: true }));
-	pi.on("agent_settled", (_, ctx) => ctx.shutdown());
+	pi.on("session_shutdown", () => { process.channel?.unref(); });
+	send({ type: "ready" });
 }

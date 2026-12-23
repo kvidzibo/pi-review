@@ -1,7 +1,6 @@
 import { fork } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { clampThinkingLevel, type AssistantMessage } from "@earendil-works/pi-ai";
@@ -10,7 +9,7 @@ import { inspectionLimit } from "./git.ts";
 import type { Settings } from "./schema.ts";
 import type { Assignment, Reviewer } from "./review.ts";
 import { providerFailure, ProviderFailure, quota } from "./fallback.ts";
-import { launchOptions } from "./launch.ts";
+import { childOptions, launchOptions, watchChild } from "./launch.ts";
 import { reviewTools, type Event } from "./worker.ts";
 
 function instructions(bash: boolean) {
@@ -108,81 +107,55 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 		const setup = { base: run.base, head: run.head, model: run.model, thinking, bash: !!bash, provider };
 		const { tools } = reviewTools(!!bash);
 		const cli = join(getPackageDir(), "dist", "bundle", "cli.js");
-		// Unlike --print, RPC waits for the worker to verify its provider and tools before receiving the brief.
-		const child = fork(cli, ["--mode", "rpc", ...(file ? ["--session", file, "--name",
+		// Pi loads extensions before reading stdin. Only the reviewer can request the brief.
+		const child = fork(cli, ["--print", ...(file ? ["--session", file, "--name",
 			`Review · ${run.head.slice(0, 10)} · Round ${run.round} · ${run.scope}`] : ["--no-session"]),
 			"--no-approve", "--no-context-files", "--no-skills", "--no-prompt-templates", "--no-mcp",
 			"--no-builtin-tools", "--tools", tools.map(tool => tool.name).join(","), "--provider", model.provider, "--model", model.id,
 			"--thinking", thinking, "--system-prompt", instructions(!!bash), "--append-system-prompt", "",
 			...plan.args, "-e", fileURLToPath(new URL("./worker.ts", import.meta.url))],
 			{ cwd, env: { ...plan.env, PI_SUBAGENT_DEPTH: "1", PI_REVIEW_WORKER: JSON.stringify(setup) },
-				execArgv: [], windowsHide: true, stdio: ["pipe", "pipe", "pipe", "ipc"] });
+				...childOptions, execArgv: [], stdio: ["pipe", "ignore", "pipe", "ipc"] });
 
-		return new Promise<Awaited<ReturnType<Reviewer>>>((resolve, reject) => {
-			let report: Awaited<ReturnType<Reviewer>> | undefined;
-			let failure: Error | undefined, lastError: Error | undefined;
-			let diagnostics = "", ready = false;
-			const timeout = setTimeout(() => stop(new Error("Pi review worker startup timed out.")), 30_000);
-			function stop(error: Error) {
-				failure ??= error;
-				child.kill("SIGKILL");
-			}
-			function abort() { stop(signal.reason); }
-			async function handle(event: Event) {
-				if (failure) return;
-				switch (event.type) {
-					case "ready":
-						if (ready) throw new Error("Duplicate worker startup.");
-						ready = true;
-						child.stdin!.write(JSON.stringify({ id: "review", type: "prompt", message: JSON.stringify(brief) }) + "\n");
-						break;
-					case "answer":
-						account(event.message);
-						lastError = providerFailure(event.message);
-						// Pi owns transient retries on every attempt, including the backup.
-						if (lastError && (!(lastError instanceof ProviderFailure) || lastError.reason !== "provider retries exhausted")) stop(lastError);
-						break;
-					case "call": onToolCall(); break;
-					case "finding": log(event.finding); break;
-					case "report": report = event.report; break;
-					case "failure": stop(new Error(event.error)); break;
-					case "bash": {
-						if (!bash) throw new Error("Bash unavailable.");
-						const reply = await bash(cwd, signal, event.command);
-						if (child.connected) child.send({ id: event.id, ...reply });
-					}
+		let report: Awaited<ReturnType<Reviewer>> | undefined;
+		let lastError: Error | undefined;
+		let diagnostics = "", started = false;
+		const task = watchChild(child, signal, 30_000, "Pi review worker startup timed out.");
+		async function handle(event: Event) {
+			if (task.stopped) return;
+			switch (event.type) {
+				case "ready": child.stdin!.end(JSON.stringify(brief)); break;
+				case "started": started = true; task.started(); break;
+				case "answer":
+					account(event.message);
+					lastError = providerFailure(event.message);
+					// Pi owns transient retries on every attempt, including the backup.
+					if (lastError && (!(lastError instanceof ProviderFailure) || lastError.reason !== "provider retries exhausted")) task.stop(lastError);
+					break;
+				case "call": onToolCall(); break;
+				case "finding": log(event.finding); break;
+				case "report": report = event.report; break;
+				case "failure": task.stop(new Error(event.error)); break;
+				case "bash": {
+					if (!bash) throw new Error("Bash unavailable.");
+					const reply = await bash(cwd, signal, event.command);
+					if (child.connected) child.send({ id: event.id, ...reply });
 				}
 			}
-			// A rejected or extension-handled RPC prompt never emits agent_settled.
-			// Only read the preflight acknowledgement. Reports arrive over private IPC.
-			const lines = createInterface({ input: child.stdout! });
-			lines.on("line", line => {
-				let response;
-				try { response = JSON.parse(line); } catch { return; }
-				if (response?.type !== "response" || response.id !== "review") return;
-				lines.close();
-				child.stdout!.resume();
-				clearTimeout(timeout);
-				if (!response.success || response.data?.disposition !== "started") {
-					const error = response.error || stripVTControlCharacters(diagnostics).trim() || "Review prompt was not started.";
-					stop(/^No API key (for|found)/i.test(error) ? new ProviderFailure(error, "model unavailable") : new Error(error));
-				}
-			});
-			child.stderr!.setEncoding("utf8").on("data", chunk => { diagnostics = (diagnostics + chunk).slice(-2048); });
-			child.on("message", event => { void handle(event as Event).catch(stop); });
-			child.stdin!.on("error", stop);
-			child.once("error", stop);
-			child.once("close", code => {
-				clearTimeout(timeout);
-				signal.removeEventListener("abort", abort);
-				if (failure || lastError) reject(failure ?? lastError);
-				else if (code !== 0 || !ready) reject(new Error(stripVTControlCharacters(diagnostics).trim() || `Pi review worker exited (${code}).`));
-				else if (!report) reject(new Error("Reviewer did not call finish_review. Coverage unknown."));
-				else resolve(report);
-			});
-			signal.addEventListener("abort", abort, { once: true });
-			if (signal.aborted) abort();
-		});
+		}
+		child.stderr!.setEncoding("utf8").on("data", chunk => { diagnostics = (diagnostics + chunk).slice(-2048); });
+		child.on("message", event => { void handle(event as Event).catch(task.stop); });
+		child.stdin!.on("error", task.stop);
+		const code = await task.done;
+		if (lastError) throw lastError;
+		const error = stripVTControlCharacters(diagnostics).trim();
+		if (!started && code !== 0 && error.split("\n").includes(`No API key found for ${model.provider}.`)) {
+			throw new ProviderFailure(error, "model unavailable");
+		}
+		if (!started) throw new Error(error || "Review prompt was not started.");
+		if (code !== 0) throw new Error(error || `Pi review worker exited (${code}).`);
+		if (!report) throw new Error("Reviewer did not call finish_review. Coverage unknown.");
+		return report;
 	}
 	return { reviewer, thinking, model: name };
 }
