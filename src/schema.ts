@@ -55,6 +55,10 @@ export const sessionReview = Type.Object({
 	attempt: Type.Optional(Type.Integer({ minimum: 1 })),
 });
 export const progress = Type.Object({
+	// Absent while pending; null if Git couldn't compute the totals.
+	diffSize: Type.Optional(Type.Union([Type.Null(), Type.Object({
+		files: Type.Integer(), added: Type.Integer(), removed: Type.Integer(),
+	}, strict)])),
 	pace: Type.Optional(Type.Object({ usage: Type.String(), saving: Type.Boolean(), reason: Type.String() }, strict)),
 	status: Type.Literal("running"), round: result.properties.round, scope: result.properties.scope,
 	head: Type.String(), model: Type.String(), fallback, thinking: Type.String(), count: Type.Integer(), toolCalls: Type.Integer(), elapsed: Type.String(),

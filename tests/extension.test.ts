@@ -124,7 +124,7 @@ test("settings are strict, optional, and cannot inject custom tools", () => {
 
 const testTheme = (appearance: "dark" | "light") => new Theme({
 	text: 7, toolTitle: 7, toolOutput: 7, border: 8, error: 1, success: 2, warning: 3, mdLink: 4, accent: 5,
-	muted: 8, dim: 8, customMessageLabel: 8, thinkingXhigh: 5,
+	muted: 8, dim: 8, customMessageLabel: 8, thinkingXhigh: 5, toolDiffAdded: 2, toolDiffRemoved: 1,
 } as any, { selectedBg: 4, toolPendingBg: 0, toolSuccessBg: 2, toolErrorBg: 1, customMessageBg: 5 } as any, "truecolor", { appearance });
 const theme = testTheme("dark");
 const renderContext = {
@@ -382,6 +382,22 @@ test("review renderer adapts to terminal width, expansion and review policy", ()
 		for (const line of live.render(width)) assert.ok(visibleWidth(line) <= width);
 	}
 	assert.equal(view(live, 80), progress);
+	const withDiff = (diffSize: object | null, expanded = false): Component =>
+		tool.renderResult({ details: { ...details, diffSize }, content: [] }, { isPartial: true, expanded }, theme, renderContext);
+	const size = { files: 137, added: 12846, removed: 3992 };
+	const totals = "Diff: 137 files +12,846 −3,992";
+	const meta = "bbbbbbbbbb · local-review/gpt-6.3-astra · thinking: xhigh · " + totals;
+	const exact = visibleWidth(meta) + 2;
+	for (const expanded of [true, false]) {
+		const sized = withDiff(size, expanded);
+		assert.ok(view(sized, exact).includes(meta));
+		assert.ok(view(sized, exact - 1).includes("\n " + totals));
+		for (const width of [1, 10, 26, 32, 77]) {
+			assert.ok(sized.render(width).every(line => visibleWidth(line) <= width));
+		}
+	}
+	assert.match(view(withDiff(null)), /Diff size unavailable/);
+	assert.doesNotMatch(progress + wide, /Diff/);
 	for (const [durationMs, expected] of [[372, "372ms"], [9500, "9s"], [81400, "1m 21s"], [3723000, "1h 2m 3s"]] as const) {
 		assert.ok(view(card(result, false, { ...renderContext, durationMs })).includes(`Round 3 · fix · ${expected}`));
 	}
@@ -923,6 +939,7 @@ test("quota fallback starts fresh against the same commits, records both session
 		const view = tool.renderResult(output, { expanded: false, isPartial: output !== result }, theme, renderContext)
 			.render(85).map(stripTerminalSequences).join("\n");
 		assert.match(view, /Round 1.*two\/team\/backup · thinking: off.*Fallback from one\/main: quota exhausted/s);
+		assert.equal(view.includes("Diff: 1 file +1 −0"), output !== result);
 	}
 	answers.push(diff, finish);
 	await command.handler("", ctx);
@@ -1683,7 +1700,9 @@ test("registered review tool runs a separate Pi CLI with an isolated transcript 
 	assert.match(view(updates[1], true), /Running .*s · 0 tool calls · 0 findings/);
 	assert.match(view(updates[2], true), /Running .*s · 1 tool call · 0 findings/);
 	assert.match(view(updates[5], true), /Running .*s · 3 tool calls · 1 finding /);
-	assert.doesNotMatch(view(res), /tool call/);
+	assert.match(view(updates[5], true), /Diff: 1 file \+1 −0/);
+	assert.doesNotMatch(view(res), /tool call|Diff:/);
+	assert.ok(!("diffSize" in res.details));
 	assert.match(view(res), /fake\/test · thinking: high/);
 	t.mock.timers.tick(2000);
 	assert.equal(updates.length, 7);
