@@ -123,7 +123,8 @@ function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof e
 		const lines = [...header, "",
 			verdict(last, theme) + muted(`  ${range(last)} · Round ${last.round} · ${last.scope} · ${findingCount(last.findings.length)}`),
 			theme.fg("text", preview(last.summary, width))];
-		if (last.limits.length) lines.push(warning(preview(`Limit: ${last.limits[0]}`, width)));
+		const firstOf = (notes: string[]) => (notes.length > 1 ? `1 of ${notes.length}: ` : "") + notes[0];
+		if (last.limits.length) lines.push(warning(preview(`Limit: ${firstOf(last.limits)}`, width)));
 		for (const group of groups.slice(0, -1)) {
 			const { r } = group.rounds.at(-1)!;
 			if (r.status !== "completed" || r.findings.length) {
@@ -131,7 +132,7 @@ function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof e
 			}
 		}
 		if (limits.length) {
-			lines.push("", warning("Earlier coverage gaps · resolution unconfirmed"), muted(preview(limits[0], width)));
+			lines.push("", warning("Earlier coverage gaps · resolution unconfirmed"), muted(preview(firstOf(limits), width)));
 		}
 		const findings = last.findings.length ? last.findings : attempts.slice(0, -1).flatMap(({ r }) => r.findings);
 		if (findings.length) {
@@ -222,12 +223,13 @@ export function taskSummary(groups: ReviewGroup[], mode: Settings["taskSummary"]
 		const gaps = earlierGaps(cycles);
 		if (mode === "issues" && !gaps.limits.length && cycles.every(group => group.rounds.at(-1)!.r.outcome === "clean")) continue;
 		const render = (style: typeof mode | "overview") => notice(panel(theme, "summary", 1, width => recap(cycles, gaps, style, theme, width)));
-		const full = render(mode);
-		// Leave room for Pi's editor and footer. Never hide a single review behind an extra step.
 		const multiple = cycles.length > 1 || cycles[0].rounds.length > 1;
-		cards.push(rows && multiple && full.split("\n").length > rows - 8 ? render("overview") : full);
+		cards.push({ full: render(mode), overview: multiple ? () => render("overview") : undefined });
 	}
-	return cards.join("\n\n");
+	// Pi sends a single notification for all worktrees. Leave room for its editor and footer.
+	const full = cards.map(card => card.full).join("\n\n");
+	if (!rows || full.split("\n").length <= rows - 8) return full;
+	return cards.map(card => card.overview?.() ?? card.full).join("\n\n");
 }
 
 // The parent session may be outside the reviewed worktree. Use the settled task snapshot,

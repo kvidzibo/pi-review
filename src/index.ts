@@ -7,7 +7,7 @@ import { worktree } from "./git.ts";
 import { describe, history, plain } from "./history.ts";
 import { review } from "./review.ts";
 import { bashInspection, createReviewer } from "./reviewer.ts";
-import { cardResult, progress, result, reviewArgs, type CardResult, type Input, type Progress, type Run, type Settings } from "./schema.ts";
+import { cardResult, progress, result, reviewArgs, type CardResult, type Input, type Progress, type Result, type Run, type Settings } from "./schema.ts";
 import { openSettings, readSettings } from "./settings.ts";
 import { ReviewStatus } from "./status.ts";
 import { historyNotice, notice, reviewNotice, showRecap, taskSummary, type ReviewGroup } from "./summary.ts";
@@ -64,6 +64,8 @@ export default function piReview(pi: ExtensionAPI) {
 			: undefined;
 		const taskRound = taskPrior && taskPrior.length + 1;
 		let current: Run | undefined;
+		let shown: Result | undefined;
+		let failedDuration: number | undefined;
 		let display: ReturnType<ReviewStatus["start"]> | undefined;
 		const refresh = () => {
 			if (cancel.aborted) return;
@@ -86,21 +88,31 @@ export default function piReview(pi: ExtensionAPI) {
 				if (ctx.mode === "tui") display ??= status.start(ctx, tree.cwd, taskPrior ?? prior, settings.statusIcon ?? true);
 				refresh();
 			});
-			// The status can outlive comment.md, which is replaced on the next attempt.
-			const shown = taskRound ? { ...r, round: taskRound } : r;
-			if (!lifetime.signal.aborted) display?.({ ...shown, thinking, report: "" }, current?.durationMs);
 			// Link back without adding model context. Write the working session last for
 			// --continue; Pi decides ties when the filesystem gives both files the same mtime.
 			if (r.sessionId && !lifetime.signal.aborted) pi.appendEntry("pi-review", { sessionId: r.sessionId });
-			return { r, shown, thinking, durationMs: current?.durationMs ?? performance.now() - started, cwd: tree.cwd, run: current };
+			shown = taskRound ? { ...r, round: taskRound } : r;
+			return { r, shown, thinking, durationMs: performance.now() - started };
 		} catch (error) {
-			// A persistence error can escape after a live row has already been published.
-			if (current && !lifetime.signal.aborted) display?.({ ...current, round: taskRound ?? current.round, report: "", status: "failed", outcome: "failed",
-				summary: plain(String(error)) }, performance.now() - started);
+			// A persistence error after the first progress update still consumed a visible round.
+			failedDuration = performance.now() - started;
+			if (current) shown = { ...current, round: taskRound ?? current.round, report: "", status: "failed", outcome: "failed",
+				blocked: false, rereview: true, summary: plain(String(error)) };
 			throw error;
 		} finally {
 			clearInterval(timer);
 			active.delete(tree.dir);
+			if (current && shown && !lifetime.signal.aborted) {
+				const durationMs = failedDuration ?? current.durationMs;
+				if (taskRound) {
+					const key = `${tree.cwd}:${current.cycle}`;
+					const group = pending.get(key) ?? { cwd: tree.cwd, target: current.target, rounds: [] };
+					group.rounds.push({ r: shown, durationMs });
+					pending.set(key, group);
+				}
+				// The status can outlive comment.md, which is replaced on the next attempt.
+				display?.({ ...shown, thinking, report: "" }, durationMs);
+			}
 		}
 	}
 
@@ -116,15 +128,9 @@ export default function piReview(pi: ExtensionAPI) {
 		async execute(_id, args, signal, update, ctx) {
 			reviewArgs.validate(args);
 			const settings = readSettings(config);
-			const { r, shown, thinking, durationMs, cwd, run } = await start(ctx, args, signal,
+			const { r, shown, thinking } = await start(ctx, args, signal,
 				(line, details) => update?.({ content: [{ type: "text", text: line }], details }),
 				{ settings, bash: settings.bashOnly ? bashInspection(ctx) : undefined });
-			if (ctx.mode === "tui" && run && !lifetime.signal.aborted) {
-				const key = `${cwd}:${run.cycle}`;
-				const group = pending.get(key) ?? { cwd, target: run.target, rounds: [] };
-				group.rounds.push({ r: shown, durationMs });
-				pending.set(key, group);
-			}
 			return { content: [{ type: "text", text: JSON.stringify(r) }], details: { ...shown, thinking }, structuredContent: r, isError: r.status !== "completed" };
 		},
 		renderShell: "self",

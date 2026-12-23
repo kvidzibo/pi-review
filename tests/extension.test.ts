@@ -181,6 +181,13 @@ test("one recap per worktree keeps the latest verdict separate from earlier gaps
 	assert.match(short, /4 reviews · 8m 7s.*✓ Clean +base3…head3 · Round 4 · full · 0 findings.*Earlier coverage gaps.*Missing Codemode.*\/review recap/s);
 	assert.doesNotMatch(short, /Reviewed head1|\/review recap.*\/review recap/s);
 	assert.match(short, /Round 1 · ✓ Clean.*Reviewed other/s);
+	assert.match(short, /1 of 2: Missing Codemode/);
+	const multiple = { ...groups[0], rounds: [first, { ...retry, r: { ...retry.r, limits: ["A", "B", "C"] } }] };
+	const height = taskSummary([multiple], "detailed", theme).split("\n").length + 8;
+	assert.doesNotMatch(taskSummary([multiple], "detailed", theme, height), /\/review recap/);
+	const combined = stripTerminalSequences(taskSummary([multiple, { ...multiple, cwd: "/tmp/second" }], "detailed", theme, height));
+	assert.equal(combined.match(/\/review recap/g)?.length, 2);
+	assert.equal(combined.match(/Limit: 1 of 3: A/g)?.length, 2);
 	const failed = { ...first, r: { ...first.r, status: "failed" as const, outcome: "failed" as const, limits: [] } };
 	const issues = stripTerminalSequences(taskSummary([{ cwd, target: "base1", rounds: [failed] }, groups[2]], "issues", theme, 12));
 	assert.match(issues, /✓ Clean.*Earlier cycle · Round 1 · × Failed · base1…head1/s);
@@ -663,6 +670,23 @@ test("task rounds count retries across bases without advancing the review policy
 	assert.ok(opened);
 	assert.equal(await run(1, first, false), 2);
 	assert.match(status, /✔ Clean · 1 run ·/);
+
+	// Fail the final report write after the initial checkpoint and live row.
+	const report = join(cwd, ".git", "pi-review", "comment.md");
+	answers.push(call("git", { operation: "diff" }), call("finish_review", { count: 0, summary: "Lost", limits: [] }));
+	await assert.rejects(tool.execute("id", { base: first }, undefined, (update: any) => {
+		if (update.details?.toolCalls === 2) {
+			rmSync(report);
+			mkdirSync(report);
+		}
+	}, ctx), /EISDIR|ENOTDIR|EPERM/);
+	assert.match(status, /✖ Failed · 2 runs/);
+	rmSync(report, { recursive: true });
+	await run(3, first, false);
+	assert.match(status, /✔ Clean · 3 runs/);
+	const notices: string[] = [];
+	await events.agent_settled({}, { ...ctx, ui: { ...ctx.ui, notify: (s: string) => notices.push(stripTerminalSequences(s)) } });
+	assert.match(notices[0], /Round 2: × Failed → Round 3 \(retry\): ✓ Clean/);
 });
 
 test("only current task review results reach the terminal once at settlement", async t => {
