@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Enlarge the short footer’s warning triangle in direct true-colour Kitty sessions without moving the count.
+
 - Click the footer time to toggle a Pi Child–style review overview above the editor.
 
 - Reuse Pi Child’s check and cross in direct Kitty sessions without widening the review footer.
