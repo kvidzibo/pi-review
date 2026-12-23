@@ -18,16 +18,22 @@ function clock(time: string) {
 }
 
 export function statusLine(theme: Theme, settings: BarSettings, r: BarState,
-	icon?: (color: ThemeColor, glyph: "✔" | "✖") => string | undefined) {
+	icon?: (color: ThemeColor, glyph: "✔" | "✖") => string | undefined,
+	onTime?: (text: string) => void) {
 	const bar = { ...defaults, ...settings.bottomBar };
 	const fg = r.status === "running" ? "accent" : r.status === "cancelled" ? "muted" : verdictColor(r);
 	const muted = (s: string) => theme.fg("muted", s);
+	const timer = (value: string) => {
+		const text = bar.short ? clock(value) : value;
+		onTime?.(text);
+		return muted(text);
+	};
 	const findings = bar.short ? `⚠ ${r.count}` : findingCount(r.count);
 	const fields: string[] = [];
 	let compactIcon = "";
 	if (r.status === "running") {
 		if (bar.round) fields.push(theme.fg(fg, bar.short ? `R${r.round}` : `Round ${r.round}`));
-		if (bar.elapsed) fields.push(muted(bar.short ? clock(r.elapsed) : r.elapsed));
+		if (bar.elapsed) fields.push(timer(r.elapsed));
 		if (bar.findings) fields.push(theme.fg(r.count ? "warning" : "muted", findings));
 	} else {
 		if (bar.result) {
@@ -47,7 +53,7 @@ export function statusLine(theme: Theme, settings: BarSettings, r: BarState,
 			}
 		}
 		if (bar.runs) fields.push(theme.fg("text", bar.short ? `×${r.runs}` : `${r.runs} run${r.runs === 1 ? "" : "s"}`));
-		if (bar.total) fields.push(muted(bar.short ? clock(duration(r.total)) : duration(r.total)));
+		if (bar.total) fields.push(timer(duration(r.total)));
 	}
 	if (!fields.length) return "";
 	// Style the bubble's extra space so Pi's footer doesn't collapse it with the separator.
