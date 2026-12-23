@@ -17,6 +17,16 @@ function invalidLocation({ file, line }: { file?: string; line?: number }) {
 	return (line && !file) || file?.split("/").some(s => !s || s === ".." || s === ".");
 }
 
+// A missing file can be fixed by supplying it or by omitting the line too.
+// Keep the explicit retry ID requirement for ambiguous matches and other edits.
+function locationRetry(pending: Map<number, ToolCall["arguments"] | undefined>, finding: Issue) {
+	const matches = [...pending].filter(([, old]) =>
+		typeof old?.line === "number" && old.file === undefined &&
+		old.severity === finding.severity && old.title === finding.title && old.evidence === finding.evidence &&
+		(old.line === finding.line || (!finding.file && !finding.line)));
+	return matches.length === 1 ? matches[0][0] : undefined;
+}
+
 const reads: Tool[] = [
 	{ name: "read_file", description: "Read up to 200 lines of a committed text file, default head.",
 		parameters: Type.Object({ path: text(1024), start: Type.Optional(Type.Integer({ minimum: 1 })), side }, strict) },
@@ -91,7 +101,8 @@ export default async function worker(pi: ExtensionAPI) {
 	if (!inspection) return;
 	const { inspect, remaining } = inspection;
 	const { inspections, tools } = reviewTools(bash);
-	const pending = new Set<number>();
+	const pending = new Map<number, ToolCall["arguments"] | undefined>();
+	const logged = new Map<string, number | undefined>();
 	let nextRetry = 1, corrections = 0, turns = 0, sequence = 0;
 	let calls: ToolCall[] = [];
 	let report: Awaited<ReturnType<Reviewer>> | undefined;
@@ -126,16 +137,21 @@ export default async function worker(pi: ExtensionAPI) {
 		pi.registerTool({ ...tool, label: name, exposure: "model-only", executionMode: "sequential",
 			async execute(_id, args: ReturnType<typeof validateToolArguments>, signal = new AbortController().signal) {
 				if (name === "log_an_issue") {
-					const { retryId, ...finding } = args;
-					if (retryId !== undefined && !pending.has(retryId)) throw new Error("Unknown retryId.");
+					const { retryId, ...finding } = args as Issue & { retryId?: number };
 					if (invalidLocation(finding)) throw new Error("Use a repository-relative file with line, or omit both.");
-					send({ type: "finding", finding: finding as Issue });
-					if (retryId !== undefined) pending.delete(retryId);
+					const { severity, title, evidence, file, line } = finding;
+					const key = JSON.stringify([severity, title, evidence, file, line]);
+					if (retryId !== undefined && !pending.has(retryId) && logged.get(key) !== retryId) throw new Error("Unknown retryId.");
+					// An explicit retry may confirm a finding already submitted without its ID.
+					const correction = retryId ?? (logged.has(key) ? logged.get(key) : locationRetry(pending, finding));
+					if (!logged.has(key)) send({ type: "finding", finding });
+					if (correction !== undefined) pending.delete(correction);
+					logged.set(key, correction);
 					return result("Logged");
 				}
 				if (name === "finish_review") {
 					if (calls.length !== 1) throw new Error("Call finish_review alone.");
-					if (pending.size) throw new Error(`Correct log_an_issue for each pending retryId before finishing: ${[...pending].join(", ")}`);
+					if (pending.size) throw new Error(`Correct log_an_issue for each pending retryId before finishing: ${[...pending.keys()].join(", ")}`);
 					if (remaining.size && !args.skippedDiffReason) {
 						throw new Error(`Missing complete git diff. Read the remaining diffs or explain why in skippedDiffReason. ${diffProgress(remaining)}`);
 					}
@@ -210,10 +226,11 @@ export default async function worker(pi: ExtensionAPI) {
 			if ((message.durationMs === undefined || message.toolName === "finish_review" || message.toolName === "log_an_issue")
 				&& ++corrections > 5) send({ type: "failure", error: "Reviewer exceeded the tool correction limit." });
 			if (message.toolName !== "log_an_issue") return;
-			const raw = calls.find(call => call.id === message.toolCallId)?.arguments?.retryId;
+			const rejected = calls.find(call => call.id === message.toolCallId)?.arguments;
+			const raw = rejected?.retryId;
 			const id = typeof raw === "string" ? Number(raw) : raw;
 			const retryId = typeof id === "number" && pending.has(id) ? id : nextRetry++;
-			pending.add(retryId);
+			pending.set(retryId, rejected);
 			const error = message.content[0];
 			const detail = error?.type === "text" ? error.text.split("Received arguments:")[0].slice(0, 800) : "Invalid issue.";
 			const text = `Resubmit this finding with retryId: ${retryId}. Correct the error: ${detail}`;

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep paged diffs complete when Git ordering changes, retry short-window usage limits, and keep the primary eligible when a smaller request is affordable. Count corrected findings only once.
+
 - Keep reviews on the selected provider when provider names and model IDs contain slashes. Scoped pickers exclude providers that cannot be saved, and only the exact Claude Bridge provider activates adaptive switching.
 
 - Show files changed and lines added and removed for the pinned range on the running `review` tool card.
