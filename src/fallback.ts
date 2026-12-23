@@ -1,4 +1,5 @@
-import { isContextOverflow, isRetryableAssistantError, retryAssistantCall, type AssistantMessage } from "@earendil-works/pi-ai";
+import { setTimeout as sleep } from "node:timers/promises";
+import { isContextOverflow, isRetryableAssistantError, retryDelayMs, type AssistantMessage } from "@earendil-works/pi-ai";
 import type { ExtensionContext, RetrySettings } from "@earendil-works/pi-coding-agent";
 
 // Only errors at the provider boundary can trigger a second review. In particular,
@@ -22,13 +23,29 @@ const shortWindow = /per[ _-]?(?:minute|second)|\b(?:rpm|tpm)\b/i;
 const invalidRequest = /context[_ ]length|invalid[_ ]request|invalid[_ ]api[_ ]key|authentication failed|content[_ ]filter/i;
 const unavailable = /model_not_found|unknown (?:provider|model)|provider is not configured|no api key found|\bmodel\b(?: \S+)? (?:is )?(?:unavailable|not (?:found|available|supported)|does not exist|has been retired)/i;
 
+function transient(answer: AssistantMessage) {
+	const message = answer.errorMessage;
+	if (answer.stopReason !== "error" || !message || isContextOverflow(answer)) return false;
+	// Minute/second quotas are throttles even when the same error mentions billing.
+	if (/quota/i.test(message) && shortWindow.test(message)) return true;
+	if (limits.some(pattern => pattern.test(message))) throw new ProviderFailure(message, quota);
+	// Anthropic reports missing models as a not_found_error with "model: <id>".
+	if (unavailable.test(message) || (/not_found_error/i.test(message) && /\bmodel:\s*\S/i.test(message))) {
+		throw new ProviderFailure(message, "model unavailable");
+	}
+	return !invalidRequest.test(message) && isRetryableAssistantError(answer);
+}
+
 // The registry normally returns an error message even for setup failures. Normalize
 // exceptions from custom streams too, without inventing billable usage or tool calls.
 export async function providerCall(request: () => Promise<AssistantMessage>, record: (answer: AssistantMessage) => void,
 	model: NonNullable<ExtensionContext["model"]>, retry: RetrySettings | undefined, signal: AbortSignal) {
 	// streamSimple is outside Pi's agent loop. Retry only the failed turn, never
 	// previous tool calls. Hard account limits sometimes arrive as HTTP 429 too.
-	const answer = await retryAssistantCall(async () => {
+	const maxRetries = retry?.enabled === false ? 0 : retry?.maxRetries ?? 3;
+	const policy = { baseDelayMs: retry?.baseDelayMs ?? 2000, maxAgentDelayMs: retry?.maxAgentDelayMs };
+	for (let attempt = 0; ; attempt++) {
+		signal.throwIfAborted();
 		const response = await request().then(answer => {
 			record(answer);
 			return answer;
@@ -40,22 +57,8 @@ export async function providerCall(request: () => Promise<AssistantMessage>, rec
 					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
 		});
 		signal.throwIfAborted();
-		if (response.stopReason === "error" && response.errorMessage) {
-			const message = response.errorMessage;
-			if (isContextOverflow(response)) throw new Error(message);
-			// A per-minute quota is throttling, not a drained balance. Pi normally
-			// treats "quota exceeded" as permanent, so pass its rate-limit spelling.
-			if (/quota exceeded/i.test(message) && shortWindow.test(message)) {
-				return { ...response, errorMessage: message.replace(/quota exceeded/ig, "rate limit exceeded") };
-			}
-			if (limits.some(pattern => pattern.test(message))) throw new ProviderFailure(message, quota);
-			if (unavailable.test(message)) throw new ProviderFailure(message, "model unavailable");
-			if (invalidRequest.test(message)) throw new Error(message);
-		}
-		return response;
-	}, { enabled: retry?.enabled ?? true, maxRetries: retry?.maxRetries ?? 3,
-		baseDelayMs: retry?.baseDelayMs ?? 2000, maxAgentDelayMs: retry?.maxAgentDelayMs }, signal);
-	signal.throwIfAborted();
-	if (isRetryableAssistantError(answer)) throw new ProviderFailure(answer.errorMessage!, "provider retries exhausted");
-	return answer;
+		if (!transient(response)) return response;
+		if (attempt >= maxRetries) throw new ProviderFailure(response.errorMessage!, "provider retries exhausted");
+		await sleep(retryDelayMs(policy, attempt + 1), undefined, { signal });
+	}
 }

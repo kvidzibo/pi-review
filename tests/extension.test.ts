@@ -481,6 +481,29 @@ test("transient errors retry only the failed turn, then switch once without pois
 	assert.deepEqual(accounted, ["one", "one", "one", "one", "one", "two", "one", "one"]);
 });
 
+test("short-window quota wording takes priority over billing text and does not mark a model exhausted", async t => {
+	const { answers, run, requests, diff, finish } = fallbackReview(t);
+	const first = "429 You exceeded your current quota, check billing details. Quota exceeded for GenerateRequestsPerMinute";
+	const second = "429 exceeded your quota of 10 requests per minute";
+	answers.push(first, second, diff, finish);
+	const r = (await run()).details;
+	assert.equal(r.fallback.reason, "provider retries exhausted");
+	answers.push(diff, finish);
+	assert.equal((await run()).details.model, "one/main");
+	assert.deepEqual(requests.map(r => r.provider), ["one", "one", "two", "two", "one", "one"]);
+});
+
+test("Anthropic not_found_error must identify the missing model, not just a missing endpoint", async t => {
+	const { answers, run, requests, diff, finish } = fallbackReview(t);
+	const missing = (message: string) => "404 " + JSON.stringify({ type: "error", error: { type: "not_found_error", message } });
+	answers.push(missing("Unknown endpoint"));
+	assert.equal((await run()).details.status, "failed");
+	answers.push(missing("model: retired-model"), diff, finish);
+	const r = (await run()).details;
+	assert.equal(r.fallback.reason, "model unavailable");
+	assert.deepEqual(requests.map(r => r.provider), ["one", "one", "two", "two"]);
+});
+
 test("disabled retries switch without a wait and thrown credit errors from custom streams switch once", async t => {
 	const { answers, requests, run, diff, finish, retry } = fallbackReview(t);
 	retry.enabled = false;
