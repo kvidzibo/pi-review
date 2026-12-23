@@ -1,6 +1,6 @@
 import type { ExtensionUIContext, Theme } from "@earendil-works/pi-coding-agent";
 import { Container, isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { duration, findingCount, findingRows, label, paceLine, type ReviewDisplay, toolCallCount, verdict } from "./card.ts";
+import { duration, findingCount, findingRows, paceLine, type ReviewDisplay, toolCallCount, verdict } from "./card.ts";
 import { plain } from "./history.ts";
 
 export interface Entry {
@@ -10,42 +10,75 @@ export interface Entry {
 	durationMs?: number;
 }
 
-function details({ cwd, result: r, durationMs, attempt }: Entry, theme: Theme, width: number) {
-	const muted = (text: string) => theme.fg("muted", text);
-	const wrap = (text: string, indent = 1) => {
-		const pad = " ".repeat(Math.min(indent, Math.max(0, width - 2)));
-		return wrapTextWithAnsi(text, Math.max(2, width - pad.length)).map(line => pad + line);
-	};
-	const lines: string[] = [];
-	const meta = [plain(r.head.slice(0, 10)), plain(r.model)];
-	if (r.thinking) meta.push("thinking: " + plain(r.thinking));
-	let indent = 1;
+function row(entry: Entry, theme: Theme) {
+	const { result: r, attempt } = entry;
 	if (r.status === "running") {
-		const title = label(theme) + " " + theme.style("● Running", { fg: "accent", bold: true });
-		const dot = muted(" · ");
-		const round = title + dot + muted("Round " + r.round + " · " + r.scope);
-		const stats = [plain(r.elapsed), toolCallCount(r.toolCalls), findingCount(r.count)].join(dot);
-		const line = round + dot + stats;
-		if (visibleWidth(line) < width) lines.push(" " + line);
-		else lines.push(...wrap(round), ...wrap(stats));
-	} else {
-		const time = duration(durationMs ?? 0);
-		// Older sessions saved a task-local round. Only a finding can recover its worktree ID.
-		const id = attempt ? "R" + attempt : r.findings[0]?.id.match(/^R\d+(?=-F\d+$)/)?.[0] ?? "—";
-		indent = id.length + 3;
-		const title = theme.fg("accent", id) + "  " + plain(cwd)
-			+ " · " + verdict(r, theme) + " · " + findingCount(r.findings.length);
-		const gap = width - visibleWidth(title) - time.length - 2;
-		if (gap > 0) lines.push(" " + title + " ".repeat(gap) + muted(time));
-		else lines.push(...wrap(title + " · " + muted(time)));
-		meta.splice(1, 0, r.scope);
+		return { entry, id: "R" + r.round, status: theme.style("● Running", { fg: "accent", bold: true }), time: plain(r.elapsed) };
 	}
-	lines.push(...wrap(muted(meta.join(" · ")), indent));
-	if (r.status === "running" && r.pace) lines.push(...wrap(paceLine(r.pace, theme)));
-	if (r.fallback) lines.push(...wrap(theme.fg("warning", "Fallback from " + plain(r.fallback.from) + ": " + plain(r.fallback.reason)), indent));
-	if (r.status === "running") lines.push(...wrap(muted(plain(cwd))));
-	for (const row of findingRows(r.findings ?? [], theme, width - indent)) lines.push(...wrap(row, indent));
-	return lines;
+	// Older sessions saved a task-local round. Only a finding can recover its worktree ID.
+	const id = attempt ? "R" + attempt : r.findings[0]?.id.match(/^R\d+(?=-F\d+$)/)?.[0] ?? "—";
+	return { entry, id, status: verdict(r, theme), time: duration(entry.durationMs ?? 0) };
+}
+
+type Row = ReturnType<typeof row>;
+
+function layout(entries: readonly Entry[], live: Row[], theme: Theme, width: number) {
+	const finished = [...entries].reverse().map(entry => row(entry, theme));
+	let idWidth = 0, statusWidth = 0, timeWidth = 0;
+	for (const { id, status, time } of [...live, ...finished]) {
+		idWidth = Math.max(idWidth, id.length);
+		statusWidth = Math.max(statusWidth, visibleWidth(status));
+		timeWidth = Math.max(timeWidth, time.length);
+	}
+	const fits = ({ id, status, time }: Row) =>
+		id.length <= idWidth && visibleWidth(status) <= statusWidth && time.length <= timeWidth;
+	const muted = (text: string) => theme.fg("muted", text);
+	const divider = theme.fg("dim", "─".repeat(width));
+	const dot = muted("  ·  ");
+	function render(rows: Row[]) {
+		const lines: string[] = [];
+		const wrap = (text: string) => lines.push(...wrapTextWithAnsi(text, width));
+		for (const { entry: { cwd, result: r }, id, status, time } of rows) {
+			if (lines.length) lines.push(divider);
+			const title = muted(id.padEnd(idWidth)) + "  " + status;
+			const count = r.status === "running" ? r.count : r.findings.length;
+			const findings = findingCount(count);
+			const stats = [count ? findings : muted(findings)];
+			if (r.status === "running") stats.push(muted(toolCallCount(r.toolCalls)));
+			const line = title + " ".repeat(statusWidth - visibleWidth(status)) + dot + muted(time.padStart(timeWidth)) + dot + stats.join(dot);
+			if (visibleWidth(line) <= width) lines.push(line);
+			else {
+				wrap(title);
+				wrap([muted(time), ...stats].join("  "));
+			}
+
+			const path = theme.bold(plain(cwd));
+			const meta = [plain(r.head.slice(0, 10)), r.scope, plain(r.model)];
+			if (r.thinking) meta.push("thinking: " + plain(r.thinking));
+			const info = path + muted(" · " + meta.join(" · "));
+			if (visibleWidth(info) <= width) lines.push(info);
+			else {
+				wrap(path);
+				wrap(muted(meta.join(" · ")));
+			}
+			if (r.status === "running" && r.pace) wrap(paceLine(r.pace, theme));
+			if (r.fallback) wrap(theme.fg("warning", "Fallback from " + plain(r.fallback.from) + ": " + plain(r.fallback.reason)));
+			for (const finding of findingRows(r.findings ?? [], theme, width, "overview")) wrap(finding);
+		}
+		return lines;
+	}
+	return { entries, count: entries.length, width, fits, divider, render, lines: render(finished) };
+}
+
+function heading(theme: Theme, width: number, running: number, finished: number, scroll: boolean) {
+	const close = theme.fg("muted", "Esc  close");
+	const space = width - visibleWidth(close) - 1;
+	if (space < 1) return truncateToWidth(close, width, "");
+	const title = theme.bold("Reviews") + theme.fg("accent", "  " + (running + finished));
+	const counts = theme.fg("muted", "   " + (running ? running + " running · " + finished + " finished" : "finished"));
+	const more = scroll ? theme.fg("accent", "  ↕") : "";
+	const left = visibleWidth(title + counts + more) <= space ? title + counts : title;
+	return truncateToWidth(left + more, space, "…", true) + " " + close;
 }
 
 // Adapted from pi-child (see LICENSE-pi-child.txt). Keep the prompt usable and leave Escape to dialogs and autocomplete first.
@@ -63,7 +96,7 @@ export function overview(ui: ExtensionUIContext, active: ReadonlySet<Entry>, get
 			open = true;
 			ui.setWidget(key, tui => {
 				let offset = 0, maxOffset = 0;
-				let history: { width: number; entries: readonly Entry[]; count: number; lines: string[] } | undefined;
+				let history: ReturnType<typeof layout> | undefined;
 				const unsubscribe = ui.onTerminalInput(data => {
 					if (isKeyRelease(data) || !matchesKey(data, "escape") || tui.hasOverlay()) return;
 					const slot = tui.children.at(-3);
@@ -83,33 +116,30 @@ export function overview(ui: ExtensionUIContext, active: ReadonlySet<Entry>, get
 						return { handled: true };
 					},
 					render(width) {
+						if (width < 1) return [];
 						const { theme } = ui;
-						// Completed entries are immutable. Don't rewrap the entire session on every timer tick.
+						const inset = width >= 4 ? " " : "";
+						const contentWidth = Math.min(140, Math.max(2, width - 2 * inset.length));
 						const finished = getFinished();
-						const render = (entry: Entry) => details(entry, theme, width);
-						if (!history || history.width !== width || history.count !== finished.length || history.entries !== finished) {
-							history = { width, entries: finished, count: finished.length, lines: [...finished].reverse().flatMap(render) };
+						const running = [...active].reverse().map(entry => row(entry, theme));
+						// Only rewrap immutable history if the list, available width or aligned columns change.
+						if (!history || history.entries !== finished || history.count !== finished.length
+							|| history.width !== contentWidth || !running.every(history.fits)) {
+							history = layout(finished, running, theme, contentWidth);
 						}
-						const live = [...active].reverse().flatMap(render);
-						const size = Math.max(1, Math.floor(tui.terminal.rows / 2) - 2);
-						const heading = (title: string, count: number) => theme.bold(" " + title) + theme.fg("accent", "  " + count);
-						const done = heading("Finished reviews", finished.length);
-						const title = active.size ? heading("Running reviews", active.size) : done;
-						const pinned: string[] = [];
-						let lines = history.lines;
-						if (live.length) {
-							if (finished.length) live.push(done);
-							// Pin live progress when there's room; otherwise let the whole list scroll.
-							if (live.length + 2 <= size) pinned.push(...live);
-							else lines = live.concat(lines);
-						}
-						const available = size - pinned.length;
+						const live = history.render(running);
+						if (live.length && finished.length) live.push(history.divider);
+						const size = Math.max(1, Math.floor(tui.terminal.rows / 2) - 3);
+						// Pin live progress when there's room; otherwise let the whole list scroll.
+						const pin = live.length + 2 <= size;
+						const lines = pin ? history.lines : live.concat(history.lines);
+						const available = size - (pin ? live.length : 0);
 						maxOffset = Math.max(0, lines.length - available);
 						offset = Math.min(offset, maxOffset);
-						const left = title + (maxOffset ? theme.fg("accent", "  ↕") : "");
-						const header = left + " ".repeat(Math.max(1, width - visibleWidth(left) - 11)) + theme.fg("muted", "Esc  close");
-						return [theme.fg("dim", "─".repeat(width)), header, ...pinned,
-							...lines.slice(offset, offset + available)].map(line => truncateToWidth(line, width));
+						const header = heading(theme, contentWidth, active.size, finished.length, maxOffset > 0);
+						const body = [...(pin ? live : []), ...lines.slice(offset, offset + available)];
+						return [theme.fg("dim", "─".repeat(width)), truncateToWidth(inset + header, width), "",
+							...body.map(line => inset + truncateToWidth(line, Math.min(width, contentWidth)))];
 					},
 				};
 			});

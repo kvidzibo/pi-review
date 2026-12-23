@@ -10,6 +10,7 @@ import { createAgentSession, createCodemodeExtension, createEventBus, DefaultRes
 import { backgroundAnsi, Container, getKeybindings, parseColor, stripTerminalSequences, visibleWidth, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { duration, reviewCard } from "../src/card.ts";
 import { history } from "../src/history.ts";
+import { overview, type Entry } from "../src/overview.ts";
 import type { Result } from "../src/schema.ts";
 import { taskSummary } from "../src/summary.ts";
 import { getCurrentSystemPrompt, validateToolArguments, type ProviderResponse, type ToolCall } from "@earendil-works/pi-ai";
@@ -256,6 +257,63 @@ test("detailed recap gives each round its own verdict and evidence in chronologi
 	}], "detailed", theme));
 	assert.match(single, /Round 1 · Changes required.*R1-F5.*code.ts:5\s+Evidence 5/s);
 	assert.doesNotMatch(single, /Earlier reviews|Cycle/);
+});
+
+test("review overview aligns live and finished stats and wraps within Pi Child’s reading width", () => {
+	const terminal = { rows: 200 };
+	let widget!: Component;
+	const ui = {
+		theme, onTerminalInput: () => () => {},
+		setWidget(_key: string, factory: (tui: { terminal: typeof terminal }) => Component) { widget = factory({ terminal }); },
+	};
+	const progress = { status: "running", round: 11, scope: "fix", head: "abcdef", model: "test", thinking: "high",
+		elapsed: "8s", count: 0, toolCalls: 1, pace: { usage: "62%", saving: true, reason: "Saving quota" } } as const;
+	const live = { cwd: "/tmp/live", result: { ...progress, elapsed: "8s" } };
+	const path = "/tmp/" + "界".repeat(80);
+	const file = "long/".repeat(30) + "end.ts";
+	const finished: Entry = { cwd: path, attempt: 9, durationMs: 72000, result: {
+		status: "completed", round: 9, scope: "full", head: "1234", base: "0123", model: "test", summary: "", report: "",
+		outcome: "changes_required", rereview: true, limits: [], fallback: { from: "primary", reason: "unavailable" },
+		findings: [{ id: "R9-F1", severity: "high", title: "Retry ".repeat(28) + "timeout", file, line: 42, evidence: "" }],
+	} };
+	const history = [finished];
+	overview(ui as any, new Set([live]), () => history).toggle();
+	for (const [width, inner] of [[78, 76], [142, 140], [283, 140]]) {
+		const raw = widget.render(width);
+		const lines = raw.map(stripTerminalSequences);
+		assert.equal(lines[0], "─".repeat(width));
+		assert.equal(visibleWidth(lines[1]), inner + 1);
+		assert.match(lines[1], /^ Reviews  2 +1 running · 1 finished +Esc  close$/);
+		assert.equal(lines[2], "");
+		assert.ok(lines.includes(" " + "─".repeat(inner)));
+		assert.ok(lines.slice(1).every(line => visibleWidth(line) <= inner + 1));
+		assert.ok(raw[4].includes(theme.bold(live.cwd)));
+		const past = lines.find(line => line.includes("Changes required"))!;
+		assert.match(lines[3], /^ R11 +● Running +· +8s +· +0 findings +· +1 tool call$/);
+		assert.match(past, /^ R9 +Changes required +· +1m 12s +· +1 finding$/);
+		assert.equal(lines[3].indexOf("·"), past.indexOf("·"));
+		assert.equal(lines[3].lastIndexOf("0 findings"), past.indexOf("1 finding"));
+		assert.match(lines.join("\n"), /62% · Saving quota.*Fallback from primary: unavailable.*R9-F1 +high +Retry/s);
+		const compact = lines.join("").replaceAll(" ", "");
+		for (const text of [path, "Retry".repeat(28) + "timeout", file + ":42"]) assert.ok(compact.includes(text));
+	}
+	live.result.elapsed = "1h 12m 15s";
+	const updated = widget.render(283).map(stripTerminalSequences);
+	assert.equal(updated[3].indexOf("0 findings"), updated.find(line => line.includes("Changes required"))!.indexOf("1 finding"));
+	for (const width of [1, 2, 3, 4, 12, 24, 38]) {
+		const lines = widget.render(width).map(stripTerminalSequences);
+		assert.ok(lines.every(line => visibleWidth(line) <= width));
+		if (width >= 12) assert.match(lines[1], /Esc  close$/);
+		if (width === 38) assert.match(lines.slice(3).join("\n"), /R11 +● Running\n +1h 12m 15s +0 findings +1 tool call/);
+	}
+	terminal.rows = 26;
+	const before = widget.render(78);
+	assert.equal(before.length, 13);
+	assert.match(stripTerminalSequences(before[1]), /↕/);
+	widget.handleMouse!({ type: "wheel", wheelDelta: 1 } as TuiMouseEvent);
+	const after = widget.render(78);
+	assert.deepEqual(after.slice(0, 7), before.slice(0, 7)); // Pinned live progress and its divider.
+	assert.deepEqual(after.slice(7, -1), before.slice(8));
 });
 
 test("review renderer adapts to terminal width, expansion and review policy", () => {
@@ -1091,6 +1149,14 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 		assert.ok(overview, "expected the review overview widget to be open");
 		return stripTerminalSequences(overview.render(160).join("\n"));
 	};
+	const reviewRows = (list: string) => {
+		const lines = list.split("\n");
+		return lines.flatMap((line, i) => {
+			const id = line.match(/^ *(R\d+) +/)?.[1];
+			return id ? [[id, lines[i + 1].trim().split(" · ")[0]]] : [];
+		});
+	};
+	const liveHeader = /Reviews +1 +1 running · 0 finished\b/;
 	const click = (x: number, button = "left", y = 2, width = 80) => dock.handleMouse({ type: "click", button, x, y, width, height: 3 } as TuiMouseEvent);
 	const diff = call("git", { operation: "diff" });
 	const finish = () => call("finish_review", { summary: "Checked", limits: [] });
@@ -1110,17 +1176,18 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 			assert.equal(click(10, "right"), undefined);
 			const timer = visibleWidth(running.slice(0, running.indexOf("\uf4af") + 3));
 			assert.ok(click(timer)?.handled);
-			assert.match(screen(), /Running reviews\s+1\b/);
+			assert.match(screen(), liveHeader);
 			assert.ok(click(9)?.handled); // Icon closes the same widget.
 			assert.equal(overview, undefined);
 			assert.ok(click(visibleWidth(running) - " Tasks 2".length - 1)?.handled); // Last visible field.
 		}
 		live.push(screen());
 	}, { ...ctx, cwd: tmpdir() });
-	assert.match(live[0], /Running reviews\s+1\b[\s\S]*0 tool calls.*0 findings/);
-	assert.match(live.at(-1)!, /3 tool calls.*1 finding[\s\S]*high\s+Missing timeout/);
-	assert.match(screen(), /Finished reviews\s+1\b[\s\S]*Changes required[\s\S]*high\s+Missing timeout/);
-	assert.doesNotMatch(screen(), /Running reviews\s+[1-9]/);
+	assert.match(live[0], liveHeader);
+	assert.match(live[0], /R1 +● Running.*0 findings.*0 tool calls/);
+	assert.match(live.at(-1)!, /R1 +● Running.*1 finding.*3 tool calls.*high\s+Missing timeout/s);
+	assert.match(screen(), /Reviews +1 +finished\b.*R1 +Changes required.*high\s+Missing timeout/s);
+	assert.doesNotMatch(screen(), /● Running/);
 	assert.ok(screen().includes(cwd));
 	assert.doesNotMatch(screen(), /comment\.md/);
 	assert.match(line(), /\uf4af  .+ 1 run 1 finding Tasks 2$/);
@@ -1143,7 +1210,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	assert.equal(click(4, "left", 2, 7), undefined);
 	line(18);
 	assert.ok(click(4, "left", 2, 18)?.handled);
-	assert.match(screen(), /Finished reviews\s+3\b[\s\S]*Clean[\s\S]*Failed[\s\S]*Changes required[\s\S]*high\s+Missing timeout/);
+	assert.match(screen(), /Reviews +3 +finished\b.*R3 +✓ Clean.*R2 +× Failed.*R1 +Changes required.*high\s+Missing timeout/s);
 	git("checkout", "-qb", "another-cycle");
 	writeFileSync(join(cwd, "review.json"), JSON.stringify({ statusIcon: false }));
 	answers.push([diff], [finish()]);
@@ -1158,7 +1225,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	answers.push([diff], [finish()]);
 	await command.handler("", ctx);
 	assert.equal(line(), "New \uf4af  ×5 Tasks 2");
-	assert.match(screen(), /Finished reviews\s+5\b[\s\S]*high\s+Missing timeout/); // No timer is needed to stay open.
+	assert.match(screen(), /Reviews +5 +finished\b.*high\s+Missing timeout/s); // No timer is needed to stay open.
 
 	const other = join(cwd, "second-worktree");
 	git("worktree", "add", "--detach", "-q", other);
@@ -1167,8 +1234,8 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	let sawRunning = false;
 	const result = await tool.execute("id", { cwd: other }, undefined, () => {
 		const list = screen();
-		assert.match(list, /Running reviews\s+1\b[\s\S]*Finished reviews\s+5\b[\s\S]*high\s+Missing timeout/);
-		assert.ok(list.indexOf(other) > list.indexOf("Running reviews") && list.indexOf(other) < list.indexOf("Finished reviews"));
+		assert.match(list, /Reviews +6 +1 running · 5 finished\b.*R1 +● Running.*R5 +✓ Clean.*high\s+Missing timeout/s);
+		assert.deepEqual(reviewRows(list)[0], ["R1", other]);
 		sawRunning = true;
 	}, ctx);
 	assert.ok(sawRunning);
@@ -1184,9 +1251,9 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 
 	const checkFinishedReviews = () => {
 		const list = screen();
-		assert.match(list, /Finished reviews\s+6\b/);
-		const rows = list.split("\n").filter(line => /^\s*R\d+\s/.test(line)).map(line => line.trim().split(" · ")[0]);
-		assert.deepEqual(rows, [`R1  ${other}`, ...[5, 4, 3, 2, 1].map(n => `R${n}  ${cwd}`)]);
+		assert.match(list, /Reviews +6 +finished\b/);
+		const rows = reviewRows(list);
+		assert.deepEqual(rows, [["R1", other], ...[5, 4, 3, 2, 1].map(n => [`R${n}`, cwd])]);
 		assert.match(list, /high\s+Missing timeout/);
 		assert.ok(list.indexOf(other) < list.indexOf("Missing timeout"), "newest review should be above the oldest");
 	};
