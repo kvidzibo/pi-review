@@ -82,6 +82,8 @@ The Nerd Fonts code-review bubble (U+F4AF) follows the review state: accent whil
 
 #### Larger icons in Kitty
 
+In direct, true-colour Kitty sessions, Pi Review uses [Pi Child](https://github.com/kvidzibo/pi-child) check and cross images for footer verdicts. Each uses the symbol and its following space, so the rest of the row stays put. A standalone short verdict, multiplexers and other terminals keep the text symbols.
+
 The optional **Pi Review Icons** font enlarges the bubble, ✔, ✖ and the short format’s ⚠ by using the space after each symbol. The finding count stays in the same column. If you already use the font, update both files. On Linux, run these commands from the package or checkout directory:
 
 ```sh

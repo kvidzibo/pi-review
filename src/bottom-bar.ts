@@ -1,4 +1,4 @@
-import { DynamicBorder, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
+import { DynamicBorder, type ExtensionContext, type Theme, type ThemeColor } from "@earendil-works/pi-coding-agent";
 import { matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
 import { duration, findingCount, verdictColor, verdictLabel } from "./card.ts";
 import type { Progress, Result, Settings } from "./schema.ts";
@@ -17,12 +17,14 @@ function clock(time: string) {
 	});
 }
 
-export function statusLine(theme: Theme, settings: BarSettings, r: BarState) {
+export function statusLine(theme: Theme, settings: BarSettings, r: BarState,
+	icon?: (color: ThemeColor, glyph: "✔" | "✖") => string | undefined) {
 	const bar = { ...defaults, ...settings.bottomBar };
 	const fg = r.status === "running" ? "accent" : r.status === "cancelled" ? "muted" : verdictColor(r);
 	const muted = (s: string) => theme.fg("muted", s);
 	const findings = bar.short ? `⚠ ${r.count}` : findingCount(r.count);
 	const fields: string[] = [];
+	let compactIcon = "";
 	if (r.status === "running") {
 		if (bar.round) fields.push(theme.fg(fg, bar.short ? `R${r.round}` : `Round ${r.round}`));
 		if (bar.elapsed) fields.push(muted(bar.short ? clock(r.elapsed) : r.elapsed));
@@ -34,7 +36,14 @@ export function statusLine(theme: Theme, settings: BarSettings, r: BarState) {
 				let label = verdictLabel(r, "✔", "✖");
 				if (bar.short && r.status === "completed" && r.outcome === "clean") label = "✔";
 				if (bar.short && r.status === "failed") label = "✖";
-				fields.push(theme.style(label, { fg, bold: true }));
+				// A two-cell image borrows the space before the label or first separator.
+				// A standalone short verdict has no spare cell: keep its text glyph.
+				const glyph = label[0];
+				const room = label.length > 1 || bar.runs || bar.total;
+				const image = room && (glyph === "✔" || glyph === "✖") && icon?.(fg, glyph);
+				if (image && label.length === 1) compactIcon = image + muted("· ");
+				else if (image) fields.push(image + theme.style(label.slice(2), { fg, bold: true }));
+				else fields.push(theme.style(label, { fg, bold: true }));
 			}
 		}
 		if (bar.runs) fields.push(theme.fg("text", bar.short ? `×${r.runs}` : `${r.runs} run${r.runs === 1 ? "" : "s"}`));
@@ -43,7 +52,7 @@ export function statusLine(theme: Theme, settings: BarSettings, r: BarState) {
 	if (!fields.length) return "";
 	// Style the bubble's extra space so Pi's footer doesn't collapse it with the separator.
 	const mark = theme.fg(fg, settings.statusIcon === false ? "[review]" : "\uf4af ");
-	return mark + " " + fields.join(muted(" · "));
+	return mark + " " + compactIcon + fields.join(muted(" · "));
 }
 
 const switches = [

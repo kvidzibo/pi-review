@@ -23,8 +23,11 @@ export default function piReview(pi: ExtensionAPI) {
 	const lifetime = new AbortController();
 	const pending = new Map<string, ReviewGroup>();
 	let latest: ReviewGroup[] = [];
-	pi.on("session_shutdown", () => {
+	pi.on("session_shutdown", event => {
 		lifetime.abort();
+		// On quit Pi can leave the last footer in the terminal transcript.
+		// Deleting its Kitty placements would blank the printed verdict.
+		if (event.reason !== "quit") status.clear();
 		pending.clear();
 		latest = [];
 	});
