@@ -92,9 +92,11 @@ function needsRetry(previous?: Result) {
 
 function timeline({ rounds }: ReviewGroup, multipleCycles: boolean) {
 	const { r: end } = rounds.at(-1)!;
-	if (multipleCycles && rounds.every(({ r }, i) => (!i || needsRetry(rounds[i - 1].r)) && r.head === end.head && r.base === end.base &&
-		r.status === end.status && r.outcome === end.outcome && !r.findings.length)) {
-		const span = rounds.length > 1 ? `Rounds ${rounds[0].r.round}–${end.round}` : `Round ${end.round}`;
+	const start = rounds[0].r.round;
+	// Manual reviews can leave gaps in the task's worktree attempt numbers.
+	if (multipleCycles && rounds.every(({ r }, i) => r.round === start + i && (!i || needsRetry(rounds[i - 1].r)) &&
+		r.head === end.head && r.base === end.base && r.status === end.status && r.outcome === end.outcome && !r.findings.length)) {
+		const span = rounds.length > 1 ? `Rounds ${start}–${end.round}` : `Round ${end.round}`;
 		return `${span}  ${range(end)}  ${verdictLabel(end)}`;
 	}
 	return rounds.map(({ r }, i) => {

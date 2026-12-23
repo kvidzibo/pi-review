@@ -179,6 +179,11 @@ test("one recap per worktree keeps the latest verdict separate from earlier gaps
 		}
 		assert.doesNotMatch(text, /Re-review required|comment\.md/);
 	}
+	// Attempt 2 was a manual review and isn't part of this task.
+	const skipped = { ...groups[0], rounds: [first, { ...retry, r: { ...retry.r, round: 3 } }] };
+	const timeline = stripTerminalSequences(taskSummary([skipped, groups[3]], "compact", theme));
+	assert.match(timeline, /Round 1: Incomplete.*Round 3 \(retry\): Incomplete/s);
+	assert.doesNotMatch(timeline, /Rounds 1–3|Round 2/);
 	const short = stripTerminalSequences(taskSummary(groups, "detailed", theme, 26));
 	assert.match(short, /4 reviews · 8m 7s.*✓ Clean +base3…head3 · Round 4 · full · 0 findings.*Earlier coverage gaps.*Missing Codemode.*\/review recap/s);
 	assert.doesNotMatch(short, /Reviewed head1|\/review recap.*\/review recap/s);
