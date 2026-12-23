@@ -1,7 +1,7 @@
 {
   "name": "@kvidzibo/pi-review",
   "version": "0.1.0",
-  "description": "Independent, read-only Git reviews for Pi with structured findings, rechecks and worktree history.",
+  "description": "Independent, static Git reviews for Pi with structured findings, rechecks and worktree history.",
   "type": "module",
   "license": "MIT",
   "author": "Tomas Rackauskas",
@@ -69,5 +69,8 @@
     "typebox": "1.3.27",
     "@types/node": "^22.19.0",
     "typescript": "~5.9.3"
+  },
+  "dependencies": {
+    "@earendil-works/pi-codemode": "1.10.0"
   }
 }

@@ -26,7 +26,7 @@
 
 - Keep verdicts tied to the pinned commits even if refs move. Let reviewers assess binary, submodule and encoding gaps instead of automatically marking reviews incomplete.
 
-- Add an opt-in **Bash only** setting in `/pi-review` that replaces all reviewer tools with Pi’s Bash tool and accepts findings in a final JSON report. The reviewer fetches diffs through Bash instead of receiving them automatically.
+- Replace Bash-only mode with reviewer Codemode and automatic Bash access when Pi permits nested Bash. Bash has live worktree access and is not sandboxed. Manual `/review` stays shell-free. All reviews use pinned diff checks and structured findings.
 
 - Bundle an optional Pi Review Icons font and Kitty mapping for a larger code-review bubble in the existing footer row.
 

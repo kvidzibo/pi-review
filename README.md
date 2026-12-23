@@ -10,7 +10,7 @@ Requires Pi 1.10.0 or newer, Node.js 22.19+ and Git. After publication:
 pi install npm:@kvidzibo/pi-review
 ```
 
-From a checkout, try `pi -e ./src/index.ts` or install with `pi install /absolute/path/to/pi-review`. Start a new session or use `/reload`. Don't load multiple copies.
+From a checkout, run `npm ci --ignore-scripts` to install the Codemode runtime, then try `pi -e ./src/index.ts` or install with `pi install /absolute/path/to/pi-review`. Start a new session or use `/reload`. Don't load multiple copies.
 
 ## Quick start
 
@@ -24,7 +24,7 @@ Commit the change on a feature branch. Run `/review main` in that worktree, or a
 - `/pi-review` (also `/review settings`) opens the menu. Choose **Review summary** to read the latest saved attempt in this worktree without starting a review. Scroll with the arrow keys or Page Up/Down and press Escape to return. Settings apply across projects via `review.json` in Pi's agent directory.
 - `/review stop` cancels the current review in this Pi session. A tool call also respects Pi cancellation.
 
-By default, the reviewer starts with the worktree path and pinned review range, then uses read-only tools to discover and inspect changes. No patch is sent up front. The built-in tools exclude staged, unstaged and untracked changes. A `clean` review means no findings or coverage limits, not that tests passed. Run tests separately.
+The reviewer starts with the worktree path and pinned review range. No patch is sent up front. Pinned reads exclude staged, unstaged and untracked changes. **Tool reviews can also use live Bash** when Pi permits it; see [Bash and Codemode](#bash-and-codemode). A `clean` review means no findings or coverage limits, not that tests passed. Run tests separately.
 
 Choosing a reviewer? [Compare model scores and costs by thinking level](MODEL-COMPARISON.md) on FrontierCode-AA 2.0, a coding benchmark rather than a test of review accuracy.
 
@@ -53,13 +53,13 @@ The `review` card shows the reviewer model and effective thinking level. While r
 
 Call `review` again after committing fixes. Requirements are retained on the same branch. The reviewer independently reassesses previous findings, not earlier verdicts.
 
-### Bash only
+### Bash and Codemode
 
-Turn on **Bash only** in `/pi-review` (`"bashOnly": true` in `review.json`, off by default) to give the reviewer exactly one tool: `bash`. This applies to all projects. **Bash is not sandboxed.** The reviewer is asked to use read-only commands but can modify files, access secrets or use the network. Commands and output can be saved in session history and sent to the reviewer provider.
+The reviewer always has pinned inspection tools, Codemode and structured reporting. There is no separate Bash-only mode. Old boolean `bashOnly` settings are ignored.
 
-Ask Pi to call `review` with Bash enabled. Manual `/review` cannot run in this mode because Pi only exposes nested tool calls to tools, not slash commands. Commands start at the live worktree root with Pi’s Bash hooks, a 15-second timeout and the last 16,000 characters of output.
+When Pi can call Bash from the `review` tool, the reviewer can also call `bash`. Commands start at the live worktree root with Pi’s Bash hooks, a 15-second timeout and the last 16,000 characters of output. **Bash is not sandboxed.** The reviewer is instructed to inspect only, but commands can modify files, access secrets or use the network. Commands and output can be saved in session history and sent to the reviewer provider. For reviews without Bash, disable Bash in Pi or use manual `/review`: Pi does not provide nested tool calls to slash commands.
 
-The reviewer uses Git through Bash to discover and inspect changes between the pinned base and head commits. The host does not send diffs or track which files the reviewer inspected. The reviewer must report gaps, including any unresolved truncation. A report without gaps requires at least one successful Bash command. Near the turn or context limit, the host stops further inspection, records the gap and requests a partial report. Findings are saved when the reviewer submits a valid JSON report, not during inspection. The 60-turn limit still applies.
+Reviewer `codemode` runs JavaScript in a fresh QuickJS sandbox to batch and filter results from `read_file`, `grep`, `find`, `ls` and, when available, the same hooked `bash`. It does not inherit Pi’s other tools or script state. Each script has 30 seconds, 16 calls and 16,000 output characters. The reviewer must call `git`, `log_an_issue` and `finish_review` directly. Neither Bash nor a script can satisfy pinned diff coverage.
 
 ### Review status
 
@@ -165,7 +165,7 @@ Both attempts can incur charges. Only configure a fallback provider you trust wi
 
 Each selected provider receives the absolute worktree path, target, pinned commit IDs, review scope, requirements and prior findings. It also receives requested Git results and committed source excerpts. Only review repositories you trust and are authorized to share with that provider.
 
-With **Bash only** off, the following inspection and reporting rules apply. At either pinned commit (default head), the reviewer can read files (`read_file`), search text with `grep` (POSIX extended regex by default, or `literal: true` for a substring), find files recursively by glob (`find`) and list a directory (`ls`). `grep`, `find` and `ls` accept a repository-relative path. Both `grep` modes support `ignoreCase: true`. `find` matches basenames unless the glob contains `/`, in which case it matches paths relative to the selected directory. Use simple globs like `*.ts` or `src/**/*.ts` (at most four stars, no braces or extglobs, explicit leading dots).
+At either pinned commit (default head), the reviewer can read files (`read_file`), search text with `grep` (POSIX extended regex by default, or `literal: true` for a substring), find files recursively by glob (`find`) and list a directory (`ls`). `grep`, `find` and `ls` accept a repository-relative path. Both `grep` modes support `ignoreCase: true`. `find` matches basenames unless the glob contains `/`, in which case it matches paths relative to the selected directory. Use simple globs like `*.ts` or `src/**/*.ts` (at most four stars, no braces or extglobs, explicit leading dots).
 
 The reviewer uses a read-only `git` tool. The host fixes the range to the current review’s base and head, including in fix-only rounds. Paths are literal and repository-relative. No raw commands, flags or revisions are accepted.
 
@@ -174,11 +174,11 @@ The reviewer uses a read-only `git` tool. The host fixes the range to the curren
 - `log`: list commit hashes and subjects in `base..head`, optionally filtered by path.
 - `blame`: show up to 200 lines of a head file from a starting line (default 1). Blank hashes mark history boundaries. Author names and timestamps are omitted.
 
-The reviewer records findings with `log_an_issue` and ends with `finish_review`. It cannot write shell commands or directly access parent tools, extensions or delegation. **Static review only:** the parent owns testing and integration. The extension itself runs local Git commands and is not a sandbox.
+The reviewer records findings with `log_an_issue` and ends with `finish_review`. **Static review only:** the parent owns testing and integration. The extension itself runs local Git commands and is not a sandbox.
 
 `changes` and `diff` return numbered pages. Each `diff` page shows how many changed paths still need a complete diff and lists up to five. The reviewer must request every changed path’s complete diff, either together or separately. If that is impossible, `finish_review` requires a separate `skippedDiffReason`. The host records the count, sample paths and reason as a coverage limit. Other limits cannot excuse missing diffs. A path-specific review of a rename must cover both paths. The host checks delivery, not comprehension. There is no fixed patch-size cutoff, but Git metadata, tool outputs and model context are still bounded.
 
-Binary notices (including text marked `-diff`), submodule changes and possible encoding errors don't automatically make a review incomplete. The reviewer is asked to inspect the relevant content using the available tools and report material gaps. If a format needs a decoder, inspect it separately or use Bash-only mode.
+Binary notices (including text marked `-diff`), submodule changes and possible encoding errors don't automatically make a review incomplete. The reviewer is asked to inspect the relevant content using the available tools and report material gaps. If a format needs a decoder, inspect it separately or use Bash when available.
 
 The reviewer can correct up to five rejected tool calls per pass. A model context overflow, missing completion call or 60-turn limit fails the pass. Reads and searches have size limits. Results are model judgments, not proof of full coverage.
 

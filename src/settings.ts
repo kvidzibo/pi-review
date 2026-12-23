@@ -11,10 +11,16 @@ import { defaults, settingsSchema, summaryModes, thinkingLevels, type Settings }
 
 export function parseSettings(raw: string): Settings {
 	const obj = JSON.parse(raw);
-	if (!obj || typeof obj !== "object" || Array.isArray(obj) || !Value.Check(settingsSchema, { ...defaults, ...obj })) {
-		throw new Error("Invalid review.json. Expected optional model and fallbackModel (provider/id), thinking, fallbackThinking, fullRounds (1–100), mediumLimit (0–100), taskSummary (compact, detailed, issues, off), statusIcon (boolean), bottomBar (short, round, elapsed, findings, result, runs, total as booleans), bashOnly (boolean).");
+	if (!obj || typeof obj !== "object" || Array.isArray(obj)) throw new Error("Invalid review.json. Expected a settings object.");
+	const { bashOnly, ...current } = obj;
+	if (bashOnly !== undefined && typeof bashOnly !== "boolean") {
+		throw new Error("Invalid review.json. Legacy bashOnly must be a boolean.");
 	}
-	return { ...defaults, ...obj };
+	const settings = { ...defaults, ...current };
+	if (!Value.Check(settingsSchema, settings)) {
+		throw new Error("Invalid review.json. Expected optional model and fallbackModel (provider/id), thinking, fallbackThinking, fullRounds (1–100), mediumLimit (0–100), taskSummary (compact, detailed, issues, off), statusIcon (boolean), bottomBar (short, round, elapsed, findings, result, runs, total as booleans).");
+	}
+	return settings;
 }
 
 function rawSettings(path: string) {
@@ -70,7 +76,6 @@ function menu(ctx: ExtensionContext, settings: Settings, selected: string) {
 		row("summary", "Review summary", "latest", "View the latest saved review in this worktree without running another review."),
 		row("taskSummary", "After task", summaryLabels[settings.taskSummary], "Show a terminal-only recap of review rounds after Pi finishes. Issues include limits and failed reviews."),
 		row("bottomBar", "Bottom bar", "Fields & format…", "Choose what appears during a review and after it finishes."),
-		row("bashOnly", "Bash only", settings.bashOnly ? "On" : "Off", "Give the reviewer only Pi’s Bash tool. No sandbox. Requires the review tool, not /review."),
 		row("json", "Edit raw JSON", "review.json", "Open the global review settings in Pi’s editor."),
 		row("reset", "Restore defaults", "confirm…", "Reset all review settings for every project."),
 	];
@@ -235,20 +240,12 @@ async function change(ctx: ExtensionContext, key: string, settings: Settings, ra
 		const taskSummary = choice && summaryModes[options.indexOf(choice)];
 		return taskSummary && taskSummary !== settings.taskSummary ? { ...settings, taskSummary } : undefined;
 	}
-	if (key === "bashOnly") {
-		if (!settings.bashOnly) {
-			const choice = await ctx.ui.select("Enable Bash only for all projects?\nThe reviewer can modify files, read secrets and use the network. Manual /review cannot run in this mode.",
-				["Keep off", "Enable Bash only"]);
-			if (choice !== "Enable Bash only") return;
-		}
-		return { ...settings, bashOnly: !settings.bashOnly };
-	}
 	if (key === "json") {
 		const edited = await ctx.ui.editor("Review settings · review.json", raw);
 		return edited === undefined ? undefined : parseSettings(edited);
 	}
 	if (key === "reset") {
-		const summary = `Use session settings, turn off the fallback model and Bash only, and use ${defaults.fullRounds} full rounds, a limit of ${defaults.mediumLimit} medium findings, compact task summaries and all bottom bar fields in full format.`;
+		const summary = `Use session settings, turn off the fallback model, and use ${defaults.fullRounds} full rounds, a limit of ${defaults.mediumLimit} medium findings, compact task summaries and all bottom bar fields in full format.`;
 		const choice = await ctx.ui.select(`Restore review defaults for all projects?\n${summary}`, ["Keep current settings", "Restore defaults"]);
 		return choice === "Restore defaults" ? defaults : undefined;
 	}
