@@ -28,10 +28,9 @@ def polygon(*contours):
 
 
 def main():
-    # The 16-unit bubble nearly fills two cells (2466 units). Flip y and
-    # place its top edge (SVG y=1) just below Hack's ascent.
-    scale = 2450 / 16
-    top = 1878 + scale
+    # The SVG's ink spans x=0..16, y=1..16. Flip y and center it in the line.
+    scale = 2 * ADVANCE // 16
+    top = (ASCENT + DESCENT + 17 * scale) / 2
     pen = TTGlyphPen(None)
     SVGPath(HERE / "code-review-16.svg").draw(
         TransformPen(Cu2QuPen(pen, max_err=1), (scale, 0, 0, -scale, 0, top))
