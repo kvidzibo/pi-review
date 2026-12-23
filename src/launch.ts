@@ -3,6 +3,7 @@ import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { aborted } from "node:util";
 import { getAgentDir, getPackageDir, type EventBus } from "@earendil-works/pi-coding-agent";
+import { modelName, type ModelRef } from "./models.ts";
 
 const role = "pi-review";
 
@@ -25,12 +26,12 @@ function real(path: string) {
 	try { return realpathSync(path); } catch { return path; }
 }
 
-export async function launchOptions(events: EventBus, model: string, cwd: string, signal: AbortSignal, providerExtensions?: string[]) {
+export async function launchOptions(events: EventBus, model: ModelRef, cwd: string, signal: AbortSignal, providerExtensions?: string[]) {
 	signal.throwIfAborted();
 	const env = { ...process.env };
 	const deadline = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
 	async function lookup(mappings?: string[]) {
-		const request = contextRequest<Preset | undefined>(events, "pi-context:launch-v1", { model, cwd, providerExtensions: mappings });
+		const request = contextRequest<Preset | undefined>(events, "pi-context:launch-v1", { model: modelName(model), cwd, providerExtensions: mappings });
 		if (!request) return;
 		const plan = await Promise.race([request, aborted(deadline, env)]);
 		deadline.throwIfAborted();
@@ -53,7 +54,7 @@ export async function launchOptions(events: EventBus, model: string, cwd: string
 	env.PI_CONTEXT_FINGERPRINT = preset.fingerprint;
 	if (!preset.extensions) return { args: [], env, replaceMethodology };
 	let extensions = preset.extensions;
-	const prefix = model.split("/")[0] + "=";
+	const prefix = model.provider + "=";
 	const loaded = providerExtensions?.length ? extensions.map(real) : [];
 	const missing = providerExtensions?.filter(entry => entry.startsWith(prefix) && !loaded.includes(real(entry.slice(prefix.length))));
 	if (missing?.length) {

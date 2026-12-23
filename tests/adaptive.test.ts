@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { AdaptiveReviewer, canAdapt, defaultSavingModel } from "../src/adaptive.ts";
+import { parsePin } from "../src/models.ts";
 import { adaptiveDefaults } from "../src/schema.ts";
 
-const opus = "claude-bridge/claude-opus-5-6";
+const opus = parsePin("claude-bridge/claude-opus-5-6");
 const config = { ...adaptiveDefaults, enabled: true };
 const now = 1_800_000_000;
 const header = "anthropic-ratelimit-unified-";
@@ -33,18 +34,18 @@ test("either window can switch; both must recover, including the exact threshold
 });
 
 test("adaptive pairs require distinct Claude Bridge models", () => {
-	const primary = "claude-bridge/custom";
+	const primary = parsePin("claude-bridge/custom");
 	const saver = "claude-bridge/team/saver";
 	assert.equal(defaultSavingModel, "claude-bridge/claude-sonnet-5-6");
 	assert.ok(canAdapt(primary));
 	assert.ok(canAdapt(primary, saver));
 	for (const name of ["other/model", "claude-bridge/", "claude-bridge/bad id", "saver"]) {
 		assert.equal(canAdapt(primary, name), false);
-		assert.equal(canAdapt(name, saver), false);
+		assert.equal(canAdapt(parsePin(name), saver), false);
 	}
 	const tracker = new AdaptiveReviewer();
 	tracker.observe(readings(.6, .4), now);
-	assert.equal(tracker.decide({ ...config, savingModel: saver }, saver, now), undefined);
+	assert.equal(tracker.decide({ ...config, savingModel: saver }, parsePin(saver), now), undefined);
 	assert.equal(tracker.decide({ ...config, savingModel: saver }, primary, now)?.saving, true);
 });
 
@@ -57,7 +58,7 @@ test("recompute elapsed time and honor custom thresholds and reviewer eligibilit
 	assert.equal(tracker.decide(custom, opus, now + 1439)?.saving, true);
 	assert.equal(tracker.decide(custom, opus, now + 1440)?.saving, false);
 	for (const name of [defaultSavingModel, "anthropic/claude-opus-5-6", "other/model"]) {
-		assert.equal(tracker.decide(custom, name, now), undefined);
+		assert.equal(tracker.decide(custom, parsePin(name), now), undefined);
 	}
 	assert.equal(tracker.decide(undefined, opus, now), undefined);
 	assert.equal(tracker.decide(adaptiveDefaults, opus, now), undefined);

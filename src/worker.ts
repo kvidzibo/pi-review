@@ -1,6 +1,7 @@
 import { StringEnum, type validateToolArguments, type AssistantMessage, type Tool, type ToolCall } from "@earendil-works/pi-ai";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { modelName, sameModel } from "./models.ts";
 import { shortThrottle } from "./fallback.ts";
 import { runCode } from "./codemode.ts";
 import { gitInspector, grep, inspectionLimit, listTree, readBlob } from "./git.ts";
@@ -82,7 +83,7 @@ export function reviewTools(bash: boolean) {
 export default async function worker(pi: ExtensionAPI) {
 	if (!process.send || !process.env.PI_REVIEW_WORKER) throw new Error("Expected review worker.");
 	process.once("disconnect", () => process.exit(1));
-	const { base, head, model, thinking, bash, provider } = JSON.parse(process.env.PI_REVIEW_WORKER);
+	const { base, head, model, thinking, bash, requireProvider } = JSON.parse(process.env.PI_REVIEW_WORKER);
 	const cwd = process.cwd();
 	const inspection = await gitInspector(cwd, base, head).catch(error => {
 		send({ type: "failure", error: error.message });
@@ -184,11 +185,11 @@ export default async function worker(pi: ExtensionAPI) {
 			pi.events.emit("pi-context:active-v1", { reply(id: string) { active = id; } });
 			if (active !== expected) return rejectInput("pi-context preset changed or did not load. Check /pi-context.");
 		}
-		if (provider && !ctx.modelRegistry.getRegisteredProviderIds().includes(provider)) {
-			return rejectInput(`Enable the ${provider} provider extension in the reviewer preset.`);
+		if (requireProvider && !ctx.modelRegistry.getRegisteredProviderIds().includes(model.provider)) {
+			return rejectInput(`Enable the ${model.provider} provider extension in the reviewer preset.`);
 		}
-		if (!ctx.model || ctx.model.provider + "/" + ctx.model.id !== model || ctx.thinkingLevel !== thinking) {
-			return rejectInput("Review model or thinking level unavailable in worker: " + model);
+		if (!sameModel(ctx.model, model) || ctx.thinkingLevel !== thinking) {
+			return rejectInput("Review model or thinking level unavailable in worker: " + modelName(model));
 		}
 		const active = pi.getActiveTools();
 		if (tools.length !== active.length || tools.some(t => !active.includes(t.name))) {
