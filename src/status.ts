@@ -1,28 +1,17 @@
 import { FooterComponent, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { type Component, Container, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { statusLine, type BarSettings } from "./bottom-bar.ts";
-import type { ReviewDisplay } from "./card.ts";
 import { footerIcons } from "./footer-icon.ts";
-import { plain } from "./history.ts";
-import { overview } from "./overview.ts";
-import { showReview } from "./settings.ts";
+import { overview, type Entry } from "./overview.ts";
 
-interface Attempt {
-	cwd: string;
-	result: ReviewDisplay;
-	durationMs?: number;
-}
-
-// Keep one row across worktrees. A click follows the displayed attempt through completion,
-// even if another worktree starts a review while the details are open.
+// Keep one shared footer across all worktrees in this session.
 export class ReviewStatus {
-	private active = new Set<Attempt>();
-	private finished: Attempt[] = [];
+	private active = new Set<Entry>();
+	private finished: Entry[] = [];
 	private total = 0;
 	private mounted = false;
-	private current?: Attempt;
+	private current?: Entry;
 	private text = "";
-	private time = "";
 	private panel?: ReturnType<typeof overview>;
 	private settings: BarSettings = {};
 	private icons?: ReturnType<typeof footerIcons>;
@@ -45,7 +34,7 @@ export class ReviewStatus {
 		return bar.round === false && bar.findings === false ? undefined : "Starting review";
 	}
 
-	restore(ctx: ExtensionContext, finished: Attempt[], settings: BarSettings) {
+	restore(ctx: ExtensionContext, finished: Entry[], settings: BarSettings) {
 		this.finished = finished;
 		this.total = finished.reduce((sum, item) => sum + (item.durationMs ?? 0), 0);
 		this.current = finished.at(-1);
@@ -53,9 +42,8 @@ export class ReviewStatus {
 	}
 
 	start(ctx: ExtensionContext, cwd: string) {
-		let item: Attempt;
-		return (result: ReviewDisplay, durationMs?: number) => {
-			const wasRunning = this.active.size > 0;
+		let item: Entry;
+		return (result: Entry["result"], durationMs?: number) => {
 			item ??= { cwd, result };
 			item.result = result;
 			item.durationMs = durationMs;
@@ -65,7 +53,6 @@ export class ReviewStatus {
 				this.finished.push(item);
 				this.total += durationMs ?? 0;
 			}
-			if (wasRunning !== (this.active.size > 0)) this.panel?.close();
 			this.current = [...this.active].at(-1) ?? this.finished.at(-1);
 			this.publish(ctx);
 		};
@@ -74,12 +61,10 @@ export class ReviewStatus {
 	private publish(ctx: ExtensionContext) {
 		if (!this.current) return;
 		const { result } = this.current;
-		this.time = "";
 		this.text = statusLine(ctx.ui.theme, this.settings, result.status === "running" ? result : {
 			status: result.status, outcome: result.outcome, count: result.findings.length, runs: this.finished.length, total: this.total,
-		}, ctx.mode !== "tui" ? undefined : color => (this.icons ??= footerIcons(ctx.ui)).render(ctx.ui.theme, color),
-		time => this.time = time);
-		if (!this.time) this.panel?.close();
+		}, ctx.mode !== "tui" ? undefined : color => (this.icons ??= footerIcons(ctx.ui)).render(ctx.ui.theme, color));
+		if (!this.text) this.panel?.close();
 		ctx.ui.setStatus("pi-review", this.text || undefined);
 		if (this.text && !this.mounted) this.mount(ctx);
 	}
@@ -99,13 +84,9 @@ export class ReviewStatus {
 	}
 
 	private enableClicks(ctx: ExtensionContext, footer: FooterComponent) {
-		let shown: Attempt | undefined;
-		const panel = overview(ctx.ui, () => {
-			if (this.active.size) return [...this.active];
-			return this.finished;
-		});
+		const panel = overview(ctx.ui, this.active, () => this.finished);
 		this.panel = panel;
-		let row = -1, line = "", text = "", time = "", open = false;
+		let row = -1, left = 0, right = 0;
 		// Preserve FooterComponent identity checks used by pi-child's dock listener.
 		ctx.ui.setFooter((_tui, _theme, data) => Object.assign(Object.create(footer), {
 			invalidate: () => {
@@ -114,48 +95,33 @@ export class ReviewStatus {
 			},
 			render: width => {
 				// Measure the full label even when the previous frame was compact.
-				text = this.text;
-				time = this.time;
-				shown = text ? this.current : undefined;
-				if (shown?.result.status === "running") {
-					const statuses = data.getExtensionStatuses();
-					let needed = visibleWidth(text);
-					for (const [key, value] of statuses) {
-						// Match Pi's single-line status normalization and one-column separator.
-						if (key !== "pi-review") needed += 1 + visibleWidth(value.replace(/[ \r\n\t]+/g, " ").trim());
-					}
+				let text = this.text;
+				const statuses = data.getExtensionStatuses();
+				left = 0;
+				let needed = visibleWidth(text);
+				// Pi sorts statuses by key, normalizes whitespace and inserts one space between them.
+				// Measure preceding siblings rather than searching for a possibly clipped or repeated label.
+				for (const [key, value] of statuses) {
+					if (key === "pi-review") continue;
+					const size = 1 + visibleWidth(value.replace(/[ \r\n\t]+/g, " ").trim());
+					if (key.localeCompare("pi-review") < 0) left += size;
+					needed += size;
+				}
+				if (text && this.current?.result.status === "running") {
 					if (needed > width) text = text.replace("Round ", "R");
 					if (statuses.get("pi-review") !== text) ctx.ui.setStatus("pi-review", text);
 				}
 				const lines = footer.render(width);
-				// Hit-test the displayed frame, not a pending timer update or fixed columns.
+				// Keep hit bounds from the rendered frame, excluding Pi's truncation marker.
 				row = lines.length - 1;
-				line = lines[row] ?? "";
+				const visible = stripTerminalSequences(lines[row] ?? "").replace(/\.\.\.$/, "");
+				right = Math.min(left + visibleWidth(text), visibleWidth(visible));
 				return lines;
 			},
 			handleMouse(event) {
-				if ((event.type !== "click" && event.type !== "press") || event.button !== "left" || event.y !== row || !shown || open) return;
-				const visible = stripTerminalSequences(line).replace(/\.\.\.$/, "");
-				const status = stripTerminalSequences(text);
-				// The footer may have truncated our status. Only the visible portion is clickable.
-				const full = visible.indexOf(status);
-				const start = full >= 0 ? full : visible.lastIndexOf(status.split(" ", 1)[0]);
-				if (start < 0) return;
-				const part = visible.slice(start, start + status.length);
-				const left = visibleWidth(visible.slice(0, start));
-				if (!status.startsWith(part) || event.x < left || event.x >= left + visibleWidth(part)) return;
-				const index = time ? status.indexOf(time) : -1;
-				const startTime = left + visibleWidth(status.slice(0, index));
-				if (index >= 0 && event.x >= startTime && event.x < startTime + visibleWidth(time)) {
-					// Claim the press too, so a quick second click doesn't start text selection.
-					if (event.type === "click") panel.toggle();
-					return { handled: true };
-				}
-				if (event.type !== "click") return;
-				panel.close();
-				open = true;
-				void showReview(ctx, shown, true).catch(error => ctx.ui.notify(plain(String(error)), "error"))
-					.finally(() => { open = false; });
+				if ((event.type !== "click" && event.type !== "press") || event.button !== "left" || event.y !== row || event.x < left || event.x >= right) return;
+				// Claim the press too, so a quick second click doesn't start text selection.
+				if (event.type === "click") panel.toggle();
 				return { handled: true };
 			},
 		} satisfies Component));
