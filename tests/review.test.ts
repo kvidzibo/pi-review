@@ -25,7 +25,10 @@ async function fixture(t: TestContext) {
 	git("checkout", "-qb", "feature");
 	const head = change("feature text");
 	const tree = await worktree(cwd);
-	const run = (reviewer: Reviewer, input: Input = {}, signal = new AbortController().signal) => review(tree, input, defaults, "fake/test", signal, reviewer);
+	type Request = Parameters<Reviewer>[0] & { inspection: Awaited<ReturnType<typeof gitInspector>> };
+	const run = (reviewer: (request: Request) => ReturnType<Reviewer>, input: Input = {}, signal = new AbortController().signal) =>
+		review(tree, input, defaults, "fake/test", signal, async task =>
+			reviewer({ ...task, inspection: await gitInspector(task.cwd, task.run.base, task.run.head) }));
 	return { cwd, git, tree, change, base, head, run };
 }
 const done = { summary: "Assessed patch", limits: [] };

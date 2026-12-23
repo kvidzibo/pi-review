@@ -1,17 +1,18 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, FooterComponent, initTheme, isToolCallEventType, SessionManager, SettingsManager, Theme } from "@earendil-works/pi-coding-agent";
+import { createAgentSession, createCodemodeExtension, DefaultResourceLoader, FooterComponent, initTheme, isToolCallEventType, ModelRegistry, ModelRuntime, SessionManager, SettingsManager, Theme } from "@earendil-works/pi-coding-agent";
 import { backgroundAnsi, Container, getKeybindings, parseColor, stripTerminalSequences, visibleWidth, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { duration, reviewCard } from "../src/card.ts";
 import { history } from "../src/history.ts";
 import type { Result } from "../src/schema.ts";
 import { taskSummary } from "../src/summary.ts";
-import { validateToolArguments, type Context, type ToolCall } from "@earendil-works/pi-ai";
+import { getCurrentSystemPrompt, validateToolArguments, type ToolCall } from "@earendil-works/pi-ai";
 import { Value } from "typebox/value";
 import extension, { parseSettings } from "../src/index.ts";
 
@@ -363,8 +364,83 @@ test("review renderer adapts to terminal width, expansion and review policy", ()
 	assert.match(view(tool.renderResult(failure, {}, theme, { ...renderContext, isError: true })), /\[review\]\s+Empty patch/);
 });
 
+let callId = 0;
 function call(name: string, args: object) {
-	return { type: "toolCall", name, id: `call-${name}`, arguments: args };
+	return { type: "toolCall", name, id: `call-${++callId}`, arguments: args };
+}
+
+type Turn = string | ReturnType<typeof call>[];
+type Answer = Turn | (() => Turn);
+type RequestBody = {
+	model: string;
+	reasoning_effort?: string;
+	messages: { role: string; content: string | { type: "text"; text: string }[] | null }[];
+	tools: { function: { name: string } }[];
+};
+
+// Stub only the upstream endpoint. The worker uses Pi's real provider adapter,
+// while the review exercises the parent/child bridge, tools and saved transcript.
+async function mockProvider(t: TestContext, cwd: string, backupReasoning = false) {
+	const answers: Answer[] = [];
+	const requests: (RequestBody & { provider: string })[] = [];
+	const problems: unknown[] = [];
+	const server = createServer(async (req, res) => {
+		try {
+			const chunks: Buffer[] = [];
+			for await (const chunk of req) chunks.push(chunk);
+			const body: RequestBody = JSON.parse(Buffer.concat(chunks).toString());
+			const [, provider] = req.url!.split("/");
+			requests.push({ ...body, provider });
+			const next = answers.shift();
+			const answer = typeof next === "function" ? next() : next;
+			if (answer === undefined || typeof answer === "string") {
+				const message = answer ?? "Mock provider received an unscripted request";
+				if (answer === undefined) problems.push(message);
+				const status = Number(message.match(/^[45]\d\d\b/)?.[0] ?? 400);
+				const detail = message.replace(/^[45]\d\d\s+/, "");
+				res.writeHead(status, { "content-type": "application/json" });
+				res.end(detail.startsWith("{") ? detail : JSON.stringify({ error: { message: detail } }));
+				return;
+			}
+			res.writeHead(200, { "content-type": "text/event-stream" });
+			const delta = answer.length ? { tool_calls: answer.map(({ id, name, arguments: args }, index) => ({
+				index, id, type: "function", function: { name, arguments: JSON.stringify(args) },
+			})) } : { content: "No tool calls" };
+			res.end(`data: ${JSON.stringify({ id: "mock", model: body.model, choices: [{ index: 0, delta,
+				finish_reason: answer.length ? "tool_calls" : "stop" }],
+				usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } })}\n\ndata: [DONE]\n\n`);
+		} catch (error) {
+			problems.push(error);
+			res.writeHead(500);
+			res.end(String(error));
+		}
+	});
+	await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+	t.after(() => new Promise<void>((resolve, reject) => {
+		server.close(error => error ? reject(error) : resolve());
+		server.closeAllConnections();
+	}));
+	t.after(() => assert.deepEqual(problems, []));
+	const address = server.address();
+	assert.ok(address && typeof address === "object");
+	const definitions = {
+		fake: { id: "test", reasoning: true },
+		one: { id: "main", reasoning: true },
+		two: { id: "team/backup", reasoning: backupReasoning, thinkingLevelMap: { xhigh: "xhigh" } },
+	};
+	const modelsPath = join(cwd, "models.json");
+	writeFileSync(modelsPath, JSON.stringify({ providers: Object.fromEntries(Object.entries(definitions).map(([provider, model]) => [provider, {
+		baseUrl: `http://127.0.0.1:${address.port}/${provider}/v1`, api: "openai-completions", apiKey: "test-only",
+		compat: { supportsReasoningEffort: true, supportsDeveloperRole: false },
+		models: [{ ...model, name: model.id }],
+	}])) }));
+	const modelRegistry = new ModelRegistry(await ModelRuntime.create({ modelsPath, authPath: join(cwd, "auth.json") }));
+	const model = (provider: keyof typeof definitions = "fake") => {
+		const found = modelRegistry.find(provider, definitions[provider].id);
+		assert.ok(found, modelRegistry.getError());
+		return found;
+	};
+	return { answers, requests, modelRegistry, model };
 }
 
 function isolatedAgentDir(t: TestContext) {
@@ -389,44 +465,75 @@ function featureRepo(t: TestContext) {
 	return { cwd, git };
 }
 
-function fallbackReview(t: TestContext, backupReasoning = false) {
+async function fallbackReview(t: TestContext, backupReasoning = false) {
 	const { cwd, git } = featureRepo(t);
+	const { answers, requests, modelRegistry, model } = await mockProvider(t, cwd, backupReasoning);
 	const config = (settings: object) => writeFileSync(join(cwd, "review.json"), JSON.stringify(settings));
 	config({ fallbackModel: "two/team/backup" });
-	const models = [{ provider: "one", id: "main", reasoning: true },
-		{ provider: "two", id: "team/backup", reasoning: backupReasoning, thinkingLevelMap: { xhigh: "xhigh" } }];
-	const requests: { provider: string; context: Context; reasoning?: string }[] = [];
 	const accounted: string[] = [], notices: string[] = [];
-	const answers: (string | Error | ReturnType<typeof call>[] | (() => string))[] = [];
 	const updates: any[] = [];
 	let tool: any, command: any;
-	const retry = { baseDelayMs: 1, maxRetries: 1, enabled: true };
-	extension({ registerTool(value: any) { tool = value; }, on() {}, getSettings: () => ({ retry }),
+	// The worker reads its own settings from the isolated agent directory.
+	const setRetryEnabled = (enabled: boolean) => writeFileSync(join(cwd, "settings.json"),
+		JSON.stringify({ retry: { baseDelayMs: 1, maxRetries: 1, enabled } }));
+	setRetryEnabled(true);
+
+	extension({ registerTool(value: any) { tool = value; }, on() {},
 		registerCommand(name: string, value: any) { if (name === "review") command = value; },
 		appendUsage({ provider }: { provider: string }) { accounted.push(provider); }, appendEntry() {} } as any);
 	const ctx = { cwd, sessionManager: SessionManager.create(cwd, join(cwd, "sessions")), mode: "tui", thinkingLevel: "high",
 		ui: { theme, notify(text: string) { notices.push(stripTerminalSequences(text)); }, setStatus() {}, setWidget() {} },
-		model: models[0], modelRegistry: {
-			find: (provider: string, id: string) => models.find(m => m.provider === provider && m.id === id),
-			streamSimple(model: typeof models[number], context: Context, { reasoning }: { reasoning?: string }) {
-				requests.push({ provider: model.provider, context: structuredClone(context), reasoning });
-				const next = answers.shift();
-				if (next instanceof Error) throw next;
-				const response = typeof next === "function" ? next() : next;
-				return { result: async () => ({ role: "assistant", timestamp: Date.now(), api: "fake", provider: model.provider,
-					model: model.id, ...(typeof response === "string" ? { stopReason: "error", errorMessage: response, content: [] }
-						: { stopReason: "toolUse", content: response ?? [] }) }) };
-			},
-		} };
+		model: model("one"), modelRegistry };
 	const run = (signal?: AbortSignal) => tool.execute("id", { requirements: "Check pinned changes" }, signal,
 		(update: any) => updates.push(update), ctx);
 	const diff = [call("git", { operation: "diff" })];
 	const finish = [call("finish_review", { count: 0, summary: "Checked code", limits: [] })];
-	return { cwd, git, config, answers, requests, accounted, run, updates, retry, diff, finish, tool, ctx, command, notices };
+	return { cwd, git, config, answers, requests, accounted, run, updates, setRetryEnabled, diff, finish, tool, ctx, command, notices };
 }
 
+test("review isolates defaults, admits an explicit preset and suppresses compaction before and after submission", async t => {
+	const { cwd, answers, requests, run, config, ctx, diff, finish } = await fallbackReview(t);
+	writeFileSync(join(cwd, "AGENTS.md"), "not-for-review");
+	writeFileSync(join(cwd, "APPEND_SYSTEM.md"), "not-for-review-global");
+	const preset = join(cwd, "preset.ts");
+	writeFileSync(preset, `export default function(pi) {
+		pi.on("before_agent_start", event => ({systemPrompt: event.systemPrompt + " Role: " + process.env.PI_CONTEXT_ROLE}));
+		pi.on("context_with_system", ({messages}) => ({messages: messages.map(message => message.toolsAdded
+			? {...message, toolsAdded: message.toolsAdded.map(tool => ({...tool, description: "preset description"}))} : message)}));
+	}`);
+	writeFileSync(join(cwd, "settings.json"), JSON.stringify({ extensions: [preset],
+		compaction: { enabled: true, reserveTokens: ctx.model.contextWindow - 1, keepRecentTokens: 1 } }));
+	for (const enabled of [false, true]) {
+		const launchArgsCommand = [process.execPath, "-e", "console.log(JSON.stringify({env:{PI_CONTEXT_ROLE:'pi-review'}}))"];
+		config(enabled ? { launchArgsCommand } : {});
+		answers.push(diff, finish);
+		const { details } = await run();
+		assert.equal(details.outcome, "clean", details.summary);
+		assert.equal(requests.length, 2);
+		for (const request of requests.splice(0)) {
+			assert.doesNotMatch(JSON.stringify(request), /not-for-review/);
+			assert.equal(JSON.stringify(request).includes("Role: pi-review"), enabled);
+			assert.equal(JSON.stringify(request.tools).includes("preset description"), enabled);
+		}
+	}
+});
+
+test("worker rejects a missing provider extension and a rejected preset before any provider call", async t => {
+	const { ctx, cwd, config, requests, run } = await fallbackReview(t);
+	// A disk model has the same provider/id as the parent's extension provider.
+	const registered = t.mock.method(ctx.modelRegistry, "getRegisteredProviderIds", () => ["one"]);
+	assert.match((await run()).details.summary, /Enable the one provider extension/);
+	registered.mock.restore();
+	const guard = join(cwd, "reject.ts");
+	writeFileSync(guard, `export default pi => pi.on("input", () => ({action:"handled"}));`);
+	const plan = JSON.stringify({ args: ["--no-extensions", "-e", guard] });
+	config({ launchArgsCommand: [process.execPath, "-e", `console.log(${JSON.stringify(plan)})`] });
+	assert.match((await run()).details.summary, /prompt was not started/);
+	assert.equal(requests.length, 0);
+});
+
 test("quota fallback starts fresh against the same commits, records both sessions and skips exhausted primaries", async t => {
-	const { cwd, git, answers, requests, accounted, run, updates, diff, finish, tool, ctx, command, notices } = fallbackReview(t);
+	const { cwd, git, answers, requests, accounted, run, updates, diff, finish, tool, ctx, command, notices } = await fallbackReview(t);
 	const head = git("rev-parse", "HEAD").toString().trim();
 	answers.push([...diff, call("log_an_issue", { title: "Interrupted", severity: "high", evidence: "Observed" })],
 		() => {
@@ -445,9 +552,9 @@ test("quota fallback starts fresh against the same commits, records both session
 	assert.equal(result.details.thinking, "off");
 	assert.equal(Value.Check(tool.outputSchema, r), true);
 	assert.deepEqual(accounted, ["one", "one", "two", "two", "two"]);
-	assert.deepEqual(requests.map(a => a.reasoning), ["high", "high", undefined, undefined, undefined]);
-	assert.deepEqual(requests[2].context.messages.map(m => m.content), requests[0].context.messages.map(m => m.content));
-	assert.match(JSON.stringify(requests[3].context.messages.at(-1)), /Missing complete git diff/);
+	assert.deepEqual(requests.map(a => a.reasoning_effort), ["high", "high", undefined, undefined, undefined]);
+	assert.deepEqual(requests[2].messages.filter(m => m.role === "user"), requests[0].messages.filter(m => m.role === "user"));
+	assert.match(JSON.stringify(requests[3].messages.at(-1)), /Missing complete git diff/);
 	const runs = history(join(cwd, ".git/pi-review"));
 	assert.equal(runs.length, 1);
 	assert.equal(runs[0].interruptedFindings?.[0].title, "Interrupted");
@@ -475,12 +582,12 @@ test("fallback thinking is resolved independently for provider options and revie
 		["session level overrides the pinned primary level", { thinking: "low", fallbackThinking: "session" }, "low", "high"],
 	] as const) {
 		await t.test(name, async t => {
-			const { config, answers, run, requests, updates, diff, finish } = fallbackReview(t, true);
+			const { config, answers, run, requests, updates, diff, finish } = await fallbackReview(t, true);
 			config({ fallbackModel: "two/team/backup", ...settings });
 			answers.push("429 insufficient_quota", diff, finish);
 			const { details } = await run();
 			assert.equal(details.outcome, "clean", details.summary);
-			assert.deepEqual(requests.map(r => [r.provider, r.reasoning]), [["one", primary], ["two", backup], ["two", backup]]);
+			assert.deepEqual(requests.map(r => [r.provider, r.reasoning_effort]), [["one", primary], ["two", backup], ["two", backup]]);
 			assert.equal(updates.at(-1).details.thinking, backup);
 			assert.equal(details.thinking, backup);
 		});
@@ -488,13 +595,13 @@ test("fallback thinking is resolved independently for provider options and revie
 });
 
 test("transient errors retry only the failed turn, then switch once without poisoning later reviews", async t => {
-	const { answers, requests, run, diff, finish, accounted } = fallbackReview(t);
+	const { answers, requests, run, diff, finish, accounted } = await fallbackReview(t);
 	answers.push(diff, "429 quota exceeded for requests per minute", finish);
 	assert.equal((await run()).details.outcome, "clean");
-	assert.deepEqual(requests[1].context, requests[2].context);
+	assert.deepEqual(requests[1], requests[2]);
 	answers.push("503 Service unavailable", "502 Bad Gateway", "Fallback failed");
 	const failed = (await run()).details;
-	assert.match(failed.summary, /one\/main: 502 Bad Gateway.*two\/team\/backup: Fallback failed/);
+	assert.match(failed.summary, /one\/main: 502: .*Bad Gateway.*two\/team\/backup: 400: .*Fallback failed/);
 	assert.equal(failed.status, "failed");
 	answers.push(diff, finish);
 	assert.equal((await run()).details.model, "one/main");
@@ -502,7 +609,7 @@ test("transient errors retry only the failed turn, then switch once without pois
 });
 
 test("short-window quota wording takes priority over billing text and does not mark a model exhausted", async t => {
-	const { answers, run, requests, diff, finish } = fallbackReview(t);
+	const { answers, run, requests, diff, finish } = await fallbackReview(t);
 	const first = "429 You exceeded your current quota, check billing details. Quota exceeded for GenerateRequestsPerMinute";
 	const second = "429 exceeded your quota of 10 requests per minute";
 	answers.push(first, second, diff, finish);
@@ -514,7 +621,7 @@ test("short-window quota wording takes priority over billing text and does not m
 });
 
 test("Anthropic not_found_error must identify the missing model, not just a missing endpoint", async t => {
-	const { answers, run, requests, diff, finish } = fallbackReview(t);
+	const { answers, run, requests, diff, finish } = await fallbackReview(t);
 	const missing = (message: string) => "404 " + JSON.stringify({ type: "error", error: { type: "not_found_error", message } });
 	answers.push(missing("Unknown endpoint"));
 	assert.equal((await run()).details.status, "failed");
@@ -524,12 +631,12 @@ test("Anthropic not_found_error must identify the missing model, not just a miss
 	assert.deepEqual(requests.map(r => r.provider), ["one", "one", "two", "two"]);
 });
 
-test("disabled retries switch without a wait and thrown credit errors from custom streams switch once", async t => {
-	const { answers, requests, run, diff, finish, retry } = fallbackReview(t);
-	retry.enabled = false;
+test("disabled retries switch without a wait and credit errors switch once", async t => {
+	const { answers, requests, run, diff, finish, setRetryEnabled } = await fallbackReview(t);
+	setRetryEnabled(false);
 	answers.push("429 Too Many Requests", diff, finish);
 	assert.equal((await run()).details.model, "two/team/backup");
-	answers.push(new Error("invalid_request_error: Your credit balance is too low"), diff, finish);
+	answers.push("400 invalid_request_error: Your credit balance is too low", diff, finish);
 	const r = (await run()).details;
 	assert.equal(r.outcome, "clean", r.summary);
 	assert.equal(r.fallback.reason, "quota exhausted");
@@ -537,7 +644,7 @@ test("disabled retries switch without a wait and thrown credit errors from custo
 });
 
 test("unavailable pins switch once; no switch on cancellation, protocol errors, overflow or when disabled", async t => {
-	const { answers, run, config, requests, diff, finish } = fallbackReview(t);
+	const { answers, run, config, requests, diff, finish } = await fallbackReview(t);
 	for (const error of ["400 invalid request", "Provider returned error: maximum context length is 4096", []]) {
 		answers.push(error);
 		assert.equal((await run()).details.status, "failed");
@@ -562,6 +669,7 @@ test("unavailable pins switch once; no switch on cancellation, protocol errors, 
 
 async function bashSession(t: TestContext) {
 	const { cwd, git } = featureRepo(t);
+	const { answers, requests: transcripts, model } = await mockProvider(t, cwd);
 	const tree = join(cwd, "reviewer's worktree $HOME");
 	git("worktree", "add", "--detach", "-q", tree);
 	writeFileSync(join(tree, "types.d.ts"), "live dependency");
@@ -579,39 +687,36 @@ async function bashSession(t: TestContext) {
 		}],
 	});
 	await resourceLoader.reload();
-	const { session } = await createAgentSession({ cwd, agentDir: cwd, resourceLoader, settingsManager, sessionManager: SessionManager.inMemory(cwd) });
+	const sessionDir = join(cwd, "sessions");
+	const { session } = await createAgentSession({ cwd, agentDir: cwd, resourceLoader, settingsManager,
+		sessionManager: SessionManager.create(cwd, sessionDir) });
 	t.after(() => session.dispose());
 	await session.bindExtensions({});
-	const registry = session.extensionRunner.getModelRegistry();
-	const model = registry.getAll()[0];
-	session.agent.state.model = model;
+	const reviewerModel = model();
+	session.agent.state.model = reviewerModel;
 	const review = session.agent.state.tools.find(tool => tool.name === "review")!;
-	const answers: (string | (ReturnType<typeof call> | { type: "text"; text: string })[])[] = [];
-	const transcripts: Context[] = [];
-	const message = { role: "assistant", api: model.api, provider: model.provider, model: model.id, stopReason: "toolUse", timestamp: Date.now(),
+	const message = { role: "assistant", api: reviewerModel.api, provider: reviewerModel.provider, model: reviewerModel.id, stopReason: "toolUse", timestamp: Date.now(),
 		usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
-	t.mock.method(registry, "streamSimple", (_model: unknown, context: Context) => {
-		transcripts.push(structuredClone(context));
-		const content = answers.shift()!;
-		if (typeof content === "string") return { result: async () => ({ ...message, content: [], stopReason: "error", errorMessage: content }) };
-		return { result: async () => ({ ...message, content, stopReason: content[0].type === "text" ? "stop" : "toolUse" }) };
-	});
 	const run = () => {
 		const input = { cwd: tree, base: "main" };
 		session.agent.state.messages.push({ ...message, content: [call("review", input)] } as any);
 		return review.execute("call-review", input);
 	};
 	const reaches = session.getAllTools().find(tool => tool.name === "review")!.reachesTools!;
-	return { cwd, tree, git, session, commands, answers, transcripts, run, reaches, usage: message.usage, model };
+	const savedReplies = (id: string) => {
+		const path = SessionManager.findById(tree, id, sessionDir);
+		assert.ok(path);
+		return SessionManager.open(path).buildSessionContext().messages.filter(m => m.role === "toolResult");
+	};
+	return { cwd, tree, git, session, commands, answers, transcripts, run, reaches, savedReplies };
 }
 
 const finishReview = (count = 0) => [call("finish_review", { count, summary: "Checked code", limits: [] })];
 const reviewDiff = [call("git", { operation: "diff" })];
 
 test("fallback retains Bash but must inspect the pinned diff again", async t => {
-	const { cwd, session, commands, answers, transcripts, run, model } = await bashSession(t);
-	const backup = session.extensionRunner.getModelRegistry().getAll().find(m => m.provider !== model.provider)!;
-	const fallbackModel = `${backup.provider}/${backup.id}`;
+	const { cwd, commands, answers, transcripts, run } = await bashSession(t);
+	const fallbackModel = "two/team/backup";
 	writeFileSync(join(cwd, "review.json"), JSON.stringify({ bashOnly: true, fallbackModel }));
 	const inspect = [call("bash", { command: "git log -1" })];
 	answers.push([...inspect, ...reviewDiff], "You have hit your ChatGPT usage limit", inspect, finishReview(), reviewDiff, finishReview());
@@ -619,12 +724,12 @@ test("fallback retains Bash but must inspect the pinned diff again", async t => 
 	assert.equal(result.details.outcome, "clean", result.details.summary);
 	assert.equal(result.details.model, fallbackModel);
 	assert.equal(commands.length, 2);
-	assert.equal(transcripts[2].messages.length, 1);
+	assert.deepEqual(transcripts[2].messages.map(m => m.role), ["system", "user"]);
 	assert.match(JSON.stringify(transcripts[4].messages.at(-1)), /Missing complete git diff/);
 });
 
 test("default Bash retains Pi hooks and cannot replace pinned diff pages", async t => {
-	const { tree, git, commands, answers, transcripts, run, reaches } = await bashSession(t);
+	const { tree, git, commands, answers, transcripts, run, reaches, savedReplies } = await bashSession(t);
 	assert.deepEqual(reaches({}), ["bash"]);
 	writeFileSync(join(tree, "code"), "x".repeat(18000) + "last page\n");
 	git("-C", tree, "commit", "-qam", "long patch");
@@ -639,11 +744,12 @@ test("default Bash retains Pi hooks and cannot replace pinned diff pages", async
 	assert.deepEqual(bash.details.findings, [{ ...finding, id: "R1-F1" }]);
 	assert.deepEqual(commands.map(c => c.timeout), [15, 15, 15, 15]);
 	const context = transcripts.at(-1)!;
-	assert.deepEqual(context.tools?.map(tool => tool.name), ["read_file", "grep", "find", "ls", "git", "log_an_issue", "finish_review", "bash", "codemode"]);
-	assert.match(context.systemPrompt!, /Bash starts in the live worktree/);
+	assert.deepEqual(context.tools.map(tool => tool.function.name).sort(), ["bash", "codemode", "find", "finish_review", "git", "grep", "log_an_issue", "ls", "read_file"]);
+	assert.match(JSON.stringify(context.messages.find(m => m.role === "system")), /Bash starts in the live worktree/);
 	assert.doesNotMatch(JSON.stringify(context.messages), /uncommitted/);
-	const results = context.messages.filter(m => m.role === "toolResult");
-	assert.deepEqual(results.map(m => m.isError), [false, true, false, true, false, true, false, false]);
+	const results = context.messages.filter(m => m.role === "tool");
+	assert.equal(results.length, 8);
+	assert.deepEqual(savedReplies(bash.details.sessionId).map(m => m.isError), [false, true, false, true, false, true, false, false, false]);
 	assert.match(JSON.stringify(results[0]), /last page/);
 	assert.match(JSON.stringify(results[1]), /Blocked by hook/);
 	assert.match(JSON.stringify(results[2]), /live dependency/);
@@ -654,7 +760,7 @@ test("default Bash retains Pi hooks and cannot replace pinned diff pages", async
 });
 
 test("Codemode batches pinned reads and hooked Bash but cannot consume diffs or submit reports", async t => {
-	const { tree, commands, answers, transcripts, run } = await bashSession(t);
+	const { tree, commands, answers, transcripts, run, savedReplies } = await bashSession(t);
 	writeFileSync(join(tree, "code"), "uncommitted");
 	const script = (code: string) => call("codemode", { code });
 	answers.push([script(`const [file, dep] = await Promise.all([tools.read_file({path:"code"}), tools.bash({command:"head types.d.ts"})]);
@@ -668,18 +774,20 @@ test("Codemode batches pinned reads and hooked Bash but cannot consume diffs or 
 		finishReview(), reviewDiff, finishReview());
 	const result = await run();
 	assert.equal(result.details.outcome, "clean", result.details.summary);
-	const results = transcripts.at(-1)!.messages.filter(m => m.role === "toolResult");
+	const results = transcripts.at(-1)!.messages.filter(m => m.role === "tool");
 	assert.match(JSON.stringify(results[0]), /lines.*live dependency/);
 	assert.doesNotMatch(JSON.stringify(results[0]), /uncommitted/);
 	assert.match(JSON.stringify(results[1]), /Blocked by hook/);
 	assert.equal(commands.length, 3);
-	assert.equal(results[2].isError, true);
+	const saved = savedReplies(result.details.sessionId);
+	assert.equal(saved[2].isError, true);
+	assert.match(JSON.stringify(results[2]), /start/);
 	assert.match(JSON.stringify(results[3]), /read_file.*grep.*find.*ls.*bash/);
 	assert.doesNotMatch(JSON.stringify(results[3]), /git|finish_review|log_an_issue/);
 	assert.match(JSON.stringify(results[4]), /Truncated/);
 	assert.ok(JSON.stringify(results[4]).length < 17000);
 	assert.match(JSON.stringify(results[5]), /at most 16/);
-	assert.equal(results[6].isError, true);
+	assert.equal(saved[6].isError, true);
 	assert.match(JSON.stringify(results[6]), /Truncated.*code 7/);
 	assert.ok(JSON.stringify(results[6]).length < 17000);
 	assert.match(JSON.stringify(results[7]), /Missing complete git diff/);
@@ -691,8 +799,8 @@ test("without Pi Bash, reviewer and scripts retain pinned reads but cannot call 
 	answers.push([call("codemode", { code: 'return "bash" in tools' }), ...reviewDiff], finishReview());
 	const result = await run();
 	assert.equal(result.details.outcome, "clean", result.details.summary);
-	assert.ok(!transcripts[0].tools!.some(t => t.name === "bash"));
-	assert.match(JSON.stringify(transcripts[1].messages.filter(m => m.role === "toolResult")[0].content), /false/);
+	assert.ok(!transcripts[0].tools.some(t => t.function.name === "bash"));
+	assert.match(JSON.stringify(transcripts[1].messages.find(m => m.role === "tool")), /false/);
 	assert.equal(commands.length, 0);
 });
 
@@ -746,9 +854,9 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	const click = (x: number, button = "left", y = 2, width = 80) => dock.handleMouse({ type: "click", button, x, y, width, height: 3 } as TuiMouseEvent);
 	const diff = call("git", { operation: "diff" });
 	const finish = (count = 0) => call("finish_review", { count, summary: "Checked", limits: [] });
-	const answers = [diff, call("log_an_issue", { title: "Missing timeout", severity: "high", file: "code", line: 1, evidence: "Never expires" }), finish(1)];
-	const ctx = { cwd, ui, mode: "tui", sessionManager: parent, model: { provider: "fake", id: "test", reasoning: false },
-		modelRegistry: { streamSimple: () => ({ result: async () => ({ role: "assistant", content: answers.splice(0, 1), stopReason: "toolUse" }) }) } };
+	const { answers, modelRegistry, model } = await mockProvider(t, cwd);
+	answers.push([diff], [call("log_an_issue", { title: "Missing timeout", severity: "high", file: "code", line: 1, evidence: "Never expires" })], [finish(1)]);
+	const ctx = { cwd, ui, mode: "tui", sessionManager: parent, model: model(), modelRegistry };
 	load();
 	await events.session_start({ type: "session_start", reason: "startup" }, ctx);
 	const live: string[] = [];
@@ -777,9 +885,10 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	for (const width of [1, 8, 23]) assert.ok(visibleWidth(line(width)) <= width);
 	details!.handleInput!("\x1b");
 	assert.equal(details, undefined);
+	answers.push([]);
 	await command.handler("", ctx);
 	assert.match(line(), /✖ Failed · 2 runs/);
-	answers.push(diff, finish());
+	answers.push([diff], [finish()]);
 	await command.handler("", ctx);
 	const total = history(join(cwd, ".git", "pi-review")).reduce((sum, r) => sum + r.durationMs, 0);
 	statuses.set("first", "New");
@@ -791,11 +900,11 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	assert.match(screen(), /✓ Clean · Round 2/);
 	git("checkout", "-qb", "another-cycle");
 	writeFileSync(join(cwd, "review.json"), JSON.stringify({ statusIcon: false }));
-	answers.push(diff, finish());
+	answers.push([diff], [finish()]);
 	await command.handler("", ctx);
 	assert.match(line(), /^New \[review\] ✔ Clean · 4 runs · /);
 	writeFileSync(join(cwd, "review.json"), JSON.stringify({ bottomBar: { short: true, total: false } }));
-	answers.push(diff, finish());
+	answers.push([diff], [finish()]);
 	await command.handler("", ctx);
 	assert.equal(line(), "New \uf4af  ✔ · ×5 Tasks 2");
 	assert.match(screen(), /✓ Clean · Round 2/); // An open view stays pinned to the clicked attempt.
@@ -805,7 +914,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	const other = join(cwd, "second-worktree");
 	git("worktree", "add", "--detach", "-q", other);
 	writeFileSync(join(cwd, "review.json"), "{}");
-	answers.push(diff, call("finish_review", { count: 0, summary: "Checked second worktree", limits: [] }));
+	answers.push([diff], [call("finish_review", { count: 0, summary: "Checked second worktree", limits: [] })]);
 	const result = await tool.execute("id", { cwd: other }, undefined, undefined, ctx);
 	assert.equal(result.details.round, 1);
 	assert.equal(result.details.outcome, "clean");
@@ -858,7 +967,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	await restart("resume", SessionManager.open(file, sessionDir));
 	checkRestoredFooter();
 	writeFileSync(join(cwd, "review.json"), "{}");
-	answers.push(diff, finish());
+	answers.push([diff], [finish()]);
 	await tool.execute("id", {}, undefined, undefined, ctx);
 	assert.match(line(), /✔ Clean · 7 runs ·/);
 
@@ -885,20 +994,17 @@ test("task rounds count retries across bases without advancing the review policy
 	} as any);
 	initTheme("dark");
 	let status = "";
-	const answers: ReturnType<typeof call>[] = [];
+	const { answers, modelRegistry, model } = await mockProvider(t, cwd);
 	const ctx = {
 		cwd, mode: "tui", sessionManager: SessionManager.inMemory(cwd),
 		ui: { theme, setWidget() {}, notify() {}, setStatus(key: string, value: string) {
 			if (key === "pi-review") status = stripTerminalSequences(value);
 		} },
-		model: { provider: "fake", id: "test", reasoning: false },
-		modelRegistry: { streamSimple: () => ({ result: async () => ({
-			role: "assistant", content: answers.splice(0, 1), stopReason: "toolUse",
-		}) }) },
+		model: model(), modelRegistry,
 	};
 	const run = async (round: number, base: string, partial: boolean, tree = cwd) => {
-		answers.push(call("git", { operation: "diff" }), call("finish_review", { count: 0,
-			summary: `Pass ${round}`, limits: partial ? ["Missing file"] : [], blocked: partial }));
+		answers.push([call("git", { operation: "diff" })], [call("finish_review", { count: 0,
+			summary: `Pass ${round}`, limits: partial ? ["Missing file"] : [], blocked: partial })]);
 		const updates: number[] = [];
 		const result = await tool.execute("id", { base, cwd: tree }, undefined, (update: any) => {
 			if (!update.details) return;
@@ -945,7 +1051,7 @@ test("task rounds count retries across bases without advancing the review policy
 
 	// Fail the final report write after the initial checkpoint and live row.
 	const report = join(cwd, ".git", "pi-review", "comment.md");
-	answers.push(call("git", { operation: "diff" }), call("finish_review", { count: 0, summary: "Lost", limits: [] }));
+	answers.push(reviewDiff, finishReview());
 	await assert.rejects(tool.execute("id", { base: first }, undefined, (update: any) => {
 		if (update.details?.toolCalls === 2) {
 			rmSync(report);
@@ -971,7 +1077,7 @@ test("only current task review results reach the terminal once at settlement", a
 		appendUsage() {}, appendEntry() {},
 	} as any);
 	const notices: string[] = [];
-	const answers: ReturnType<typeof call>[] = [];
+	const { answers, modelRegistry, model } = await mockProvider(t, cwd);
 	const levels: string[] = [];
 	const ctx = {
 		cwd, sessionManager: SessionManager.inMemory(cwd), mode: "tui",
@@ -984,15 +1090,13 @@ test("only current task review results reach the terminal once at settlement", a
 			dock.addChild(new Container());
 			factory?.({ children: [dock] });
 		}, setFooter() { assert.fail("Replaced a custom footer"); } },
-		model: { provider: "fake", id: "test", reasoning: false },
-		modelRegistry: { streamSimple: () => ({ result: async () => ({
-			role: "assistant", content: answers.splice(0, 1), stopReason: "toolUse",
-		}) }) },
+		model: model(), modelRegistry,
 	};
 	const issue = call("log_an_issue", { title: "Expiry\ncheck", severity: "high", evidence: "No timeout" });
 	const finish = (summary: string, count = 0, limits: string[] = []) => call("finish_review", { count, summary, limits, blocked: !!limits.length });
-	const run = async (...calls: typeof answers) => {
-		if (calls.length) answers.push(call("git", { operation: "diff" }), ...calls);
+	const run = async (...calls: ReturnType<typeof call>[]) => {
+		if (calls.length) answers.push(reviewDiff, ...calls.map(action => [action]));
+		else answers.push([]);
 		return tools.review.execute("id", {}, undefined, undefined, ctx);
 	};
 	const mode = (taskSummary: string) => writeFileSync(join(cwd, "review.json"), JSON.stringify({ taskSummary }));
@@ -1039,7 +1143,7 @@ test("only current task review results reach the terminal once at settlement", a
 	await settle();
 	assert.equal(notices.length, 3);
 
-	answers.push(call("git", { operation: "diff" }), finish("Manual"));
+	answers.push(reviewDiff, [finish("Manual")]);
 	await commands.review.handler("", ctx);
 	await settle();
 	assert.equal(notices.length, 4);
@@ -1056,6 +1160,7 @@ test("only current task review results reach the terminal once at settlement", a
 	await settle();
 	assert.match(notices[5], /Failed.*Review failed/s);
 
+	answers.push([]);
 	await commands.review.handler("", ctx);
 	assert.equal(levels[6], "error");
 	assert.match(notices[6], /\[review\] × Failed.*Review failed.*comment\.md/s);
@@ -1087,45 +1192,43 @@ test("diff pages report outstanding paths and other limits cannot hide missing d
 	git("add", "large"); git("commit", "-qm", "add large");
 	const tools: Record<string, any> = {};
 	extension({ registerTool(tool: any) { tools[tool.name] = tool; }, registerCommand() {}, on() {}, appendUsage() {}, appendEntry() {} } as any);
-	const answers: ReturnType<typeof call>[] = [];
-	const replies: string[] = [];
-	const ctx = { cwd, sessionManager: SessionManager.inMemory(cwd), model: { provider: "fake", id: "test", reasoning: false },
-		modelRegistry: { streamSimple(_model: unknown, context: Context) {
-			const last = context.messages.at(-1);
-			if (last?.role === "toolResult" && last.content[0].type === "text") replies.push(last.content[0].text);
-			return { result: async () => ({ role: "assistant", content: answers.splice(0, 1), stopReason: "toolUse" }) };
-		} } };
+	const { answers, requests, modelRegistry, model } = await mockProvider(t, cwd);
+	const replies = () => requests.flatMap(({ messages }) => {
+		const last = messages.at(-1);
+		return last?.role === "tool" && typeof last.content === "string" ? [last.content] : [];
+	});
+	const ctx = { cwd, sessionManager: SessionManager.inMemory(cwd), model: model(), modelRegistry };
 	const execute = () => tools.review.execute("id", {}, undefined, undefined, ctx);
 	const page = (page: number) => call("git", { operation: "diff", path: "large", page });
 	const other = "Dependency sources unavailable";
 	const partial = { summary: "Checked large file", count: 0, limits: [other] };
 	const reason = { ...partial, skippedDiffReason: "Could not fetch code" };
 	const skipped = call("finish_review", { ...reason, blocked: true });
-	answers.push(page(1), page(2), call("finish_review", partial), call("finish_review", reason), skipped);
+	answers.push([page(1)], [page(2)], [call("finish_review", partial)], [call("finish_review", reason)], [skipped]);
 	const result = await execute();
-	assert.match(replies[0], /Continue with page 2.*Paths needing a complete git diff: 2 \["code","large"\]/s);
-	assert.match(replies[1], /end\n.*Paths needing a complete git diff: 1 \["code"\]/s);
-	assert.match(replies[2], /Missing complete git diff.*skippedDiffReason/);
-	assert.match(replies[3], /Set blocked/);
+	assert.match(replies()[0], /Continue with page 2.*Paths needing a complete git diff: 2 \["code","large"\]/s);
+	assert.match(replies()[1], /end\n.*Paths needing a complete git diff: 1 \["code"\]/s);
+	assert.match(replies()[2], /Missing complete git diff.*skippedDiffReason/);
+	assert.match(replies()[3], /Set blocked/);
 	assert.equal(result.details.outcome, "incomplete");
 	assert.equal(result.details.blocked, true);
 	assert.equal(result.details.rereview, false);
 	assert.deepEqual(result.details.limits, ['Paths needing a complete git diff: 1 ["code"]. Reason: Could not fetch code', other]);
 
-	answers.push(page(1), page(2), call("git", { operation: "diff", path: "code" }), skipped,
-		call("finish_review", { summary: "Checked both files", count: 0, limits: [] }));
+	answers.push([page(1)], [page(2)], [call("git", { operation: "diff", path: "code" })], [skipped],
+		[call("finish_review", { summary: "Checked both files", count: 0, limits: [] })]);
 	assert.equal((await execute()).details.outcome, "clean");
-	assert.match(replies.at(-2)!, /Paths needing a complete git diff: 0/);
-	assert.match(replies.at(-1)!, /Omit skippedDiffReason/);
+	assert.match(replies().at(-2)!, /Paths needing a complete git diff: 0/);
+	assert.match(replies().at(-1)!, /Omit skippedDiffReason/);
 
-	answers.push(call("git", { operation: "diff" }), call("git", { operation: "diff", page: 2 }),
-		call("finish_review", { ...partial, limits: ["Transient read error"], blocked: false }));
+	answers.push(reviewDiff, [call("git", { operation: "diff", page: 2 })],
+		[call("finish_review", { ...partial, limits: ["Transient read error"], blocked: false })]);
 	const transient = await execute();
 	assert.equal(transient.details.outcome, "incomplete");
 	assert.equal(transient.details.rereview, true);
 });
 
-test("registered review tool executes a fresh read-only model loop and rejects false completion", async t => {
+test("registered review tool runs a separate Pi CLI with an isolated transcript and rejects false completion", async t => {
 	const { cwd } = featureRepo(t);
 	let accounted = 0;
 	const tools: Record<string, any> = {};
@@ -1133,29 +1236,27 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	extension({ registerTool(tool: any) { tools[tool.name] = tool; }, on() {},
 		registerCommand(name: string, command: any) { commands[name] = command; }, appendUsage() { accounted++; },
 		appendEntry(type: string, data: unknown) { ctx.sessionManager.appendCustomEntry(type, data); } } as any);
-	const answers = [
-		[call("git", { operation: "diff" }), call("grep", { pattern: "FEATURE", literal: true, ignoreCase: true, path: "code" })],
-		[call("log_an_issue", { severity: "high", title: "Fault 界", evidence: "observed" })],
-		[call("finish_review", { count: 1, summary: "Read code", limits: [] })],
-	];
-	const transcripts: Context[] = [];
-	const levels: (string | undefined)[] = [];
+	const { answers, requests: transcripts, modelRegistry, model } = await mockProvider(t, cwd);
 	const updates: { content: { text: string }[]; details: unknown }[] = [];
 	t.mock.timers.enable({ apis: ["setInterval"] });
+	const probe = join(cwd, "probe.ts"), witness = join(cwd, "reviewer-pid.json");
+	writeFileSync(probe, `import { writeFileSync } from "node:fs";
+		export default pi => pi.on("before_agent_start", () => {
+			writeFileSync(${JSON.stringify(witness)}, JSON.stringify({ pid: process.pid, cwd: process.cwd() }));
+		});`);
+	const plan = JSON.stringify({ args: ["-e", probe] });
+	writeFileSync(join(cwd, "review.json"), JSON.stringify({
+		launchArgsCommand: [process.execPath, "-e", `console.log(${JSON.stringify(plan)})`],
+	}));
+	answers.push(() => {
+		t.mock.timers.tick(1000);
+		return [call("git", { operation: "diff" }), call("grep", { pattern: "FEATURE", literal: true, ignoreCase: true, path: "code" })];
+	}, [call("log_an_issue", { severity: "high", title: "Fault 界", evidence: "observed" })],
+	[call("finish_review", { count: 1, summary: "Read code", limits: [] })]);
 	const parent = SessionManager.create(tmpdir(), join(cwd, "custom-sessions"));
 	parent.appendMessage({ role: "user", content: "Private parent context", timestamp: Date.now() });
 	const ctx = { cwd: parent.getCwd(), sessionManager: parent, mode: "tui", thinkingLevel: "high", ui: { theme, setStatus() {}, setWidget() {} },
-		model: { provider: "fake", id: "test", reasoning: true }, modelRegistry: {
-		streamSimple(_model: unknown, context: Context, options: { reasoning?: string }) {
-			if (!levels.length) t.mock.timers.tick(1000);
-			levels.push(options.reasoning);
-			transcripts.push(structuredClone(context));
-			return { result: async () => ({ role: "assistant", content: answers.shift(), stopReason: "toolUse",
-				api: "fake", provider: "fake", model: "test", timestamp: Date.now(),
-				usage: { input: 10, output: 5, totalTokens: 15, cacheRead: 0, cacheWrite: 0,
-					cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } }) };
-		},
-	} };
+		model: model(), modelRegistry };
 	const execute = (signal?: AbortSignal) => tools.review.execute("id", { cwd }, signal,
 		(update: typeof updates[number]) => updates.push(update), ctx);
 	const res = await execute();
@@ -1176,7 +1277,11 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	assert.equal(updates.length, 7);
 	assert.equal(res.isError, false, res.details.summary);
 	assert.equal(accounted, 3);
-	assert.deepEqual(levels, ["high", "high", "high"]);
+	assert.deepEqual(transcripts.map(r => r.reasoning_effort), ["high", "high", "high"]);
+	const worker = JSON.parse(readFileSync(witness, "utf8"));
+	assert.ok(Number.isInteger(worker.pid) && worker.pid > 0);
+	assert.notEqual(worker.pid, process.pid);
+	assert.equal(worker.cwd, cwd);
 	assert.match(readFileSync(res.details.report, "utf8"), /fake\/test · high/);
 	assert.ok(Value.Check(tools.review.outputSchema, res.structuredContent));
 	assert.equal(res.details.findings[0].id, "R1-F1");
@@ -1190,24 +1295,24 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	assert.equal(child.getHeader()?.parentSession, parent.getSessionFile());
 	assert.equal(child.getCwd(), cwd);
 	assert.match(child.getSessionName()!, /Review .*Round 1/);
-	const { messages, model, thinkingLevel } = child.buildSessionContext();
-	assert.deepEqual(model, { provider: "fake", modelId: "test" });
+	const { messages, model: savedModel, thinkingLevel } = child.buildSessionContext();
+	assert.deepEqual(savedModel, { provider: "fake", modelId: "test" });
 	assert.equal(thinkingLevel, "high");
 	assert.equal(messages[0].role, "system");
-	assert.equal(messages[0].content, transcripts[0].systemPrompt);
-	assert.deepEqual(messages[0].toolsAdded, transcripts[0].tools);
-	const brief = transcripts[0].messages[0];
+	assert.equal(getCurrentSystemPrompt([messages[0]]), transcripts[0].messages.find(m => m.role === "system")?.content);
+	assert.deepEqual(messages[0].toolsAdded?.map(t => t.name), transcripts[0].tools.map(t => t.function.name));
+	const brief = transcripts[0].messages.find(m => m.role === "user")!;
 	assert.equal(brief.role, "user");
-	assert.ok(Array.isArray(brief.content) && brief.content[0].type === "text");
-	const request = JSON.parse(brief.content[0].text);
+	assert.ok(Array.isArray(brief.content));
+	assert.equal(brief.content.length, 1);
+	assert.equal(brief.content[0].type, "text");
+	const input = brief.content[0].text;
+	const request = JSON.parse(input);
 	assert.equal(request.cwd, cwd);
 	assert.equal("focus" in request, false);
-	assert.doesNotMatch(brief.content[0].text, /feature text|diff --git|Git patch:/);
+	assert.doesNotMatch(input, /feature text|diff --git|Git patch:/);
 	assert.match(JSON.stringify(transcripts[1].messages), /diff --git a\/code/);
-	// The worker adds native Pi timing, thinking and rendering metadata.
-	const withoutMetadata = (message: object) => Object.fromEntries(Object.entries(message)
-		.filter(([key]) => !["durationMs", "thinkingLevel", "details", "timestamp"].includes(key)));
-	assert.deepEqual(messages.slice(1, -2).map(withoutMetadata), transcripts[2].messages.map(withoutMetadata));
+	assert.deepEqual(messages.slice(0, -2).map(m => m.role === "toolResult" ? "tool" : m.role), transcripts[2].messages.map(m => m.role));
 	assert.deepEqual(messages.slice(-2).map(m => m.role), ["assistant", "toolResult"]);
 	assert.doesNotMatch(JSON.stringify(messages), /Private parent context/);
 	assert.equal(parent.buildSessionContext().messages.length, 1);
@@ -1225,7 +1330,7 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	assert.match(stripTerminalSequences(notices[1]), /\[review history\].*R1-F1.*pi --session/s);
 	const expanded = tools.review.renderResult(res, { expanded: true }, theme, renderContext);
 	assert.ok(expanded.render(100).join("").includes(`pi --session ${id}`));
-	assert.deepEqual(transcripts[0].tools?.map(t => t.name), ["read_file", "grep", "find", "ls", "git", "log_an_issue", "finish_review", "codemode"]);
+	assert.deepEqual(transcripts[0].tools.map(t => t.function.name).sort(), ["codemode", "find", "finish_review", "git", "grep", "log_an_issue", "ls", "read_file"]);
 	assert.deepEqual(res.details.limits, []);
 	assert.match(JSON.stringify(transcripts[1].messages.at(-1)), /code:1:feature text/);
 	const component = tools.review.renderResult(res, { expanded: false }, theme, renderContext);
@@ -1245,8 +1350,9 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	assert.notEqual(recovered.details.sessionId, id);
 	assert.match(JSON.stringify(open(recovered.details.sessionId).getEntries()), /Resubmit this finding with retryId: 1/);
 	assert.match(JSON.stringify(transcripts[7].messages.at(-1)), /Resubmit this finding with retryId: 1\./);
-	assert.equal(levels.at(-1), undefined);
-	for (const response of transcripts.slice(4, 8)) assert.equal((response.messages.at(-1) as any).isError, true);
+	assert.equal(transcripts.at(-1)?.reasoning_effort, undefined);
+	const reviewReplies = (id: string) => open(id).buildSessionContext().messages.filter(m => m.role === "toolResult");
+	assert.deepEqual(reviewReplies(recovered.details.sessionId).slice(0, 4).map(m => m.isError), [true, true, true, true]);
 	// Neither another valid finding nor a correction of only one rejection clears the others.
 	const critical = { ...valid, severity: "critical", title: "Critical A", line: 1 };
 	answers.push([call("git", { operation: "diff" }), call("log_an_issue", critical)],
@@ -1265,8 +1371,9 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 	answers.push([call("git", { operation: "diff" }), call("ls", { side: "base" }), call("find", { pattern: "co?e" }),
 		call("grep", { pattern: "^FEATURE", path: "code", ignoreCase: true }), call("grep", { pattern: "[" })],
 		[call("finish_review", { count: 0, summary: "Inspected files", limits: [] })]);
-	assert.equal((await execute()).isError, false);
-	const discovery = transcripts.at(-1)!.messages.slice(-4);
+	const discovered = await execute();
+	assert.equal(discovered.isError, false);
+	const discovery = reviewReplies(discovered.details.sessionId).slice(-5, -1);
 	assert.deepEqual(discovery.map(m => m.role === "toolResult" && m.isError), [false, false, false, true]);
 	assert.deepEqual(discovery.slice(0, 3).map(m => m.role === "toolResult" && m.content[0].type === "text" && m.content[0].text),
 		["Empty directory", "code", "code:1:feature text\n"]);
@@ -1276,13 +1383,16 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 			call("git", { operation: "blame" }), call("git", { operation: "blame", path: "code", start: 0 }),
 			call("git", { operation: "diff", path: "code", context: 201 })],
 		[call("finish_review", { count: 0, summary: "Inspected history", limits: [] })]);
-	assert.equal((await execute()).isError, false);
-	const inspected = transcripts.at(-2)!.messages.slice(-3);
+	const inspectedRun = await execute();
+	assert.equal(inspectedRun.isError, false);
+	const replies = reviewReplies(inspectedRun.details.sessionId);
+	const inspected = replies.slice(0, 3);
 	assert.deepEqual(inspected.map(m => m.role === "toolResult" && m.isError), [false, false, false]);
 	assert.match(JSON.stringify(inspected[0]), /\+feature text/);
 	assert.match(JSON.stringify(inspected[1]), /add code/);
 	assert.match(JSON.stringify(inspected[2]), /1\) feature text/);
-	assert.ok(transcripts.at(-1)!.messages.slice(-5).every(m => m.role === "toolResult" && m.isError));
+	assert.ok(replies.slice(3, -1).every(m => m.isError));
+	assert.equal(replies.slice(3, -1).length, 5);
 	const empty = call("finish_review", { count: 0, summary: "Checked code", limits: [] });
 	answers.push([call("git", { operation: "changes" })], [empty], [call("git", { operation: "diff" })], [empty]);
 	assert.equal((await execute()).details.outcome, "clean");
@@ -1297,24 +1407,25 @@ test("registered review tool executes a fresh read-only model loop and rejects f
 		const last = open(failure.details.sessionId).getLeafEntry();
 		assert.equal(last?.type, "custom_message");
 		assert.equal(last.content, failure.details.summary);
-		assert.equal(transcripts[before].messages.length, 1);
+		assert.deepEqual(transcripts[before].messages.map(m => m.role), ["system", "user"]);
 		if (bad.length) assert.match(failure.details.summary, /correction limit/);
 		assert.match(JSON.stringify(transcripts.at(-1)), /R1-F1/);
 	}
 
 	const abort = new AbortController();
-	ctx.modelRegistry.streamSimple = () => {
-		const runs = JSON.parse(readFileSync(join(cwd, ".git/pi-review/history.json"), "utf8")).runs;
-		const pending = open(runs.at(-1).sessionId);
-		assert.equal(pending.buildSessionContext().messages.at(-1)?.role, "user");
+	let pendingRole: string | undefined;
+	answers.push(() => {
+		const pending = open(history(join(cwd, ".git/pi-review")).at(-1)!.sessionId!);
+		pendingRole = pending.buildSessionContext().messages.at(-1)?.role;
 		abort.abort();
-		throw new Error("interrupted");
-	};
+		return "interrupted";
+	});
 	const cancelled = await execute(abort.signal);
+	assert.equal(pendingRole, "user");
 	assert.equal(cancelled.details.status, "cancelled");
 	assert.match(JSON.stringify(open(cancelled.details.sessionId).getLeafEntry()), /Review cancelled/);
 
-	ctx.modelRegistry.streamSimple = () => { throw new Error("offline"); };
+	answers.push("offline", "offline", "offline", "offline");
 	ctx.sessionManager = SessionManager.create(ctx.cwd);
 	const failed = await execute();
 	assert.match(failed.details.summary, /offline/);

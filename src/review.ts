@@ -1,14 +1,13 @@
-import { ancestor, branch, commit, defaultTarget, git, gitInspector } from "./git.ts";
+import { ancestor, branch, commit, defaultTarget, git } from "./git.ts";
 import { locked, save, writeReport } from "./history.ts";
 import type { Input, Issue, Result, Run, Settings } from "./schema.ts";
 
 export interface Assignment {
 	cwd: string;
 	run: Run;
-	inspection: Awaited<ReturnType<typeof gitInspector>>;
 	previous: Run["findings"];
 	signal: AbortSignal;
-	restart: (model: string, thinking: string, reason: string) => Promise<Assignment["inspection"]>;
+	restart: (model: string, thinking: string, reason: string) => void;
 	recordSession: (id: string, onFailure: (message: string) => void) => void;
 	log: (finding: Issue) => void;
 }
@@ -41,7 +40,9 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 		const previous = completed.at(-1);
 		const small = previous && round > settings.fullRounds && previous.head !== head;
 		const base = small ? previous.head : mergeBase;
-		const inspection = await gitInspector(cwd, base, head);
+		// Reject empty ranges before recording a run. The worker alone discovers paths and tracks coverage.
+		const [before, after] = (await git(cwd, ["rev-parse", `${base}^{tree}`, `${head}^{tree}`])).trim().split("\n");
+		if (before === after) throw new Error("No committed changes in the selected range.");
 		signal.throwIfAborted();
 		const run: Run = {
 			branch: name, target, tip, mergeBase, base, head, round, cycle, scope: small ? "fix" : "full", model, thinking: settings.thinking ?? "off",
@@ -56,10 +57,8 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 		progress?.(run);
 		let recordFailure: ((message: string) => void) | undefined;
 		try {
-			const report = await reviewer({ cwd, run, inspection, signal, previous: prior.flatMap(r => r.findings),
-				async restart(model, thinking, reason) {
-					// Keep the lock, range and policy round, but never inherit diff coverage or verdicts.
-					const fresh = await gitInspector(cwd, base, head);
+			const report = await reviewer({ cwd, run, signal, previous: prior.flatMap(r => r.findings),
+				restart(model, thinking, reason) {
 					signal.throwIfAborted();
 					run.fallback = { from: run.model, reason, ...(run.sessionId && { sessionId: run.sessionId }) };
 					delete run.sessionId;
@@ -71,7 +70,6 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 					save(dir, runs);
 					writeReport(dir, runs);
 					progress?.(run);
-					return fresh;
 				},
 				recordSession(id, onFailure) {
 					recordFailure = onFailure;

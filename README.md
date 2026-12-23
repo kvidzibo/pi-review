@@ -151,7 +151,9 @@ Use a real provider/model available in Pi. Thinking levels: `off`, `minimal`, `l
 
 ### Reviewer process and optional pi-context preset
 
-Each attempt runs Pi’s agent loop in a fresh Node process using the host’s bundled Pi CLI. Standalone reviews disable extension discovery, project context files, skills, prompt templates, MCP and built-in tools. The parent handles provider calls (including session-only providers), Bash permissions, pinned reads, finding validation, usage and transcript storage. The worker has no separate persistent session. It must submit a valid `finish_review`; text or a successful process exit alone never counts.
+Each attempt runs Pi’s agent loop in a fresh Node process using the host’s bundled Pi CLI. Standalone reviews disable extension discovery, project context files, skills, prompt templates, MCP and built-in tools. Pi in the worker calls the provider, handles retries, runs the reviewer tools and saves its own transcript. The parent checkpoints findings, accounts for usage and handles Bash through the original permission hooks. The reviewer must submit a valid `finish_review`; text or a successful process exit alone never counts.
+
+The worker must be able to load the exact model, thinking level and credentials independently. Settings or keys available only in the parent process are not copied. If your model uses a provider extension, enable it in the launch plan (e.g. return `{"args":["--no-extensions","-e","/absolute/path/to/provider.ts"]}`) or keep it enabled in the reviewer preset. A missing provider extension fails the review rather than silently routing to a built-in provider with the same name.
 
 To customize reviewer context, enable pi-context in the user’s Pi settings, assign a preset to **pi-review** in **/pi-context → Presets → Agent assignments**, then add this to `review.json` via **Edit raw JSON**:
 
@@ -220,7 +222,7 @@ For a regular conversation comment instead, use `gh pr comment 123 --body-file "
 
 ## Development and releases
 
-Run `npm ci --ignore-scripts`, `npm test` and `npm pack --dry-run`. Tests use temporary repositories, an isolated Pi loader and a scripted provider; no live model requests. The tarball contains the extension, optional icon font, manifest, licenses and docs, with Pi libraries supplied by the host.
+Run `npm ci --ignore-scripts`, `npm test` and `npm pack --dry-run`. Tests use temporary repositories, isolated Pi processes and a scripted loopback provider; no live model requests. The tarball contains the extension, optional icon font, manifest, licenses and docs, with Pi libraries supplied by the host.
 
 The font uses [Octicons](https://github.com/primer/octicons)' `code-review-16.svg` from `@primer/octicons` 19.44.0 ([MIT](fonts/LICENSE-Octicons.txt)). Rebuild it with `uv run --with fonttools==4.69.1 fonts/build.py`. No Python dependency is needed at runtime.
 

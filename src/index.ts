@@ -14,7 +14,7 @@ import { historyNotice, notice, reviewNotice, showRecap, taskSummary, type Revie
 export { parseSettings } from "./settings.ts";
 
 export default function piReview(pi: ExtensionAPI) {
-	if (process.env.PI_REVIEW_WORKER === "1" || process.env.PI_DELEGATE_CHILD === "1" || process.env.PI_REVIEW_WRAPPER_ACTIVE === "1") return;
+	if (process.env.PI_REVIEW_WORKER || process.env.PI_DELEGATE_CHILD === "1" || process.env.PI_REVIEW_WRAPPER_ACTIVE === "1") return;
 	const config = join(getAgentDir(), "review.json");
 	const active = new Map<string, { controller: AbortController; checkpoint: () => void }>();
 	const exhausted = new Set<string>();
@@ -74,7 +74,7 @@ export default function piReview(pi: ExtensionAPI) {
 		}, () => {
 			toolCalls++;
 			refresh();
-		}, exhausted, settings.fallbackModel ? pi.getSettings().retry : undefined, tool?.bash);
+		}, exhausted, tool?.bash);
 		const controller = new AbortController();
 		const cancel = AbortSignal.any([lifetime.signal, controller.signal, ...(signal ? [signal] : [])]);
 		// Count attempts in this task, not completed passes against the current Git base.

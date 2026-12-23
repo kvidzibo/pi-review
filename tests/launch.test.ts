@@ -155,3 +155,13 @@ test("launch command has a 15-second deadline", async t => {
 	t.mock.timers.tick(15_000);
 	await assert.rejects(pending, /timed out after 15 seconds/);
 });
+
+test("launch kills the POSIX process group when a descendant holds its pipes open", { skip: process.platform === "win32" }, async t => {
+	const kill = t.mock.method(process, "kill");
+	await assert.rejects(command(`
+		require("node:child_process").spawn(process.execPath, ["-e", "setTimeout(() => {}, 5000)"], {
+			stdio: ["ignore", "inherit", "inherit"],
+		}).unref();
+	`), /output streams did not close/);
+	assert.ok(kill.mock.calls.some(({ arguments: [pid, signal], error }) => pid < 0 && signal === "SIGKILL" && !error));
+});
