@@ -51,6 +51,8 @@ Pi’s terminal uses borderless cards for live reviews, results, saved summaries
 
 The `review` card shows the reviewer model and effective thinking level. While running, it shows elapsed time, reviewer tool calls and findings. The call count starts at zero for each review and includes reads, searches, issue logging, retries and the final submission. When finished, it shows the final duration and up to four findings with severity labels and file locations. Expand tool output (default **Ctrl+O**) to see all findings, evidence, the summary and report path. Coverage limits stay visible when collapsed. The `/review` command still shows the full result as a notification.
 
+While the tool runs, the card shows the size of the pinned diff beside the model, for example **Diff: 8 files +342 −86**. This counts files and lines added and removed, not review progress. A fix-only round counts just the fixes. Git counts a detected rename once and binary changes as files without text lines. The totals wrap together on narrow cards. If Git can't compute them, the card shows **Diff size unavailable** and the review continues.
+
 Call `review` again after committing fixes. Requirements are retained on the same branch. The reviewer independently reassesses previous findings, not earlier verdicts. Even with custom checks or a fix-only diff, the reviewer must log unresolved findings again; they do not carry over automatically.
 
 ### Bash and Codemode

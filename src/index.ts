@@ -4,7 +4,7 @@ import { Container, Text } from "@earendil-works/pi-tui";
 import { Value } from "typebox/value";
 import { AdaptiveReviewer } from "./adaptive.ts";
 import { duration, findingCount, label, reviewCard, toolCallCount } from "./card.ts";
-import { worktree } from "./git.ts";
+import { diffSize, worktree } from "./git.ts";
 import { describe, history, plain } from "./history.ts";
 import { review } from "./review.ts";
 import { bashInspection, createReviewer } from "./reviewer.ts";
@@ -86,6 +86,7 @@ export default function piReview(pi: ExtensionAPI) {
 		// Terminal rounds match finding IDs. The model still sees the policy round.
 		let attempt: number;
 		let current: Run | undefined;
+		let size: Progress["diffSize"];
 		let shown: Result | undefined;
 		let failedDuration: number | undefined;
 		let display: ReturnType<ReviewStatus["start"]> | undefined;
@@ -117,6 +118,7 @@ export default function piReview(pi: ExtensionAPI) {
 			const progress: Progress = { status: "running", round, scope, head, model, thinking, count, toolCalls, elapsed,
 				...(fallback ? { fallback } : pace && { pace }) };
 			display?.({ ...progress, findings });
+			if (size !== undefined) progress.diffSize = size;
 			update(`${line} · ${elapsed} elapsed · ${target}`, progress);
 		};
 		const timer = ctx.mode === "tui" ? setInterval(refresh, 1000).unref() : undefined;
@@ -124,7 +126,12 @@ export default function piReview(pi: ExtensionAPI) {
 			const r = await review(tree, args, { ...settings, thinking }, model, cancel, reviewer, (run, number) => {
 				current = run;
 				attempt = number;
-				if (ctx.mode === "tui") display ??= status.start(ctx, tree.cwd);
+				if (ctx.mode === "tui" && !display) {
+					display = status.start(ctx, tree.cwd);
+					// Only the tool has a running card. Pick up the totals on the next normal
+					// refresh without delaying the reviewer or recounting on findings/fallback.
+					if (tool) void diffSize(tree.cwd, run.base, run.head, cancel).then(value => { size = value; });
+				}
 				refresh();
 			});
 			shown = ctx.mode === "tui" ? { ...r, round: attempt! } : r;
@@ -136,6 +143,7 @@ export default function piReview(pi: ExtensionAPI) {
 			throw error;
 		} finally {
 			clearInterval(timer);
+			controller.abort();
 			active.delete(tree.dir);
 			if (current && shown && !lifetime.signal.aborted) {
 				const durationMs = failedDuration ?? current.durationMs;

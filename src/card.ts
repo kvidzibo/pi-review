@@ -161,9 +161,16 @@ export function reviewCard(r: ReviewDisplay, theme: Theme, options: CardOptions)
 			fields([title, muted(round + (durationMs === undefined ? "" : ` · ${duration(durationMs)}`))]);
 		}
 
-		const metadata = [plain(r.head.slice(0, 10)), plain(r.model)];
-		if (r.thinking) metadata.push(`thinking: ${plain(r.thinking)}`);
-		fields(metadata.map(muted), r.status !== "running" && r.outcome === "clean" ? muted("No findings") : "");
+		const metadata = [muted(plain(r.head.slice(0, 10))), muted(plain(r.model))];
+		if (r.thinking) metadata.push(muted(`thinking: ${plain(r.thinking)}`));
+		if (r.status === "running" && r.diffSize !== undefined) {
+			const size = r.diffSize;
+			metadata.push(size === null ? muted("Diff size unavailable") :
+				muted("Diff: ") + theme.fg("text", `${size.files.toLocaleString("en-US")} file${size.files === 1 ? "" : "s"}`)
+				+ theme.fg("toolDiffAdded", ` +${size.added.toLocaleString("en-US")}`)
+				+ theme.fg("toolDiffRemoved", ` −${size.removed.toLocaleString("en-US")}`));
+		}
+		fields(metadata, r.status !== "running" && r.outcome === "clean" ? muted("No findings") : "");
 		if (r.status === "running" && r.pace) lines.push(paceLine(r.pace, theme));
 		if (r.fallback) lines.push(theme.fg("warning", `Fallback from ${plain(r.fallback.from)}: ${plain(r.fallback.reason)}`));
 		if (cwd) lines.push(muted(plain(cwd)));
