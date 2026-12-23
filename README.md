@@ -82,7 +82,7 @@ The Nerd Fonts code-review bubble (U+F4AF) follows the review state: accent whil
 
 #### Larger icons in Kitty
 
-The optional **Pi Review Icons** font enlarges the bubble, ✔ and ✖ into the space after each symbol without moving the status text. If you already use the bubble, update both the font and the mapping. On Linux, run these commands from the package or checkout directory:
+The optional **Pi Review Icons** font enlarges the bubble, ✔, ✖ and the short format’s ⚠ by using the space after each symbol. The finding count stays in the same column. If you already use the font, update both files. On Linux, run these commands from the package or checkout directory:
 
 ```sh
 mkdir -p ~/.local/share/fonts ~/.config/kitty
@@ -91,7 +91,7 @@ fc-cache -f ~/.local/share/fonts
 cp fonts/pi-review.conf ~/.config/kitty/
 ```
 
-Add `globinclude pi-review.conf` to `kitty.conf` if not already present, then restart Kitty. The mappings apply in all Kitty windows. To enlarge only the bubble, omit the `symbol_map U+2714,U+2716` line from `pi-review.conf`. Remove `~/.config/kitty/pi-review.conf` before uninstalling the font to restore normal rendering.
+Add `globinclude pi-review.conf` to `kitty.conf` if not already present, then restart Kitty. The mappings apply in all Kitty windows, including outside Pi. To enlarge only the bubble, omit the second `symbol_map` line from `pi-review.conf`. For the standard warning triangle, remove just `,U+26A0` from that line. Remove `~/.config/kitty/pi-review.conf` before uninstalling the font to restore normal rendering.
 
 ### After Pi finishes
 
