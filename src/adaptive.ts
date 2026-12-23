@@ -1,10 +1,11 @@
 import type { ProviderResponse } from "@earendil-works/pi-ai";
 import type { Settings } from "./schema.ts";
 
-export const sonnet = "claude-bridge/claude-sonnet-5-5";
+export const defaultSavingModel = "claude-bridge/claude-sonnet-5-6";
+const bridgeModel = /^claude-bridge\/\S+$/;
 
-export function isOpus(name: string) {
-	return name.startsWith("claude-bridge/claude-opus-");
+export function canAdapt(primary: string, savingModel = defaultSavingModel): boolean {
+	return primary !== savingModel && bridgeModel.test(primary) && bridgeModel.test(savingModel);
 }
 
 const windows = Object.entries({ "5h": 5 * 3600, "7d": 7 * 24 * 3600 });
@@ -30,7 +31,7 @@ export class AdaptiveReviewer {
 	}
 
 	decide(config: Settings["adaptive"], reviewer: string, time = now()) {
-		if (!config?.enabled || !isOpus(reviewer)) {
+		if (!config?.enabled || !canAdapt(reviewer, config.savingModel)) {
 			this.saving = false;
 			return;
 		}

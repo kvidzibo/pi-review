@@ -7,7 +7,7 @@ import { clampThinkingLevel, type AssistantMessage } from "@earendil-works/pi-ai
 import { getPackageDir, SessionManager, type EventBus, type ExtensionContext, type ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { inspectionLimit } from "./git.ts";
 import type { Settings } from "./schema.ts";
-import { sonnet, type AdaptiveReviewer } from "./adaptive.ts";
+import { defaultSavingModel, type AdaptiveReviewer } from "./adaptive.ts";
 import type { Assignment, Reviewer } from "./review.ts";
 import { providerFailure, ProviderFailure, quota } from "./fallback.ts";
 import { launchOptions, watchWorker } from "./launch.ts";
@@ -68,10 +68,11 @@ export function createReviewer(events: EventBus, ctx: Pick<ExtensionContext, "mo
 	// from this attempt inform the next review, never the current one.
 	const configuredName = configured ? `${configured.provider}/${configured.id}` : settings.model ?? "session";
 	const pace = adaptive.decide(settings.adaptive, configured ? configuredName : "");
-	const alternative = pace?.saving ? find(sonnet) : undefined;
-	if (pace?.saving && !alternative) pace.reason = "Sonnet unavailable · Using the configured reviewer";
+	const savingModel = settings.adaptive?.savingModel ?? defaultSavingModel;
+	const alternative = pace?.saving ? find(savingModel) : undefined;
+	if (pace?.saving && !alternative) pace.reason = "Saving model unavailable · Using the configured reviewer";
 	const primary = alternative ?? configured;
-	const name = alternative ? sonnet : configuredName;
+	const name = alternative ? savingModel : configuredName;
 	// When pacing promotes the configured backup, reverse the two models
 	// rather than silently losing the retry policy and fresh second attempt.
 	const fallback = settings.fallbackModel === configuredName ? undefined

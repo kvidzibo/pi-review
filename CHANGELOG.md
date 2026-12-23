@@ -8,7 +8,7 @@
 
 - Hide zero finding counts in the review footer and separate fields with spaces instead of dots.
 
-- Add opt-in **Adaptive model** switching between Claude Bridge Opus and Sonnet based on five-hour and weekly usage. Running reviews show the usage and reason for the choice.
+- Add opt-in **Adaptive model** switching between two selectable Claude Bridge models based on five-hour and weekly usage. The quota-saving model defaults to Sonnet 5.6. Running reviews show the usage and reason for the choice.
 
 - Show time first in the review footer and colour it and the run count to match the review icon. Replace checks and crosses with status colour in short format and plain verdict labels in full format.
 
