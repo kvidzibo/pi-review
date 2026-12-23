@@ -524,7 +524,8 @@ async function fallbackReview(t: TestContext, backupReasoning = false) {
 
 function checkReviewPrompt(request: RequestBody, useDefaults: boolean) {
 	const prompt = JSON.stringify(request.messages.filter(m => m.role === "system"));
-	for (const rule of ["No tests, edits", "call git diff", "log_an_issue", "finish_review", "skippedDiffReason", "Use critical"]) {
+	for (const rule of ["No tests, edits", "call git diff", "log_an_issue", "finish_review", "skippedDiffReason", "Use critical",
+		"Reassess prior findings independently", "Log any still present"]) {
 		assert.ok(prompt.includes(rule), rule);
 	}
 	for (const rule of ["Assess the entire review range", "Inspect relevant callers", "decisive evidence",
