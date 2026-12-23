@@ -66,5 +66,8 @@ export default async function worker(pi: ExtensionAPI) {
 		}
 		process.send!({ type: "ready" });
 	});
+	// Summarization would be a non-review request to the same provider, even
+	// after a terminating tool. Keep the pinned evidence until the real limit.
+	pi.on("session_before_compact", () => ({ cancel: true }));
 	pi.on("agent_end", (_event, ctx) => ctx.shutdown());
 }

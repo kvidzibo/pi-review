@@ -26,7 +26,8 @@ export async function runWorker({ command, cwd, model, tools, thinking, signal, 
 	const child = fork(cli, ["--mode", "rpc", "--no-session", "--no-approve", "--no-context-files", "--no-skills",
 		"--no-prompt-templates", "--no-mcp", "--no-builtin-tools", "--tools", tools.map(t => t.name).join(","),
 		"--provider", model.provider, "--model", model.id, "--thinking", thinking, "--system-prompt", prompt,
-		...plan.args, "-e", extension], { cwd, env: { ...plan.env, PI_SUBAGENT_DEPTH: "1", PI_REVIEW_WORKER: "1" },
+		// An explicit empty addendum disables discovery of the global APPEND_SYSTEM.md.
+		"--append-system-prompt", "", ...plan.args, "-e", extension], { cwd, env: { ...plan.env, PI_SUBAGENT_DEPTH: "1", PI_REVIEW_WORKER: "1" },
 		execArgv: [], windowsHide: true, stdio: ["pipe", "ignore", "pipe", "ipc"] });
 	let diagnostics = "";
 	child.stderr!.setEncoding("utf8").on("data", chunk => { diagnostics = (diagnostics + chunk).slice(-2048); });
