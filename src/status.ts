@@ -47,7 +47,7 @@ export class ReviewStatus {
 	start(ctx: ExtensionContext, cwd: string) {
 		let item: Entry;
 		return (result: Entry["result"], durationMs?: number) => {
-			item ??= { cwd, result };
+			item ??= { cwd, result, attempt: result.round };
 			item.result = result;
 			item.durationMs = durationMs;
 			if (result.status === "running") this.active.add(item);

@@ -179,6 +179,11 @@ test("one recap per worktree keeps the latest verdict separate from earlier gaps
 		}
 		assert.doesNotMatch(text, /Re-review required|comment\.md/);
 	}
+	// Attempt 2 was a manual review and isn't part of this task.
+	const skipped = { ...groups[0], rounds: [first, { ...retry, r: { ...retry.r, round: 3 } }] };
+	const timeline = stripTerminalSequences(taskSummary([skipped, groups[3]], "compact", theme));
+	assert.match(timeline, /Round 1: Incomplete.*Round 3 \(retry\): Incomplete/s);
+	assert.doesNotMatch(timeline, /Rounds 1–3|Round 2/);
 	const short = stripTerminalSequences(taskSummary(groups, "detailed", theme, 26));
 	assert.match(short, /4 reviews · 8m 7s.*✓ Clean +base3…head3 · Round 4 · full · 0 findings.*Earlier coverage gaps.*Missing Codemode.*\/review recap/s);
 	assert.doesNotMatch(short, /Reviewed head1|\/review recap.*\/review recap/s);
@@ -237,8 +242,9 @@ test("detailed recap gives each round its own verdict and evidence in chronologi
 	assert.equal(text.match(/Next/g)?.length, 1);
 	assert.doesNotMatch(text, /Cycle|Not reported again|comment\.md/);
 	const clean: Result = { ...latest, outcome: "clean", rereview: false, findings: [] };
-	assert.match(render(clean), /Round 1 · Changes required.*Evidence 5\s+Round 2 · ✓ Clean.*Checked fixes\s+Not reported again: R1-F1, R1-F2, R1-F3, R1-F4, R1-F5/s);
-	assert.doesNotMatch(render(clean), /Next|Re-review/);
+	const resolved = render(clean);
+	assert.match(resolved, /Round 1 · Changes required.*R1-F5.*Evidence 5\s+Round 2 · ✓ Clean.*Checked fixes/s);
+	assert.doesNotMatch(resolved, /Next|Re-review|Not reported again/);
 	assert.doesNotMatch(render({ ...clean, scope: "fix" }), /Not reported again/);
 	const failed: Result = { ...r, status: "failed", outcome: "failed" };
 	const retry = stripTerminalSequences(taskSummary([{ cwd: "/tmp/tree", target: "main",
@@ -1163,8 +1169,8 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	const checkFinishedReviews = () => {
 		const list = screen();
 		assert.match(list, /Finished reviews\s+6\b/);
-		assert.ok(list.includes(cwd));
-		assert.ok(list.includes(other));
+		const rows = list.split("\n").filter(line => /^\s*R\d+\s/.test(line)).map(line => line.trim().split(" · ")[0]);
+		assert.deepEqual(rows, [`R1  ${other}`, ...[5, 4, 3, 2, 1].map(n => `R${n}  ${cwd}`)]);
 		assert.match(list, /high\s+Missing timeout/);
 		assert.ok(list.indexOf(other) < list.indexOf("Missing timeout"), "newest review should be above the oldest");
 	};
@@ -1220,7 +1226,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	assert.match(line(), / 8 runs Cancelled Tasks 2$/);
 });
 
-test("task rounds count retries across bases without advancing the review policy", async t => {
+test("worktree rounds count attempts across tasks and bases independently of review policy", async t => {
 	const { cwd, git } = featureRepo(t);
 	const first = git("rev-parse", "HEAD").toString().trim();
 	writeFileSync(join(cwd, "code"), "new text\n");
@@ -1286,7 +1292,7 @@ test("task rounds count retries across bases without advancing the review policy
 		opened = true;
 	} } });
 	assert.ok(opened);
-	assert.equal(await run(1, first, false), 2);
+	assert.equal(await run(7, first, false), 2);
 	assert.match(status, / 8 runs Clean$/);
 
 	// Fail the final report write after the initial checkpoint and live row.
@@ -1300,11 +1306,11 @@ test("task rounds count retries across bases without advancing the review policy
 	}, ctx), /EISDIR|ENOTDIR|EPERM/);
 	assert.match(status, / 9 runs Failed$/);
 	rmSync(report, { recursive: true });
-	await run(3, first, false);
+	await run(9, first, false);
 	assert.match(status, / 10 runs Clean$/);
 	const notices: string[] = [];
 	await events.agent_settled({}, { ...ctx, ui: { ...ctx.ui, notify: (s: string) => notices.push(stripTerminalSequences(s)) } });
-	assert.match(notices[0], /Round 2: × Failed → Round 3 \(retry\): ✓ Clean/);
+	assert.match(notices[0], /Round 8: × Failed → Round 9 \(retry\): ✓ Clean/);
 });
 
 test("only current task review results reach the terminal once at settlement", async t => {
@@ -1349,8 +1355,8 @@ test("only current task review results reach the terminal once at settlement", a
 	await settle();
 	await settle();
 	assert.equal(notices.length, 1);
-	assert.match(notices[0], /\[review summary\] ✓ Clean.*Checked again.*Not reported again\s+R1-F1 +Expiry check.*Round 1: 1 finding → Round 2: ✓ Clean/s);
-	assert.doesNotMatch(notices[0], /No timeout/);
+	assert.match(notices[0], /\[review summary\] ✓ Clean.*Checked again.*Round 1: 1 finding → Round 2: ✓ Clean/s);
+	assert.doesNotMatch(notices[0], /Not reported again|R1-F1|Expiry check|No timeout/);
 
 	mode("detailed");
 	await run(issue, finish("Third"));
@@ -1359,16 +1365,22 @@ test("only current task review results reach the terminal once at settlement", a
 	await run(finish("Different branch"));
 	await settle();
 	assert.equal(notices[1].match(/\[review summary\]/g)?.length, 1);
-	assert.match(notices[1], /Cycle 1 · vs .*Round 1 · Changes required.*Third.*No timeout.*Round 2 · Incomplete.*Coverage limit\s+Coverage gap/s);
-	assert.match(notices[1], /Coverage gap.*Cycle 2 · vs .*Round 3 · ✓ Clean.*Different branch.*resolution unconfirmed/s);
+	assert.match(notices[1], /Cycle 1 · vs .*Round 3 · Changes required.*Third.*R3-F1.*No timeout.*Round 4 · Incomplete.*Coverage limit\s+Coverage gap/s);
+	assert.match(notices[1], /Coverage gap.*Cycle 2 · vs .*Round 5 · ✓ Clean.*Different branch.*resolution unconfirmed/s);
 	assert.doesNotMatch(notices[1], /Original|Not reported again|comment\.md/);
 
 	mode("issues");
-	await run(issue, finish("Old cycle"));
+	const previous = await run(issue, finish("Old cycle"));
+	assert.equal(previous.structuredContent.round, 2);
+	assert.equal(previous.details.round, 6);
+	assert.equal(previous.details.findings[0].id, "R6-F1");
+	let historyText = "";
+	await commands.review.handler("history", { ...ctx, ui: { theme, notify(s: string) { historyText = stripTerminalSequences(s); } } });
+	assert.match(historyText, /Round 6 · full.*R6-F1.*Round 5 · full.*Round 4 · full.*Round 3 · full.*R3-F1/s);
 	git("checkout", "-qb", "other");
 	await run(finish("New cycle"));
 	await settle();
-	assert.match(notices[2], /✓ Clean.*New cycle.*1 finding.*Old cycle.*Expiry check/s);
+	assert.match(notices[2], /✓ Clean.*New cycle.*1 finding.*Old cycle.*R6-F1.*Expiry check/s);
 	assert.doesNotMatch(notices[2], /Not reported again/);
 	await run(finish("Clean"));
 	await settle();
@@ -1388,7 +1400,7 @@ test("only current task review results reach the terminal once at settlement", a
 	await settle();
 	assert.equal(notices.length, 4);
 	assert.equal(levels[3], "info");
-	assert.match(notices[3], /Manual.*comment\.md/s);
+	assert.match(notices[3], /Round 11 · full.*Manual.*comment\.md/s);
 	assert.match(notices[3], /\[review\] ✓ Clean/);
 	assert.doesNotMatch(notices[3], /review summary/);
 
@@ -1403,13 +1415,13 @@ test("only current task review results reach the terminal once at settlement", a
 	answers.push([]);
 	await commands.review.handler("", ctx);
 	assert.equal(levels[6], "error");
-	assert.match(notices[6], /\[review\] × Failed.*Review failed.*comment\.md/s);
+	assert.match(notices[6], /\[review\] × Failed.*Round 14.*Review failed.*comment\.md/s);
 
 	mode("compact");
 	await run(finish("No defects", ["Missing dependency sources"]));
 	await run(finish("Checked the API contract"));
 	await settle();
-	assert.match(notices[7], /Round 1: Incomplete → Round 2 \(retry\): ✓ Clean\s+Earlier limit \(Round 1\): Missing dependency sources/);
+	assert.match(notices[7], /Round 15: Incomplete → Round 16 \(retry\): ✓ Clean\s+Earlier limit \(Round 15\): Missing dependency sources/);
 
 	writeFileSync(join(cwd, "review.json"), JSON.stringify({ fullRounds: 1, taskSummary: "issues" }));
 	writeFileSync(join(cwd, "icon"), Buffer.from([0, 1, 2, 255]));

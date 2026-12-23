@@ -196,15 +196,16 @@ async function showSummary(ctx: ExtensionContext) {
 	const tree = await worktree(ctx.cwd).catch(() => undefined);
 	if (!tree) return ctx.ui.notify("Could not find a Git worktree. Open /pi-review in the reviewed repository.", "warning");
 	const { dir } = tree;
-	let run;
-	try { run = history(dir).at(-1); }
+	let runs;
+	try { runs = history(dir); }
 	catch { return ctx.ui.notify(`Could not read review history. Check ${plain(join(dir, "history.json"))}.`, "error"); }
 	// A live review checkpoints a failed run until it finishes.
 	if (existsSync(join(dir, ".lock"))) return ctx.ui.notify("Review in progress or stale lock. Try again when the review finishes.", "warning");
+	const run = runs.at(-1);
 	if (!run) return ctx.ui.notify("No reviews in this worktree. Run /review first.");
 
 	await ctx.ui.custom<void>((tui, theme, keys, done) => {
-		const card = reviewCard({ ...run, report: reportPath(dir) }, theme, {
+		const card = reviewCard({ ...run, round: runs.length, report: reportPath(dir) }, theme, {
 			expanded: true, saved: true, outputPad: 1, key: "", durationMs: run.durationMs,
 		});
 		const back = `${keys.getKeys("tui.select.cancel").join("/")} to go back`;

@@ -26,7 +26,7 @@
 
 - Choose which fields appear during and after reviews in `/pi-review` → **Bottom bar**, with live previews and an optional short format.
 
-- Count review attempts and time per task and worktree in the terminal. Retries and base changes no longer reset the displayed round. Use `/review recap` to inspect all rounds when a long summary is shortened.
+- Match terminal review numbers to finding IDs across tasks, retries and manual reviews in each worktree. Clean recaps no longer repeat earlier findings under “Not reported again”. Use `/review recap` to inspect all rounds when a long summary is shortened.
 
 - Color the footer icon by review state and use heavier ✔ and ✖ marks.
 
