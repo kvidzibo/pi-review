@@ -114,12 +114,16 @@ export function createReviewer(ctx: Pick<ExtensionContext, "modelRegistry" | "mo
 	const configured = settings.model ? find(settings.model) : ctx.model;
 	// Pin this choice for the entire review, including any retries. Responses
 	// from this attempt inform the next review, never the current one.
-	const pace = adaptive.decide(settings.adaptive, configured ? `${configured.provider}/${configured.id}` : "");
+	const configuredName = configured ? `${configured.provider}/${configured.id}` : settings.model ?? "session";
+	const pace = adaptive.decide(settings.adaptive, configured ? configuredName : "");
 	const alternative = pace?.saving ? find(sonnet) : undefined;
 	if (pace?.saving && !alternative) pace.reason = "Sonnet unavailable · Using the configured reviewer";
 	const primary = alternative ?? configured;
-	const name = primary ? `${primary.provider}/${primary.id}` : settings.model ?? "session";
-	const fallback = settings.fallbackModel !== name ? settings.fallbackModel : undefined;
+	const name = alternative ? sonnet : configuredName;
+	// When pacing promotes the configured backup, reverse the two models
+	// rather than silently losing the retry policy and fresh second attempt.
+	const fallback = settings.fallbackModel === configuredName ? undefined
+		: settings.fallbackModel === name ? configuredName : settings.fallbackModel;
 	if (!primary && !fallback) throw new Error("No reviewer model available. Check /pi-review.");
 	const sessionLevel = ctx.thinkingLevel ?? "off";
 	const level = settings.thinking ?? sessionLevel;

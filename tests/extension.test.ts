@@ -501,6 +501,21 @@ test("Bridge chat usage can pace the session reviewer; exhaustion still restarts
 	assert.equal(updates.at(-1).details.pace, undefined);
 });
 
+test("promoting a Sonnet fallback preserves retries and uses Opus for the fresh attempt", async t => {
+	const { config, answers, run, requests, requested, diff, finish, ctx, models, events } = fallbackReview(t);
+	ctx.model = models[2];
+	config({ adaptive, fallbackModel: sonnet, thinking: "low", fallbackThinking: "medium" });
+	events.after_provider_response({ headers: usage(.6) }, ctx);
+	answers.push("503 Service unavailable", "502 Bad Gateway", diff, finish);
+	const result = (await run()).details;
+	assert.equal(result.outcome, "clean");
+	assert.equal(result.model, opus);
+	assert.equal(result.fallback.from, sonnet);
+	assert.equal(result.fallback.reason, "provider retries exhausted");
+	assert.deepEqual(requested, [sonnet, sonnet, opus, opus]);
+	assert.deepEqual(requests.map(r => r.reasoning), ["low", "low", "medium", "medium"]);
+});
+
 test("quota fallback starts fresh against the same commits, records both sessions and skips exhausted primaries", async t => {
 	const { cwd, git, answers, requests, accounted, run, updates, diff, finish, tool, ctx, command, notices } = fallbackReview(t);
 	const head = git("rev-parse", "HEAD").toString().trim();

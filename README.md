@@ -167,7 +167,7 @@ Pi Review compares the percentage used with the percentage of time elapsed in Cl
 
 The running card and live details show the readings used for that decision. Pi Review observes Claude Bridge usage headers from chat and review responses in this Pi session only. It doesn't poll Claude. Readings can arrive late; each expires at its reset or 30 minutes after receipt, whichever comes first. With no fresh readings (including at startup or after reload), or if Sonnet isn't registered, it uses the configured reviewer. One fresh window can trigger Sonnet; while only one is available, a return requires the other reading too.
 
-Pacing never changes an in-progress review. Sonnet uses the reviewer’s thinking setting and shares Claude quota. Keep a separate [fallback reviewer](#fallback-reviewer) for actual quota or availability errors.
+Pacing never changes an in-progress review. Sonnet uses the reviewer’s thinking setting and shares Claude quota. Keep a separate [fallback reviewer](#fallback-reviewer) for actual quota or availability errors. If Sonnet 5.5 is itself the configured fallback, conserving quota reverses the order: Sonnet goes first, with Opus as backup. Thinking levels still follow the reviewer and fallback roles.
 
 ### Fallback reviewer
 
