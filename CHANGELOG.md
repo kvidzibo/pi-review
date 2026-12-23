@@ -2,13 +2,13 @@
 
 ## Unreleased
 
-- Enlarge ⚠ beside the short-format finding count without adding columns. Update both the optional Kitty font and its mapping.
+- Enlarge the review bubble, ✔, ✖ and the short-format ⚠ in Kitty without adding columns. Update both the optional Kitty font and its mapping.
 
 - Choose which fields appear during and after reviews in `/pi-review` → **Bottom bar**, with live previews and an optional short format.
 
 - Count review attempts and time per task and worktree in the terminal. Retries and base changes no longer reset the displayed round. Use `/review recap` to inspect all rounds when a long summary is shortened.
 
-- Color the footer icon by review state and use heavier ✔ and ✖ marks. Update both the optional Kitty font and its mapping for larger marks.
+- Color the footer icon by review state and use heavier ✔ and ✖ marks.
 
 - Give the review icon a clear gap, remove the running dot and shorten “Round 2” to “R2” when Pi’s shared footer would overflow.
 
