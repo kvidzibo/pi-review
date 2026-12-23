@@ -2,13 +2,13 @@
 
 ## Unreleased
 
+- Show time first in the review footer and colour it and the run count to match the review icon. Replace checks and crosses with status colour in short format and plain verdict labels in full format.
+
 - Enlarge the short footer’s warning triangle in direct true-colour Kitty sessions without moving the count.
 
 - Keep finished review counts and total review time across tasks, worktrees, reloads and resumes in the same Pi session.
 
 - Click the footer time to toggle a Pi Child–style review overview above the editor.
-
-- Reuse Pi Child’s check and cross in direct Kitty sessions without widening the review footer.
 
 - Choose a model and then its thinking level for each reviewer in `/pi-review`. The fallback follows the main reviewer’s setting unless you set `fallbackThinking`.
 

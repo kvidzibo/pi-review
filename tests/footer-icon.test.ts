@@ -27,7 +27,9 @@ test("Kitty footer icons share the existing two cells and fall back when unavail
 		for (const bottomBar of [{}, { short: true }, { short: true, runs: false }, { short: true, runs: false, total: false }]) {
 			const plain = statusLine(theme, { bottomBar }, state);
 			const line = statusLine(theme, { bottomBar }, state, render);
-			assert.equal(stripTerminalSequences(line), plain.replace(/[✔✖] /, cells));
+			assert.equal(line, plain);
+			assert.doesNotMatch(line, /[✔✖]/);
+			if (bottomBar.total === false && status !== "cancelled") assert.equal(line.trim(), "\uf4af");
 			assert.equal(visibleWidth(line), visibleWidth(plain));
 		}
 	}
@@ -35,7 +37,7 @@ test("Kitty footer icons share the existing two cells and fall back when unavail
 	const settings = { bottomBar: { short: true } };
 	statusLine(theme, {}, running, render);
 	statusLine(theme, { bottomBar: { short: true, findings: false } }, running, render);
-	assert.equal(writes.length, 2);
+	assert.equal(writes.length, 0);
 	for (const state of [running, { ...running, count: 3 },
 		{ status: "completed", outcome: "changes_required", count: 12, runs: 1, total: 5000 } as const]) {
 		const plain = statusLine(theme, settings, state);
@@ -43,17 +45,17 @@ test("Kitty footer icons share the existing two cells and fall back when unavail
 		assert.equal(stripTerminalSequences(line), plain.replace("⚠ ", cells));
 		assert.equal(visibleWidth(line), visibleWidth(plain));
 	}
-	assert.equal(writes.length, 4); // Separate muted and warning placements.
+	assert.equal(writes.length, 2); // Separate muted and warning placements.
 	for (const upload of writes) assert.match(upload, /^\x1b_Ga=T,U=1,.*c=2,r=1;/);
 	tui.mode = "normal";
 	widget!.render();
-	assert.deepEqual(writes.slice(4), writes.slice(0, 4));
+	assert.deepEqual(writes.slice(2), writes.slice(0, 2));
 	process.env.TMUX = "pane";
-	assert.equal(render("success", "✔"), undefined);
+	assert.equal(render("warning"), undefined);
 	delete process.env.TMUX;
 	terminal.isTTY = false;
-	assert.equal(render("success", "✔"), undefined);
+	assert.equal(render("warning"), undefined);
 	icons.clear();
 	assert.equal(widget, undefined);
-	assert.equal(writes.filter(s => s.startsWith("\x1b_Ga=d,d=I,")).length, 4);
+	assert.equal(writes.filter(s => s.startsWith("\x1b_Ga=d,d=I,")).length, 2);
 });

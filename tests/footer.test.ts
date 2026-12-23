@@ -53,7 +53,7 @@ test("Pi fullscreen routes clicks on the shared bottom row to the review only", 
 		return frame().join("\n");
 	};
 	const bottom = frame().at(-1)!.trim();
-	assert.equal(bottom, "Cache 92% \uf4af  Round 1 · 5s · 0 findings Tasks 2");
+	assert.equal(bottom, "Cache 92% \uf4af  5s · Round 1 · 0 findings Tasks 2");
 	// pi-child dispatches its own timer clicks only with the built-in footer.
 	const dock = screen!.children.at(-1);
 	assert.ok(dock instanceof Container && dock.children[0] instanceof FooterComponent);
@@ -105,7 +105,7 @@ test("Pi fullscreen routes clicks on the shared bottom row to the review only", 
 	const row = frame().findIndex(line => line.includes("Short format"));
 	assert.ok(row >= 0, frame().join("\n"));
 	assert.match(await click(6, row + 1), /Short format\s+On/);
-	assert.equal(frame().at(-1)!.trim(), "Cache 92% \uf4af  R1 · 5s · ⚠ 0 Tasks 2");
+	assert.equal(frame().at(-1)!.trim(), "Cache 92% \uf4af  5s · R1 · ⚠ 0 Tasks 2");
 	assert.equal(readSettings(path).bottomBar?.short, true);
 	for (let i = 0; i < 3; i++) {
 		await press("\x1b[B");
@@ -124,30 +124,51 @@ test("Pi fullscreen routes clicks on the shared bottom row to the review only", 
 	assert.match(await click(11), /7 tool calls/);
 	await press("\x1b");
 	statusBar.configure(ctx, {});
-	const mark = (fg: "accent" | "success" | "warning" | "error" | "muted") => ctx.ui.theme.fg(fg, "\uf4af ");
+	const assertColor = (fg: "accent" | "success" | "warning" | "error" | "muted", text: string, times = 1) => {
+		const styled = ctx.ui.theme.fg(fg, text);
+		assert.equal(screen!.getScreenLines().at(-1)!.split(styled).length - 1, times, `${JSON.stringify(text)} should be ${fg}`);
+	};
 	assert.equal(frame().at(-1)!.trim(), bottom);
-	assert.ok(screen!.getScreenLines().at(-1)!.includes(mark("accent")));
+	assertColor("accent", "\uf4af ");
+	assertColor("accent", "5s");
+	assertColor("muted", " · ", 2);
 	assert.match(await click(timer), /Running reviews/);
 	let count = 0;
 	for (const [status, outcome, fg, label] of [
-		["completed", "clean", "success", "✔ Clean"],
+		["completed", "clean", "success", "Clean"],
 		["completed", "changes_required", "warning", "1 finding"],
 		["completed", "incomplete", "warning", "Incomplete"],
-		["failed", "failed", "error", "✖ Failed"],
-		["cancelled", "failed", "muted", "✖ Cancelled"],
+		["failed", "failed", "error", "Failed"],
+		["cancelled", "failed", "muted", "Cancelled"],
 	] as const) {
 		const finish = ++count === 1 ? update : statusBar.start(ctx, cwd);
 		finish({ status, outcome, round: count, scope: "full", model: "test", head: "1234", base: "0123",
 			rereview: false, summary: "", report: "", limits: [], findings: outcome === "changes_required"
 				? [{ id: "F1", title: "Timeout", evidence: "No limit", severity: "high" }] : [] }, 5000);
-		assert.equal(frame().at(-1)!.trim(), `Cache 92% \uf4af  ${label} · ${count} run${count === 1 ? "" : "s"} · ${count * 5}s Tasks 2`);
-		assert.ok(screen!.getScreenLines().at(-1)!.includes(mark(fg)), label);
-		assert.doesNotMatch(frame().join("\n"), /Running reviews|Finished reviews/);
-		const total = frame().at(-1)!.indexOf(`${count * 5}s`) + 1;
+		const time = `${count * 5}s`;
+		const runs = `${count} run${count === 1 ? "" : "s"}`;
+		const finished = frame();
+		assert.equal(finished.at(-1)!.trim(), `Cache 92% \uf4af  ${time} · ${runs} · ${label} Tasks 2`);
+		assertColor(fg, "\uf4af ");
+		assertColor(fg, time);
+		assertColor(fg, runs);
+		assertColor("muted", " · ", 2);
+		assert.doesNotMatch(finished.join("\n"), /Running reviews|Finished reviews/);
+		const total = finished.at(-1)!.indexOf(time) + 1;
 		assert.match(await click(total), new RegExp(`Finished reviews\\s+${count}[\\s\\S]*#${count} .*5s`));
 		statusBar.configure(ctx, { bottomBar: { short: true, total: false } });
-		const short = { clean: "✔", changes_required: "⚠ 1", incomplete: "Incomplete", failed: status === "failed" ? "✖" : "✖ Cancelled" };
-		assert.equal(frame().at(-1)!.trim(), `Cache 92% \uf4af  ${short[outcome]} · ×${count} Tasks 2`);
+		const short = { clean: "", changes_required: " · ⚠ 1", incomplete: " · Incomplete", failed: status === "failed" ? "" : " · Cancelled" };
+		assert.equal(frame().at(-1)!.trim(), `Cache 92% \uf4af  ×${count}${short[outcome]} Tasks 2`);
+		assertColor(fg, `×${count}`);
+		if (outcome === "clean" || status === "failed") {
+			const bottomBar = { short: true, total: false, runs: false };
+			statusBar.configure(ctx, { bottomBar });
+			assert.equal(frame().at(-1)!.trim(), "Cache 92% \uf4af  Tasks 2");
+			assertColor(fg, "\uf4af ");
+			statusBar.configure(ctx, { statusIcon: false, bottomBar });
+			assert.equal(frame().at(-1)!.trim(), "Cache 92% [review] Tasks 2");
+			assertColor(fg, "[review]");
+		}
 		statusBar.configure(ctx, {});
 	}
 	const r: Result = { status: "completed", outcome: "clean", round: 1, scope: "full", model: "test", head: "1234", base: "0123",
@@ -156,7 +177,10 @@ test("Pi fullscreen routes clicks on the shared bottom row to the review only", 
 	statusBar.restore(ctx, prior, {});
 	statusBar.start(ctx, cwd)({ ...r, round: 13 }, 7000);
 	statusBar.configure(ctx, { bottomBar: { short: true } });
-	const shortTime = frame().at(-1)!.indexOf("1:07") + 1;
+	const shortFooter = frame().at(-1)!;
+	assert.equal(shortFooter.trim(), "Cache 92% \uf4af  1:07 · ×13 Tasks 2");
+	assertColor("success", "1:07");
+	const shortTime = shortFooter.indexOf("1:07") + 1;
 	assert.match(await click(shortTime), /Finished reviews\s+13\s+↕/);
 	const first = frame().findIndex(line => line.includes("#1 "));
 	assert.ok(first > 0);
