@@ -33,7 +33,7 @@ export class ReviewStatus {
 	// Manual /review uses a separate placeholder until Git setup provides a round.
 	starting(line: string) {
 		const bar = this.settings.bottomBar;
-		if (bar?.elapsed !== false) return line;
+		if (bar?.elapsed !== false) return line.replace(" · ", " ");
 		return bar.round === false && bar.findings === false ? undefined : "Starting review";
 	}
 
@@ -66,7 +66,7 @@ export class ReviewStatus {
 		const { result } = this.current;
 		this.text = statusLine(ctx.ui.theme, this.settings, result.status === "running" ? result : {
 			status: result.status, outcome: result.outcome, count: result.findings.length, runs: this.finished.length, total: this.total,
-		}, ctx.mode !== "tui" ? undefined : color => (this.icons ??= footerIcons(ctx.ui)).render(ctx.ui.theme, color));
+		}, ctx.mode !== "tui" ? undefined : () => (this.icons ??= footerIcons(ctx.ui)).render(ctx.ui.theme));
 		ctx.ui.setStatus("pi-review", this.text || undefined);
 		if (this.text && !this.mounted) this.mount(ctx);
 	}

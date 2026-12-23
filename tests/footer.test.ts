@@ -52,8 +52,9 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 		await setImmediate();
 		return frame().join("\n");
 	};
+	assert.equal(statusBar.starting("Starting review · 1s elapsed"), "Starting review 1s elapsed");
 	const bottom = frame().at(-1)!.trim();
-	assert.equal(bottom, "Cache 92% \uf4af  5s · Round 1 · 0 findings Tasks 2");
+	assert.equal(bottom, "Cache 92% \uf4af  5s Round 1 Tasks 2");
 	// pi-child dispatches its own timer clicks only with the built-in footer.
 	const dock = screen!.children.at(-1);
 	assert.ok(dock instanceof Container && dock.children[0] instanceof FooterComponent);
@@ -75,7 +76,7 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	update({ ...progress, elapsed: "6s", toolCalls: 8 });
 	assert.match(reviewText(), /8 tool calls/);
 	assert.match(reviewText(), /\b6s\b/);
-	assert.doesNotMatch(await click(bottom.indexOf("findings") + 1), /Running reviews/);
+	assert.doesNotMatch(await click(bottom.indexOf("Round") + 1), /Running reviews/);
 	update(progress);
 	frame();
 	assert.match(await click(timer), /Running reviews/);
@@ -118,7 +119,7 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	const row = frame().findIndex(line => line.includes("Short format"));
 	assert.ok(row >= 0, frame().join("\n"));
 	assert.match(await click(6, row + 1), /Short format\s+On/);
-	assert.equal(frame().at(-1)!.trim(), "Cache 92% \uf4af  5s · R1 · ⚠ 0 Tasks 2");
+	assert.equal(frame().at(-1)!.trim(), "Cache 92% \uf4af  5s R1 Tasks 2");
 	assert.equal(readSettings(path).bottomBar?.short, true);
 	for (let i = 0; i < 3; i++) {
 		await press("\x1b[B");
@@ -131,20 +132,24 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	await press("\x1b");
 	await menu;
 	assert.doesNotMatch(await click(11), /7 tool calls/);
+	statusBar.configure(ctx, { bottomBar: { short: true, elapsed: false, round: false } });
+	assert.equal(frame().at(-1)!.trim(), "Cache 92% Tasks 2");
+	update({ ...progress, count: 1 });
+	assert.equal(frame().at(-1)!.trim(), "Cache 92% \uf4af  ⚠ 1 Tasks 2");
+	update(progress);
 	statusBar.configure(ctx, { bottomBar: { short: true, elapsed: false } });
 	assert.equal(statusBar.starting("Starting review · 1s elapsed"), "Starting review");
-	assert.equal(frame().at(-1)!.trim(), "Cache 92% \uf4af  R1 · ⚠ 0 Tasks 2");
+	assert.equal(frame().at(-1)!.trim(), "Cache 92% \uf4af  R1 Tasks 2");
 	assert.match(await click(11), /7 tool calls/);
 	await press("\x1b");
 	statusBar.configure(ctx, {});
-	const assertColor = (fg: "accent" | "success" | "warning" | "error" | "muted", text: string, times = 1) => {
+	const assertColor = (fg: "accent" | "success" | "warning" | "error" | "muted", text: string) => {
 		const styled = ctx.ui.theme.fg(fg, text);
-		assert.equal(screen!.getScreenLines().at(-1)!.split(styled).length - 1, times, `${JSON.stringify(text)} should be ${fg}`);
+		assert.equal(screen!.getScreenLines().at(-1)!.split(styled).length - 1, 1, `${JSON.stringify(text)} should be ${fg}`);
 	};
 	assert.equal(frame().at(-1)!.trim(), bottom);
 	assertColor("accent", "\uf4af ");
 	assertColor("accent", "5s");
-	assertColor("muted", " · ", 2);
 	assert.match(await click(timer), /Running reviews/);
 	let count = 0;
 	for (const [status, outcome, fg, label] of [
@@ -165,11 +170,10 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 		const time = `${count * 5}s`;
 		const runs = `${count} run${count === 1 ? "" : "s"}`;
 		const finished = frame();
-		assert.equal(finished.at(-1)!.trim(), `Cache 92% \uf4af  ${time} · ${runs} · ${label} Tasks 2`);
+		assert.equal(finished.at(-1)!.trim(), `Cache 92% \uf4af  ${time} ${runs} ${label} Tasks 2`);
 		assertColor(fg, "\uf4af ");
 		assertColor(fg, time);
 		assertColor(fg, runs);
-		assertColor("muted", " · ", 2);
 		assert.doesNotMatch(reviewText(), /Running reviews\s+[1-9]/);
 		const list = reviewText().split(/Finished reviews\s+\d+\b/)[1] ?? "";
 		assert.match(reviewText(), new RegExp(`Finished reviews\\s+${count}\\b`));
@@ -177,7 +181,7 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 		assert.match(list, /\b5s\b/);
 		assert.match(list, /\bfinished-model\b/);
 		statusBar.configure(ctx, { bottomBar: { short: true, total: false } });
-		const short = { clean: "", changes_required: " · ⚠ 1", incomplete: " · Incomplete", failed: status === "failed" ? "" : " · Cancelled" };
+		const short = { clean: "", changes_required: " ⚠ 1", incomplete: " Incomplete", failed: status === "failed" ? "" : " Cancelled" };
 		assert.equal(frame().at(-1)!.trim(), `Cache 92% \uf4af  ×${count}${short[outcome]} Tasks 2`);
 		assertColor(fg, `×${count}`);
 		assert.match(reviewText(), /Finished reviews/);
@@ -217,7 +221,7 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	statusBar.start(ctx, cwd)({ ...r, round: 13 }, 7000);
 	statusBar.configure(ctx, { bottomBar: { short: true } });
 	const shortFooter = frame().at(-1)!;
-	assert.equal(shortFooter.trim(), "Cache 92% \uf4af  1:07 · ×13 Tasks 2");
+	assert.equal(shortFooter.trim(), "Cache 92% \uf4af  1:07 ×13 Tasks 2");
 	assertColor("success", "1:07");
 	const shortTime = shortFooter.indexOf("1:07") + 1;
 	assert.match(await click(shortTime), /Finished reviews\s+13\b/);

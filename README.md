@@ -63,7 +63,7 @@ Reviewer `codemode` runs JavaScript in a fresh QuickJS sandbox to batch and filt
 
 ### Review status
 
-Once a review starts in Pi’s terminal, its status appears alongside other extensions on the bottom line of Pi’s footer. Both the tool and `/review` show elapsed time, the current round and finding count here. When the review finishes, the row shows total recorded review time, number of attempts and latest result. The finished count and time include all tool and manual reviews across tasks and worktrees in this Pi session. Pi Review saves each attempt’s duration, worktree and result in the session, outside model context. Totals survive reload and resume, but start fresh in a new or forked session. Pi writes a new session to disk only after the conversation starts. For tool reviews, round numbers in the footer, cards and recap count attempts in the current task separately per worktree. Retries and base changes advance the displayed round. After Pi settles, the next task starts at Round 1. Manual `/review` commands still use the worktree’s review cycle. A running review takes priority over a finished one.
+Once a review starts in Pi’s terminal, its status appears alongside other extensions on the bottom line of Pi’s footer. Both the tool and `/review` show elapsed time and the current round here. The finding count appears only when it’s greater than zero. When the review finishes, the row shows total recorded review time, number of attempts and latest result. The finished count and time include all tool and manual reviews across tasks and worktrees in this Pi session. Pi Review saves each attempt’s duration, worktree and result in the session, outside model context. Totals survive reload and resume, but start fresh in a new or forked session. Pi writes a new session to disk only after the conversation starts. For tool reviews, round numbers in the footer, cards and recap count attempts in the current task separately per worktree. Retries and base changes advance the displayed round. After Pi settles, the next task starts at Round 1. Manual `/review` commands still use the worktree’s review cycle. A running review takes priority over a finished one.
 
 In fullscreen mode with Pi’s built-in footer, click anywhere on the review status to toggle a panel above the editor. It stays open as reviews start and finish. Live progress appears above this session’s finished runs, newest first. Each run shows its worktree, timing, commit, model and findings without a separate expand step. Scroll with the mouse wheel; click the status again or press Esc to close. Custom footers handle their own clicks. For full evidence or without mouse support, use `/pi-review` → **Review summary** in the reviewed worktree for the latest saved attempt.
 
@@ -71,8 +71,8 @@ Open **/pi-review → Bottom bar** to choose the fields. Use ↑/↓ and Space o
 
 | Phase | Fields | Full (default) | Short format |
 | --- | --- | --- | --- |
-| During review | Elapsed time, round, finding count | `45s · Round 2 · 3 findings` | `45s · R2 · ⚠ 3` |
-| After review | Total time, run count, result | `2m 15s · 3 runs · Clean` | `2:15 · ×3` |
+| During review | Elapsed time, round, finding count | `45s Round 2 3 findings` | `45s R2 ⚠ 3` |
+| After review | Total time, run count, result | `2m 15s 3 runs Clean` | `2:15 ×3` |
 
 **Short format** uses the status colour alone for clean and failed reviews. If only Result is enabled, the coloured review indicator stays visible. A completed review with findings shows the count as its result. Even in full format, Pi’s built-in footer shortens `Round 2` to `R2` when the shared line would overflow.
 

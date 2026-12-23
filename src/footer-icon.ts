@@ -25,13 +25,13 @@ function directKitty() {
 		!TMUX && !STY && !ZELLIJ && getCapabilities().images === "kitty";
 }
 
-// Upload each virtual placement separately, without moving the cursor. Only
+// Upload the virtual placement without moving the cursor. Only
 // text belongs in setStatus: Pi treats image lines as opaque to overlays and
 // redraws the entire alternate screen whenever an image line changes.
 export function footerIcons(ui: Pick<ExtensionUIContext, "setWidget">,
 	terminal: { isTTY?: boolean; write(text: string): void } = process.stdout) {
-	const firstId = randomInt(65536, 0x1000000 - 1);
-	const cache = new Map<string, { id: number; tint: string; text: string; data: string }>();
+	const id = randomInt(65536, 0x1000000);
+	let cached: { tint: string; text: string; data: string } | undefined;
 	const widget = "pi-review-icon-screen";
 
 	// Kitty stores graphics separately on the normal and alternate screens.
@@ -44,7 +44,7 @@ export function footerIcons(ui: Pick<ExtensionUIContext, "setWidget">,
 				render() {
 					if (mode !== tui.mode) {
 						mode = tui.mode;
-						for (const { data } of cache.values()) terminal.write(data);
+						if (cached) terminal.write(cached.data);
 					}
 					return [];
 				},
@@ -52,31 +52,30 @@ export function footerIcons(ui: Pick<ExtensionUIContext, "setWidget">,
 		}, { placement: "belowEditor" });
 	}
 
-	function render(theme: ExtensionUIContext["theme"], color: "warning" | "muted") {
+	function render(theme: ExtensionUIContext["theme"]) {
 		if (!terminal.isTTY || !directKitty()) return undefined;
 
-		const tint = theme.getFgAnsi?.(color);
+		const tint = theme.getFgAnsi?.("warning");
 		const match = tint?.match(/38;2;(\d+);(\d+);(\d+)m/);
 		if (!match) return undefined;
 		// Reusing an ID recolours earlier placements, including printed statuses.
-		const cached = cache.get(color);
 		if (cached?.tint === tint) return cached.text;
 
-		const id = cached?.id ?? firstId + cache.size;
 		const data = upload(id, match.slice(1).map(Number));
-		if (!cache.size) watchScreen();
+		if (!cached) watchScreen();
 		terminal.write(data);
 		// Kitty reads the 24-bit image ID from the placeholder's foreground color.
 		const idColor = `\x1b[38;2;${id >> 16};${(id >> 8) & 255};${id & 255}m`;
 		const text = idColor + "\u{10eeee}".repeat(2) + "\x1b[39m";
-		cache.set(color, { id, tint, text, data });
+		cached = { tint, text, data };
 		return text;
 	}
 
 	function clear() {
-		if (cache.size) ui.setWidget(widget, undefined);
-		for (const { id } of cache.values()) terminal.write(deleteKittyImage(id));
-		cache.clear();
+		if (!cached) return;
+		ui.setWidget(widget, undefined);
+		terminal.write(deleteKittyImage(id));
+		cached = undefined;
 	}
 	return { render, clear };
 }
