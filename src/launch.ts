@@ -12,14 +12,18 @@ export async function launchOptions(events: EventBus, model: string, cwd: string
 	signal.throwIfAborted();
 	// pi-context replies synchronously with a promise. No listener or no
 	// matching preset means standalone; a rejected plan must never downgrade.
-	let request: Promise<Preset | undefined> | undefined;
 	const role = "pi-review";
-	events?.emit("pi-context:launch-v1", { role, model, cwd, providerExtensions,
-		reply(plan: Promise<Preset | undefined>) { request = plan; } });
 	const env = { ...process.env };
-	const deadline = request ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : signal;
-	const preset = request && await Promise.race([request, aborted(deadline, env)]);
-	deadline.throwIfAborted();
+	const deadline = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
+	async function lookup(mappings?: string[]) {
+		let request: Promise<Preset | undefined> | undefined;
+		events?.emit("pi-context:launch-v1", { role, model, cwd, providerExtensions: mappings,
+			reply(plan: Promise<Preset | undefined>) { request = plan; } });
+		if (!request) return;
+		const plan = await Promise.race([request, aborted(deadline, env)]);
+		deadline.throwIfAborted();
+		return plan;
+	}
 	// Never let a parent role, preset or session directory identify this review.
 	for (const key of Object.keys(env)) {
 		if (/^PI_(?:CHILD_|.*_(?:ROLE|FINGERPRINT)$|REVIEW_WORKER|REVIEW_WRAPPER_ACTIVE$|DELEGATE_CHILD$|SUBAGENT_DEPTH$)/i.test(key)
@@ -27,12 +31,23 @@ export async function launchOptions(events: EventBus, model: string, cwd: string
 	}
 	env.PI_CODING_AGENT_DIR = resolve(getAgentDir());
 	if (process.env.PI_PACKAGE_DIR) env.PI_PACKAGE_DIR = resolve(getPackageDir());
+	const preset = await lookup();
 	if (preset === undefined) return { args: ["--no-extensions"], env };
 	if (typeof preset?.fingerprint !== "string" || !preset.fingerprint) throw new Error("Missing pi-context preset fingerprint.");
+	// pi-context rejects provider mappings on Default. Ask it to authorize
+	// missing paths only for a filtered preset, never enable paths ourselves.
 	env.PI_CONTEXT_ROLE = role;
 	env.PI_CONTEXT_FINGERPRINT = preset.fingerprint;
-	const args = preset.extensions ? ["--no-extensions", ...preset.extensions.flatMap(path => ["-e", path])] : [];
-	return { args, env };
+	if (!preset.extensions) return { args: [], env };
+	let extensions = preset.extensions;
+	const prefix = model.split("/")[0] + "=";
+	const missing = providerExtensions?.filter(entry => entry.startsWith(prefix) && !extensions.includes(entry.slice(prefix.length)));
+	if (missing?.length) {
+		const filtered = await lookup(missing);
+		if (!filtered?.extensions || filtered.fingerprint !== preset.fingerprint) throw new Error("pi-context preset changed during launch.");
+		extensions = filtered.extensions;
+	}
+	return { args: ["--no-extensions", ...extensions.flatMap(path => ["-e", path])], env };
 }
 
 // Kill the worker's POSIX process group if a descendant keeps its pipes open.

@@ -26,17 +26,36 @@ test("a filtered preset supplies the only extension paths and uses the exact rol
 	const events = createEventBus();
 	const path = resolve("provider.ts");
 	const { providerExtensions } = parseSettings(JSON.stringify({ providerExtensions: [`fixture=${path}`] }));
-	let request;
+	const requests: unknown[] = [];
 	events.on("pi-context:launch-v1", (data: any) => {
 		const { reply, ...params } = data;
-		request = params;
-		reply(Promise.resolve({ fingerprint: "new", extensions: [path] }));
+		requests.push(params);
+		reply(Promise.resolve({ fingerprint: "new", extensions: params.providerExtensions ? [path] : [] }));
 	});
 	const { args, env } = await launchOptions(events, model, cwd, new AbortController().signal, providerExtensions);
-	assert.deepEqual(request, { role: "pi-review", model, cwd, providerExtensions });
+	const expected = { role: "pi-review", model, cwd };
+	assert.deepEqual(requests, [{ ...expected, providerExtensions: undefined }, { ...expected, providerExtensions }]);
 	assert.deepEqual(args, ["--no-extensions", "-e", path]);
 	assert.equal(env.PI_CONTEXT_ROLE, "pi-review");
 	assert.equal(env.PI_CONTEXT_FINGERPRINT, "new");
+});
+
+test("configured provider mappings do not interfere with Default or unfiltered presets", async () => {
+	for (const preset of [undefined, { fingerprint: "normal" }]) {
+		const events = createEventBus();
+		events.on("pi-context:launch-v1", (data: any) => data.reply(data.providerExtensions?.length
+			? Promise.reject(new Error("requires a provider-only preset")) : Promise.resolve(preset)));
+		const { args } = await launchOptions(events, model, cwd, new AbortController().signal, ["fixture=/unused"]);
+		assert.deepEqual(args, preset ? [] : ["--no-extensions"]);
+	}
+});
+
+test("authorizing a provider cannot silently change the selected preset", async () => {
+	const events = createEventBus();
+	events.on("pi-context:launch-v1", (data: any) => data.reply(Promise.resolve({
+		fingerprint: data.providerExtensions ? "changed" : "original", extensions: [],
+	})));
+	await assert.rejects(launchOptions(events, model, cwd, new AbortController().signal, ["fixture=/provider"]), /preset changed/);
 });
 
 test("a preset without a fingerprint cannot enable discovery", async () => {

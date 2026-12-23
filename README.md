@@ -155,7 +155,7 @@ Each attempt runs the host’s bundled `pi --print` in a fresh process. Standalo
 
 The worker must be able to load the exact model, thinking level and credentials independently. It does not inherit session-only keys or provider registrations. A missing provider extension fails the review rather than silently routing to a built-in provider with the same name.
 
-**Optional presets:** Enable [pi-context](https://github.com/kvidzibo/pi-context) in Pi’s user settings. In **/pi-context → Presets → Agent assignments**, assign a preset to **pi-review**. No launcher command or executable on PATH is needed. Before each attempt, including fallback, pi-review requests a plan through Pi’s event bus for the review worktree and model. A role assignment takes precedence over a matching model preset. Without pi-context or a matching preset, the reviewer stays standalone.
+**Optional presets:** Enable [pi-context](https://github.com/kvidzibo/pi-context) in Pi’s user settings. In **/pi-context → Presets → Agent assignments**, assign a preset to **pi-review**. No launcher command or executable on PATH is needed. Remove `launchArgsCommand` from `review.json` if you tried the earlier preview. Before each attempt, including fallback, pi-review requests a plan through Pi’s event bus for the review worktree and model. A role assignment takes precedence over a matching model preset. Without pi-context or a matching preset, the reviewer stays standalone.
 
 A filtered preset loads only its selected extensions alongside the reviewer. Other presets allow Pi’s normal extension discovery. Use trusted extensions only. If the plan fails or the worker cannot verify the same preset before the first model request, the review stops.
 
