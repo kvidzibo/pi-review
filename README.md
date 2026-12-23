@@ -157,6 +157,10 @@ The worker must be able to load the exact model, thinking level and credentials 
 
 **Optional presets:** With [Pi Context](https://github.com/kvidzibo/pi-context) 0.28.0+ enabled, open **/pi-review → Pi Context** and choose a preset such as **Bundled · Reviewer**. The row is hidden when the picker is unavailable. Pi Context saves the same assignment as **/pi-context → Presets → Agent assignments → pi-review**, not a copy in `review.json`. **Default** removes the reviewer override and follows the model assignment, if any.
 
+**Custom review checks:** With Pi Context 0.29.0+, explicitly assigning **Bundled · Reviewer** replaces the built-in review checks. In Pi Context, **Customize** the preset, toggle checks under **Instructions → Reviewer** and assign the copy to `pi-review`. Pi-review still supplies the read-only and safety rules, pinned diff coverage, severity definitions, reporting and completion protocol.
+
+Pi Context sends `reviewMethodology: "replace"` only for an explicitly assigned provider-only preset with replacement enabled and active Reviewer checks. Older Pi Context versions, generic presets, model-only assignments and copies with every Reviewer check off or excluded keep pi-review’s defaults alongside any preset instructions.
+
 Each attempt, including fallback, resolves the preset for its model and worktree. Without Pi Context or a matching preset, the reviewer stays standalone. No launcher command is needed. Remove `launchArgsCommand` from `review.json` if you tried the earlier preview.
 
 A filtered preset loads only its selected extensions alongside the reviewer. Other presets allow Pi’s normal extension discovery. Use trusted extensions only. If the plan fails or the worker cannot verify the same preset before the first model request, the review stops.

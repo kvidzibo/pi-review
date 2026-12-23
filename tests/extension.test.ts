@@ -468,7 +468,7 @@ function featureRepo(t: TestContext) {
 	return { cwd, git };
 }
 
-type LaunchPlan = { fingerprint: string; extensions?: string[] } | undefined;
+type LaunchPlan = { fingerprint: string; extensions?: string[]; reviewMethodology?: "replace" } | undefined;
 type LaunchRequest = { role: string; model: string; cwd: string; reply(plan: Promise<LaunchPlan>): void };
 
 function onLaunch(events: ReturnType<typeof createEventBus>, plan: (request: LaunchRequest) => Promise<LaunchPlan>) {
@@ -522,6 +522,17 @@ async function fallbackReview(t: TestContext, backupReasoning = false) {
 		model, headers, requested, chatUsage };
 }
 
+function checkReviewPrompt(request: RequestBody, useDefaults: boolean) {
+	const prompt = JSON.stringify(request.messages.filter(m => m.role === "system"));
+	for (const rule of ["No tests, edits", "call git diff", "log_an_issue", "finish_review", "skippedDiffReason", "Use critical"]) {
+		assert.ok(prompt.includes(rule), rule);
+	}
+	for (const rule of ["Assess the entire review range", "Inspect relevant callers", "decisive evidence",
+		"format-aware decoding", "Inspect generated artifacts"]) {
+		assert.equal(prompt.includes(rule), useDefaults, rule);
+	}
+}
+
 test("review isolates defaults, suppresses compaction and exits despite an explicit preset's live handle", { timeout: 25_000 }, async t => {
 	const { cwd, answers, requests, run, events, ctx, diff, finish } = await fallbackReview(t);
 	writeFileSync(join(cwd, "AGENTS.md"), "not-for-review");
@@ -536,15 +547,19 @@ test("review isolates defaults, suppresses compaction and exits despite an expli
 	}`);
 	writeFileSync(join(cwd, "settings.json"), JSON.stringify({ extensions: [preset],
 		compaction: { enabled: true, reserveTokens: ctx.model.contextWindow - 1, keepRecentTokens: 1 } }));
-	for (const mode of ["standalone", "default", "preset"]) {
-		const enabled = mode === "preset";
-		const off = mode === "standalone" ? undefined : onLaunch(events, async () => enabled ? { fingerprint: "preset" } : undefined);
+	for (const mode of ["standalone", "default", "preset", "replace"]) {
+		const enabled = mode === "preset" || mode === "replace";
+		const off = mode === "standalone" ? undefined : onLaunch(events, async () => {
+			if (mode === "replace") return { fingerprint: "preset", extensions: [preset], reviewMethodology: "replace" };
+			return enabled ? { fingerprint: "preset" } : undefined;
+		});
 		answers.push(diff, finish);
 		const { details } = await run();
 		off?.();
 		assert.equal(details.outcome, "clean", details.summary);
 		assert.equal(requests.length, 2);
 		for (const request of requests.splice(0)) {
+			checkReviewPrompt(request, mode !== "replace");
 			assert.doesNotMatch(JSON.stringify(request), /not-for-review/);
 			assert.equal(JSON.stringify(request).includes("Role: pi-review"), enabled);
 			assert.equal(JSON.stringify(request.tools).includes("preset description"), enabled);
@@ -708,7 +723,12 @@ test("promoting a Sonnet fallback preserves retries and uses Opus for the fresh 
 test("quota fallback starts fresh against the same commits, records both sessions and skips exhausted primaries", async t => {
 	const { cwd, git, events, answers, requests, accounted, run, updates, diff, finish, tool, ctx, command, notices } = await fallbackReview(t);
 	const launches: string[] = [];
-	onLaunch(events, async ({ model }) => { launches.push(model); return undefined; });
+	const preset = join(cwd, "primary-preset.ts");
+	writeFileSync(preset, `export default function(pi) { ${verifyPreset} }`);
+	onLaunch(events, async ({ model }) => {
+		launches.push(model);
+		return model === "one/main" ? { fingerprint: "primary", extensions: [preset], reviewMethodology: "replace" } : undefined;
+	});
 	const head = git("rev-parse", "HEAD").toString().trim();
 	answers.push([...diff, call("log_an_issue", { title: "Interrupted", severity: "high", evidence: "Observed" })],
 		() => {
@@ -729,6 +749,8 @@ test("quota fallback starts fresh against the same commits, records both session
 	assert.equal(Value.Check(tool.outputSchema, r), true);
 	assert.deepEqual(accounted, ["one", "one", "two", "two", "two"]);
 	assert.deepEqual(requests.map(a => a.reasoning_effort), ["high", "high", undefined, undefined, undefined]);
+	checkReviewPrompt(requests[0], false);
+	checkReviewPrompt(requests[2], true);
 	assert.deepEqual(requests[2].messages.filter(m => m.role === "user"), requests[0].messages.filter(m => m.role === "user"));
 	assert.match(JSON.stringify(requests[3].messages.at(-1)), /Missing complete git diff/);
 	const runs = history(join(cwd, ".git/pi-review"));
