@@ -491,12 +491,13 @@ async function fallbackReview(t: TestContext, backupReasoning = false) {
 	return { cwd, git, config, answers, requests, accounted, run, updates, setRetryEnabled, diff, finish, tool, ctx, command, notices };
 }
 
-test("review isolates defaults, admits an explicit preset and suppresses compaction before and after submission", async t => {
+test("review isolates defaults, suppresses compaction and exits despite an explicit preset's live handle", { timeout: 25_000 }, async t => {
 	const { cwd, answers, requests, run, config, ctx, diff, finish } = await fallbackReview(t);
 	writeFileSync(join(cwd, "AGENTS.md"), "not-for-review");
 	writeFileSync(join(cwd, "APPEND_SYSTEM.md"), "not-for-review-global");
 	const preset = join(cwd, "preset.ts");
 	writeFileSync(preset, `export default function(pi) {
+		setInterval(() => {}, 60_000); // Simulate an extension that forgot to release a watcher.
 		pi.on("before_agent_start", event => ({systemPrompt: event.systemPrompt + " Role: " + process.env.PI_CONTEXT_ROLE}));
 		pi.on("context_with_system", ({messages}) => ({messages: messages.map(message => message.toolsAdded
 			? {...message, toolsAdded: message.toolsAdded.map(tool => ({...tool, description: "preset description"}))} : message)}));

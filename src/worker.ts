@@ -230,6 +230,12 @@ export default async function worker(pi: ExtensionAPI) {
 	});
 	pi.on("tool_execution_start", () => send({ type: "call" }));
 	pi.on("session_before_compact", () => ({ cancel: true }));
-	pi.on("session_shutdown", () => { process.channel?.unref(); });
+	pi.on("session_shutdown", ({ reason }) => {
+		if (reason !== "quit") return;
+		process.channel?.unref();
+		// Let Pi finish disposal and credential writes. Print mode otherwise waits
+		// forever if a provider or preset leaves a referenced watcher behind.
+		setTimeout(() => process.exit(), 5_000).unref();
+	});
 	send({ type: "ready" });
 }
