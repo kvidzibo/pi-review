@@ -2,10 +2,8 @@ import type { ChildProcess } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { aborted, isDeepStrictEqual } from "node:util";
-import { getAgentDir, getPackageDir, type EventBus, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, getPackageDir, type EventBus } from "@earendil-works/pi-coding-agent";
 import { modelName, type ModelRef } from "./models.ts";
-
-const role = "pi-review";
 
 // Pi Context replies synchronously with a promise. No reply means the
 // integration is absent, whereas a rejected promise must not be ignored.
@@ -19,17 +17,12 @@ export function contextRequest<T>(events: EventBus | undefined, channel: string,
 	return replies.at(0);
 }
 
-export function legacyAssignment(events: EventBus | undefined, ctx?: ExtensionContext, edit = false) {
-	return contextRequest<string>(events, "pi-context:assignment-v1", { role, edit, ...(ctx && { ctx }) });
-}
-
 interface Preset {
 	launchExtensions?: "providers";
 	tags?: string[];
 	ruleIds?: string[];
 	fingerprint: string;
 	extensions?: string[];
-	reviewMethodology?: "replace";
 }
 
 // Pi discovery can return a symlink while a mapping names its target.
@@ -37,7 +30,7 @@ function real(path: string) {
 	try { return realpathSync(path); } catch { return path; }
 }
 
-export async function launchOptions(events: EventBus, model: ModelRef, cwd: string, signal: AbortSignal, providerExtensions?: string[], contextPreset?: string) {
+export async function launchOptions(events: EventBus, model: ModelRef, cwd: string, signal: AbortSignal, providerExtensions?: string[], name = "Default") {
 	signal.throwIfAborted();
 	const env = { ...process.env };
 	const deadline = AbortSignal.any([signal, AbortSignal.timeout(15_000)]);
@@ -47,17 +40,10 @@ export async function launchOptions(events: EventBus, model: ModelRef, cwd: stri
 		deadline.throwIfAborted();
 		return result;
 	}
-	const name = contextPreset ?? await wait(legacyAssignment(events)) ?? "Default";
 	const named = name !== "Default";
-	const params = { model: modelName(model), cwd };
-	const launch = (legacy: boolean, providerExtensions?: string[]) => contextRequest<Preset | undefined>(events,
-		legacy ? "pi-context:launch-v1" : "pi-context:launch-v2",
-		{ ...(legacy ? { role } : { preset: name }), ...params, providerExtensions });
-	const request = launch(false);
-	// Only an unanswered event means v2 is absent. Never retry an explicit
-	// selection through a role, even when the selection is Default.
-	const legacy = !request && contextPreset === undefined;
-	const preset = await wait(legacy ? launch(true) : request);
+	const launch = (providerExtensions?: string[]) => contextRequest<Preset | undefined>(events, "pi-context:launch-v2",
+		{ preset: name, model: modelName(model), cwd, providerExtensions });
+	const preset = await wait(launch());
 	if (named && preset === undefined) throw new Error(`Cannot load pi-context preset "${name}". Check the name and enable Pi Context 0.36.0+.`);
 	// Never let a parent role, preset or session directory identify this review.
 	for (const key of Object.keys(env)) {
@@ -68,14 +54,12 @@ export async function launchOptions(events: EventBus, model: ModelRef, cwd: stri
 	if (process.env.PI_PACKAGE_DIR) env.PI_PACKAGE_DIR = resolve(getPackageDir());
 	if (preset === undefined) return { args: ["--no-extensions"], env, replaceMethodology: false };
 	if (typeof preset?.fingerprint !== "string" || !preset.fingerprint) throw new Error("Missing pi-context preset fingerprint.");
-	const replaceMethodology = legacy ? preset.reviewMethodology === "replace"
-		: named && preset.launchExtensions === "providers" && Array.isArray(preset.extensions)
-			&& Array.isArray(preset.tags) && preset.tags.includes("replace-review-methodology")
-			&& Array.isArray(preset.ruleIds) && preset.ruleIds.some(id => id.startsWith("reviewer/"));
+	const replaceMethodology = named && preset.launchExtensions === "providers" && Array.isArray(preset.extensions)
+		&& Array.isArray(preset.tags) && preset.tags.includes("replace-review-methodology")
+		&& Array.isArray(preset.ruleIds) && preset.ruleIds.some(id => id.startsWith("reviewer/"));
 	// pi-context rejects provider mappings on Default. Ask it to authorize
 	// missing paths only for a filtered preset, never enable paths ourselves.
-	if (legacy) env.PI_CONTEXT_ROLE = role;
-	else env.PI_CONTEXT_PRESET = name;
+	env.PI_CONTEXT_PRESET = name;
 	env.PI_CONTEXT_FINGERPRINT = preset.fingerprint;
 	if (!preset.extensions) return { args: [], env, replaceMethodology };
 	let extensions = preset.extensions;
@@ -83,8 +67,8 @@ export async function launchOptions(events: EventBus, model: ModelRef, cwd: stri
 	const loaded = providerExtensions?.length ? extensions.map(real) : [];
 	const missing = providerExtensions?.filter(entry => entry.startsWith(prefix) && !loaded.includes(real(entry.slice(prefix.length))));
 	if (missing?.length) {
-		const filtered = await wait(launch(legacy, missing));
-		if (!filtered?.extensions || filtered.fingerprint !== preset.fingerprint || filtered.reviewMethodology !== preset.reviewMethodology
+		const filtered = await wait(launch(missing));
+		if (!filtered?.extensions || filtered.fingerprint !== preset.fingerprint
 			|| filtered.launchExtensions !== preset.launchExtensions || !isDeepStrictEqual(filtered.tags, preset.tags)
 			|| !isDeepStrictEqual(filtered.ruleIds, preset.ruleIds)) {
 			throw new Error("pi-context preset changed during launch.");

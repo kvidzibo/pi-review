@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Choose a Pi Context 0.36.0+ reviewer preset by name in `/pi-review`. Save the choice in `review.json` and honor legacy assignments until you choose a preset or Default.
+- **Breaking:** Update Pi Context to 0.36.0 or later and its consumers together. Old reviewer assignments are ignored. Before reviewing, manually reselect your saved local preset in `/pi-review → Pi Context`. Without a selection, Default follows the model or runs standalone.
 
 - Stop the review worker at the correction and turn limits without sending an extra provider request.
 
@@ -24,9 +24,9 @@
 
 - Share fresh Claude Bridge usage readings across Pi sessions so the first review in a new session can switch to the quota-saving model.
 
-- Let explicitly assigned **Bundled · Reviewer** presets in Pi Context 0.29.0+ replace the default review checks while retaining pi-review’s safety, inspection and reporting protocol.
+- Allow named provider-only presets with the replacement tag and an active reviewer rule to replace the default checks while retaining Pi Review’s safety, inspection and reporting protocol.
 
-- Run each review in a separate Pi process with its own provider, tools and transcript. With Pi Context 0.28.0+, choose a reviewer preset from `/pi-review → Pi Context` without a launcher command. Provider extensions must be enabled in the worker.
+- Run each review in a separate Pi process with its own provider, tools and transcript. Provider extensions must be enabled in the worker.
 
 - Hide zero finding counts in the review footer and separate fields with spaces instead of dots.
 

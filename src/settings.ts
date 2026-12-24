@@ -8,7 +8,7 @@ import { bottomBarLabel, editBottomBar } from "./bottom-bar.ts";
 import { reviewCard } from "./card.ts";
 import { worktree } from "./git.ts";
 import { atomic, history, plain, reportPath } from "./history.ts";
-import { contextRequest, legacyAssignment } from "./launch.ts";
+import { contextRequest } from "./launch.ts";
 import { modelKey, modelName, parsePin, sameModel } from "./models.ts";
 import { settingsMenu, type MenuChoice, type MenuItem } from "./settings-menu.ts";
 import { defaults, settingsSchema, summaryModes, thinkingLevels, type Settings } from "./schema.ts";
@@ -267,12 +267,7 @@ async function change(ctx: ExtensionContext, key: string, settings: Settings, ra
 
 export async function openSettings(ctx: ExtensionContext, path: string, onSave?: (settings: Settings) => void, events?: EventBus) {
 	const report = (error: unknown) => ctx.ui.notify(plain(error instanceof Error ? error.message : String(error)), "error");
-	let names: string[] | undefined, legacy: string | undefined, checkedLegacy = false;
-	async function assignment(edit: boolean) {
-		checkedLegacy = true;
-		try { legacy = await legacyAssignment(events, ctx, edit); }
-		catch (error) { report(error); }
-	}
+	let names: string[] | undefined;
 	try {
 		let previous: MenuChoice | undefined, saved: string | undefined;
 		for (;;) {
@@ -287,11 +282,8 @@ export async function openSettings(ctx: ExtensionContext, path: string, onSave?:
 				try { names = await contextRequest<string[]>(events, "pi-context:presets-v1", {}); }
 				catch (error) { report(error); names = []; }
 			}
-			const local = menuSettings?.contextPreset;
-			if (menuSettings && local === undefined && !checkedLegacy) await assignment(false);
-			const current = local ?? legacy ?? "Default";
-			const canPick = names ? names.length > 0 : local === undefined && legacy !== undefined;
-			previous = menuSettings ? await settingsMenu(ctx, menuItems(ctx, menuSettings, canPick ? current : undefined), previous, saved) : { id: "json", query: "" };
+			const current = menuSettings?.contextPreset ?? "Default";
+			previous = menuSettings ? await settingsMenu(ctx, menuItems(ctx, menuSettings, names?.length ? current : undefined), previous, saved) : { id: "json", query: "" };
 			if (!previous) return;
 			const key = previous.id;
 			saved = undefined;
@@ -300,13 +292,10 @@ export async function openSettings(ctx: ExtensionContext, path: string, onSave?:
 				snapshot = saveSettings(path, snapshot, next);
 				onSave?.(next);
 			};
-			if (key === "context" && settings) {
-				if (!names) await assignment(true); // Older Pi Context owns its picker.
-				else {
-					const options = names.map(value => ({ value, label: plain(value) }));
-					const contextPreset = await pickOption(ctx, options, current, "Pi Context · Reviewer preset", "Default follows the model assignment, if any.");
-					if (contextPreset !== undefined) save({ ...settings, contextPreset });
-				}
+			if (key === "context" && settings && names) {
+				const options = names.map(value => ({ value, label: plain(value) }));
+				const contextPreset = await pickOption(ctx, options, current, "Pi Context · Reviewer preset", "Default follows the model assignment, if any.");
+				if (contextPreset !== undefined) save({ ...settings, contextPreset });
 			} else if (previous.number !== undefined && settings) {
 				save({ ...settings, [key]: previous.number });
 			} else if (key === "adaptive" && settings) {
