@@ -366,6 +366,22 @@ test("fallback thinking can follow the reviewer, follow the session, or stay pin
 	assert.match(screens.at(-1)!, /two\/reviewer · reviewer \(medium\)/);
 });
 
+test("reset explains the preset change before dropping the local choice", async t => {
+	const { path, run, ui, read, errors } = setup(t);
+	writeFileSync(path, JSON.stringify({ contextPreset: "Focused" }));
+	let choice = 0;
+	ui.select = async (title, options) => {
+		assert.match(title, /Pi Context preset to Default/);
+		return options[choice];
+	};
+	await run([..."reset", enter], [esc]);
+	assert.equal(read().contextPreset, "Focused");
+	choice = 1;
+	await run([..."reset", enter], [esc]);
+	assert.deepEqual(read(), defaults);
+	assert.deepEqual(errors, []);
+});
+
 test("a missing fallback pin remains visible and reset turns it off", async t => {
 	const { path, run, ui, screens, read, errors } = setup(t, []);
 	writeFileSync(path, '{"fallbackModel":"missing/model"}');
