@@ -46,10 +46,11 @@ export class ReviewStatus {
 
 	start(ctx: ExtensionContext, cwd: string) {
 		let item: Entry;
-		return (result: Entry["result"], durationMs?: number) => {
+		return (result: Entry["result"], durationMs?: number, diffSize?: Entry["diffSize"]) => {
 			item ??= { cwd, result, attempt: result.round };
 			item.result = result;
 			item.durationMs = durationMs;
+			item.diffSize = result.status === "running" ? result.diffSize : diffSize;
 			if (result.status === "running") this.active.add(item);
 			else {
 				this.active.delete(item);

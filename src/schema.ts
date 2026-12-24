@@ -46,19 +46,21 @@ export const result = Type.Object({
 }, strict);
 export type Result = Static<typeof result>;
 
+// Absent while pending or in older sessions; null when totals are unavailable.
+const diffSize = Type.Optional(Type.Union([Type.Null(), Type.Object({
+	files: Type.Integer(), added: Type.Integer(), removed: Type.Integer(),
+}, strict)]));
+
 // Pi persists tool details separately from the model-facing review result.
 // Older sessions have no thinking level; don't infer one from current settings.
 export const cardResult = Type.Object({ ...result.properties, thinking: Type.Optional(Type.String()) }, strict);
 export type CardResult = Static<typeof cardResult>;
 export const sessionReview = Type.Object({
 	parentId: Type.String(), cwd: Type.String(), durationMs: Type.Number({ minimum: 0 }), result: cardResult,
-	attempt: Type.Optional(Type.Integer({ minimum: 1 })),
+	attempt: Type.Optional(Type.Integer({ minimum: 1 })), diffSize,
 });
 export const progress = Type.Object({
-	// Absent while pending; null if Git couldn't compute the totals.
-	diffSize: Type.Optional(Type.Union([Type.Null(), Type.Object({
-		files: Type.Integer(), added: Type.Integer(), removed: Type.Integer(),
-	}, strict)])),
+	diffSize,
 	pace: Type.Optional(Type.Object({ usage: Type.String(), saving: Type.Boolean(), reason: Type.String() }, strict)),
 	status: Type.Literal("running"), round: result.properties.round, scope: result.properties.scope,
 	head: Type.String(), model: Type.String(), fallback, thinking: Type.String(), count: Type.Integer(), toolCalls: Type.Integer(), elapsed: Type.String(),

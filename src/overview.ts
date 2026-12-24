@@ -1,13 +1,15 @@
 import type { ExtensionUIContext, Theme } from "@earendil-works/pi-coding-agent";
 import { Container, isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { duration, findingCount, findingRows, paceLine, type ReviewDisplay, toolCallCount, verdict } from "./card.ts";
+import { diffLabel, duration, findingCount, findingRows, paceLine, type ReviewDisplay, toolCallCount, verdict } from "./card.ts";
 import { plain } from "./history.ts";
+import type { Progress } from "./schema.ts";
 
 export interface Entry {
 	cwd: string;
 	result: ReviewDisplay;
 	attempt?: number;
 	durationMs?: number;
+	diffSize?: Progress["diffSize"];
 }
 
 function row(entry: Entry, theme: Theme) {
@@ -38,7 +40,7 @@ function layout(entries: readonly Entry[], live: Row[], theme: Theme, width: num
 	function render(rows: Row[]) {
 		const lines: string[] = [];
 		const wrap = (text: string) => lines.push(...wrapTextWithAnsi(text, width));
-		for (const { entry: { cwd, result: r }, id, status, time } of rows) {
+		for (const { entry: { cwd, result: r, diffSize }, id, status, time } of rows) {
 			if (lines.length) lines.push(divider);
 			const title = muted(id.padEnd(idWidth)) + "  " + status;
 			const count = r.status === "running" ? r.count : r.findings.length;
@@ -50,6 +52,13 @@ function layout(entries: readonly Entry[], live: Row[], theme: Theme, width: num
 			else {
 				wrap(title);
 				wrap([muted(time), ...stats].join("  "));
+			}
+
+			if (diffSize !== undefined) {
+				const diff = diffLabel(diffSize, theme);
+				const last = lines.length - 1;
+				if (visibleWidth(lines[last] + dot + diff) <= width) lines[last] += dot + diff;
+				else wrap(diff);
 			}
 
 			const path = theme.bold(plain(cwd));
