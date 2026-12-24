@@ -117,6 +117,13 @@ interface CardOptions { expanded: boolean; outputPad: number; key: string; cwd?:
 
 export type ReviewDisplay = CardResult | (Progress & { findings?: Result["findings"] });
 
+export function diffLabel(size: Exclude<Progress["diffSize"], undefined>, theme: Theme) {
+	if (size === null) return theme.fg("muted", "Diff size unavailable");
+	return theme.fg("muted", "Diff: ") + theme.fg("text", `${size.files.toLocaleString("en-US")} file${size.files === 1 ? "" : "s"}`)
+		+ theme.fg("toolDiffAdded", ` +${size.added.toLocaleString("en-US")}`)
+		+ theme.fg("toolDiffRemoved", ` −${size.removed.toLocaleString("en-US")}`);
+}
+
 export function paceLine(pace: NonNullable<Progress["pace"]>, theme: Theme) {
 	const usage = pace.usage ? theme.fg("text", plain(pace.usage)) + theme.fg("muted", " · ") : "";
 	return usage + theme.fg(pace.saving ? "warning" : pace.usage ? "success" : "muted", plain(pace.reason));
@@ -163,13 +170,7 @@ export function reviewCard(r: ReviewDisplay, theme: Theme, options: CardOptions)
 
 		const metadata = [muted(plain(r.head.slice(0, 10))), muted(plain(r.model))];
 		if (r.thinking) metadata.push(muted(`thinking: ${plain(r.thinking)}`));
-		if (r.status === "running" && r.diffSize !== undefined) {
-			const size = r.diffSize;
-			metadata.push(size === null ? muted("Diff size unavailable") :
-				muted("Diff: ") + theme.fg("text", `${size.files.toLocaleString("en-US")} file${size.files === 1 ? "" : "s"}`)
-				+ theme.fg("toolDiffAdded", ` +${size.added.toLocaleString("en-US")}`)
-				+ theme.fg("toolDiffRemoved", ` −${size.removed.toLocaleString("en-US")}`));
-		}
+		if (r.status === "running" && r.diffSize !== undefined) metadata.push(diffLabel(r.diffSize, theme));
 		fields(metadata, r.status !== "running" && r.outcome === "clean" ? muted("No findings") : "");
 		if (r.status === "running" && r.pace) lines.push(paceLine(r.pace, theme));
 		if (r.fallback) lines.push(theme.fg("warning", `Fallback from ${plain(r.fallback.from)}: ${plain(r.fallback.reason)}`));

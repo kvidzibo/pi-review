@@ -74,7 +74,8 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	for (const field of [/R1 +● Running\b/, /\bfull\b/, /7 tool calls/, /0 findings/,
 		/\b5s\b/, /\b1234\b/, /\btest\b/, /\bthinking:\s*off\b/]) assert.match(details, field);
 	assert.ok(details.includes(cwd));
-	update({ ...progress, elapsed: "6s", toolCalls: 8 });
+	update({ ...progress, elapsed: "6s", toolCalls: 8, diffSize: { files: 2, added: 1200, removed: 42 } });
+	assert.match(reviewText(), /Diff: 2 files \+1,200 −42/);
 	assert.match(reviewText(), /8 tool calls/);
 	assert.match(reviewText(), /\b6s\b/);
 	assert.doesNotMatch(await click(bottom.indexOf("Round") + 1), liveHeader);
@@ -167,7 +168,7 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 		}
 		finish({ status, outcome, round: count, scope: "full", model: "finished-model", head: "1234", base: "0123",
 			rereview: false, summary: "", report: "", limits: [], findings: outcome === "changes_required"
-				? [{ id: "F1", title: "Timeout", evidence: "No limit", severity: "high" }] : [] }, 5000);
+				? [{ id: "F1", title: "Timeout", evidence: "No limit", severity: "high" }] : [] }, 5000, { files: 1, added: count, removed: 0 });
 		const time = `${count * 5}s`;
 		const runs = `${count} run${count === 1 ? "" : "s"}`;
 		const finished = frame();
@@ -182,6 +183,7 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 		assert.match(list, new RegExp(`R${count}\\b`));
 		assert.match(list, /\b5s\b/);
 		assert.match(list, /\bfinished-model\b/);
+		assert.ok(list.includes(`Diff: 1 file +${count} −0`));
 		statusBar.configure(ctx, { bottomBar: { short: true, total: false } });
 		const short = { clean: "", changes_required: " ⚠ 1", incomplete: " Incomplete", failed: status === "failed" ? "" : " Cancelled" };
 		assert.equal(frame().at(-1)!.trim(), `Cache 92% \uf4af  ×${count}${short[outcome]} Tasks 2`);
@@ -236,6 +238,7 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	const newest = /\bR13\b/, oldest = /\bR1\b/;
 	const initial = reviewText();
 	assert.match(initial, newest);
+	assert.doesNotMatch(initial, /Diff/);
 	const rows = initial.split("\n");
 	for (const status of [/^ *R12 +Changes required\b/, /^ *— +✓ Clean\b/]) {
 		const index = rows.findIndex(line => status.test(line));

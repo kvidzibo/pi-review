@@ -103,7 +103,7 @@ export default function piReview(pi: ExtensionAPI) {
 		const saveAttempt = (result: CardResult, durationMs: number) => {
 			// Keep the child link and write the working session last for --continue.
 			pi.appendEntry("pi-review", { sessionId: result.sessionId, parentId: ctx.sessionManager.getSessionId(),
-				cwd: tree.cwd, durationMs, attempt, result });
+				cwd: tree.cwd, durationMs, attempt, result, ...(display && { diffSize: size ?? null }) });
 		};
 		active.set(tree.dir, { controller, checkpoint() {
 			if (!current) return;
@@ -122,8 +122,8 @@ export default function piReview(pi: ExtensionAPI) {
 			if (ctx.mode !== "tui") return update(`${line} · ${target}`);
 			const progress: Progress = { status: "running", round, scope, head, model, thinking, count, toolCalls, elapsed,
 				...(fallback ? { fallback } : pace && { pace }) };
-			display?.({ ...progress, findings });
 			if (size !== undefined) progress.diffSize = size;
+			display?.({ ...progress, findings });
 			update(`${line} · ${elapsed} elapsed · ${target}`, progress);
 		};
 		const timer = ctx.mode === "tui" ? setInterval(refresh, 1000).unref() : undefined;
@@ -133,9 +133,8 @@ export default function piReview(pi: ExtensionAPI) {
 				attempt = number;
 				if (ctx.mode === "tui" && !display) {
 					display = status.start(ctx, tree.cwd);
-					// Only the tool has a running card. Pick up the totals on the next normal
-					// refresh without delaying the reviewer or recounting on findings/fallback.
-					if (tool) void diffSize(tree.cwd, run.base, run.head, cancel).then(value => { size = value; });
+					// Count the pinned range once, without delaying the reviewer or recounting on fallback.
+					void diffSize(tree.cwd, run.base, run.head, cancel).then(value => { size = value; });
 				}
 				refresh();
 			});
@@ -160,7 +159,7 @@ export default function piReview(pi: ExtensionAPI) {
 				}
 				// The status can outlive comment.md, which is replaced on the next attempt.
 				const result = { ...shown, thinking: current.thinking, report: "" };
-				display?.(result, durationMs);
+				display?.(result, durationMs, size ?? null);
 				saveAttempt(result, durationMs);
 			}
 		}

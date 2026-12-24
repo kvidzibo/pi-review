@@ -271,7 +271,7 @@ test("review overview aligns live and finished stats and wraps within Pi Child�
 	const live = { cwd: "/tmp/live", result: { ...progress, elapsed: "8s" } };
 	const path = "/tmp/" + "界".repeat(80);
 	const file = "long/".repeat(30) + "end.ts";
-	const finished: Entry = { cwd: path, attempt: 9, durationMs: 72000, result: {
+	const finished: Entry = { cwd: path, attempt: 9, durationMs: 72000, diffSize: { files: 137, added: 12846, removed: 3992 }, result: {
 		status: "completed", round: 9, scope: "full", head: "1234", base: "0123", model: "test", summary: "", report: "",
 		outcome: "changes_required", rereview: true, limits: [], fallback: { from: "primary", reason: "unavailable" },
 		findings: [{ id: "R9-F1", severity: "high", title: "Retry ".repeat(28) + "timeout", file, line: 42, evidence: "" }],
@@ -290,7 +290,10 @@ test("review overview aligns live and finished stats and wraps within Pi Child�
 		assert.ok(raw[4].includes(theme.bold(live.cwd)));
 		const past = lines.find(line => line.includes("Changes required"))!;
 		assert.match(lines[3], /^ R11 +● Running +· +8s +· +0 findings +· +1 tool call$/);
-		assert.match(past, /^ R9 +Changes required +· +1m 12s +· +1 finding$/);
+		assert.match(past, /^ R9 +Changes required +· +1m 12s +· +1 finding/);
+		const totals = "Diff: 137 files +12,846 −3,992";
+		if (width === 78) assert.equal(lines[lines.indexOf(past) + 1].trim(), totals);
+		else assert.ok(past.endsWith("·  " + totals));
 		assert.equal(lines[3].indexOf("·"), past.indexOf("·"));
 		assert.equal(lines[3].lastIndexOf("0 findings"), past.indexOf("1 finding"));
 		assert.match(lines.join("\n"), /62% · Saving quota.*Fallback from primary: unavailable.*R9-F1 +high +Retry/s);
@@ -1389,7 +1392,8 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	}, { ...ctx, cwd: tmpdir() });
 	assert.match(live[0], liveHeader);
 	assert.match(live[0], /R1 +● Running.*0 findings.*0 tool calls/);
-	assert.match(live.at(-1)!, /R1 +● Running.*1 finding.*3 tool calls.*high\s+Missing timeout/s);
+	assert.doesNotMatch(live[0], /Diff/);
+	assert.match(live.at(-1)!, /R1 +● Running.*1 finding.*3 tool calls.*Diff: 1 file \+1 −0.*high\s+Missing timeout/s);
 	assert.match(screen(), /Reviews +1 +finished\b.*R1 +Changes required.*high\s+Missing timeout/s);
 	assert.doesNotMatch(screen(), /● Running/);
 	assert.ok(screen().includes(cwd));
@@ -1433,6 +1437,8 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 
 	const other = join(cwd, "second-worktree");
 	git("worktree", "add", "--detach", "-q", other);
+	writeFileSync(join(other, "code"), "one\ntwo\nthree\n");
+	git("-C", other, "commit", "-qam", "change second worktree");
 	writeFileSync(join(cwd, "review.json"), "{}");
 	answers.push([diff], [call("finish_review", { summary: "Checked second worktree", limits: [] })]);
 	let sawRunning = false;
@@ -1458,6 +1464,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 		assert.match(list, /Reviews +6 +finished\b/);
 		const rows = reviewRows(list);
 		assert.deepEqual(rows, [["R1", other], ...[5, 4, 3, 2, 1].map(n => [`R${n}`, cwd])]);
+		assert.deepEqual(list.match(/Diff: [^\n]+/g), ["Diff: 1 file +3 −0", ...Array(5).fill("Diff: 1 file +1 −0")]);
 		assert.match(list, /high\s+Missing timeout/);
 		assert.ok(list.indexOf(other) < list.indexOf("Missing timeout"), "newest review should be above the oldest");
 	};
@@ -1511,6 +1518,8 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	assert.ok(reload);
 	await reload;
 	assert.match(line(), / 8 runs Cancelled Tasks 2$/);
+	assert.ok(click(4)?.handled);
+	assert.match(screen(), /R7 +× Cancelled.*Diff size unavailable/);
 });
 
 test("worktree rounds count attempts across tasks and bases independently of review policy", async t => {
