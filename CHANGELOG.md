@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Stop the review worker at the correction and turn limits without sending an extra provider request.
+
 - Show files changed and lines added and removed in the Reviews panel for live and finished reviews, including manual `/review` runs.
 
 - Fall back to a full review after empty commits, start fresh after pruned rewrites, and let `/review stop` cancel Git discovery. Report-write failures no longer consume an invisible attempt or advance the policy round.

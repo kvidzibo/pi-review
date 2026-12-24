@@ -1837,6 +1837,34 @@ test("corrections resolve only the matching rejection, even when an explicit ret
 	assert.deepEqual(result.findings.map((f: { line: number }) => f.line), [3, 2, 1]);
 });
 
+test("review limits stop provider requests even before the parent receives the failure", async t => {
+	const { cwd, events, answers, requests, accounted, run, diff, finish } = await fallbackReview(t);
+	// Hold terminal IPC until Pi stops, so the parent's process kill can't mask an extra turn.
+	const preset = join(cwd, "delay.ts");
+	writeFileSync(preset, `export default pi => {
+		${verifyPreset}
+		const send = process.send.bind(process);
+		const pending = [];
+		process.send = event => {
+			if (event.type !== "failure" && !pending.length) return send(event);
+			pending.push(event);
+			return true;
+		};
+		pi.on("agent_end", () => { for (const event of pending) send(event); });
+	};`);
+	onLaunch(events, async () => ({ fingerprint: "delay", extensions: [preset] }));
+	const unknown = [call("bash", {})];
+	for (const [turn, count, error] of [[unknown, 6, /correction limit/], [finish, 6, /correction limit/], [diff, 60, /60-turn limit/]] as const) {
+		for (let i = 0; i < count; i++) answers.push(turn);
+		const { details } = await run();
+		assert.match(details.summary, error);
+		assert.equal(requests.splice(0).length, count);
+		assert.equal(accounted.splice(0).length, count);
+	}
+	answers.push(...Array(5).fill(finish), diff, finish);
+	assert.equal((await run()).details.outcome, "clean");
+});
+
 test("registered review tool runs a separate Pi CLI with an isolated transcript and rejects false completion", async t => {
 	const { cwd } = featureRepo(t);
 	let accounted = 0;

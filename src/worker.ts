@@ -1,5 +1,5 @@
 import { StringEnum, type validateToolArguments, type AssistantMessage, type Tool, type ToolCall } from "@earendil-works/pi-ai";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { modelName, sameModel } from "./models.ts";
 import { shortThrottle } from "./fallback.ts";
@@ -231,12 +231,17 @@ export default async function worker(pi: ExtensionAPI) {
 		const usage = Object.entries(headers).filter(([key]) => /^anthropic-ratelimit-unified-(5h|7d)-(utilization|reset)$/.test(key));
 		if (usage.length) send({ type: "pace", headers: Object.fromEntries(usage) });
 	});
-	pi.on("message_end", ({ message }) => {
+	// The next provider request can start before the parent processes the failure.
+	function fail(ctx: ExtensionContext, error: string) {
+		send({ type: "failure", error });
+		ctx.abort();
+	}
+	pi.on("message_end", ({ message }, ctx) => {
 		// Pi validates the schema before execute. Tag every rejected finding,
 		// including malformed calls, in the result seen by the next turn.
 		if (message.role === "toolResult" && message.isError) {
 			if ((message.durationMs === undefined || message.toolName === "finish_review" || message.toolName === "log_an_issue")
-				&& ++corrections > 5) send({ type: "failure", error: "Reviewer exceeded the tool correction limit." });
+				&& ++corrections > 5) return fail(ctx, "Reviewer exceeded the tool correction limit.");
 			if (message.toolName !== "log_an_issue") return;
 			const rejected = calls.find(call => call.id === message.toolCallId)?.arguments;
 			const raw = rejected?.retryId;
@@ -257,9 +262,9 @@ export default async function worker(pi: ExtensionAPI) {
 		// Account completed responses before any tools can fail or be cancelled.
 		if (message.stopReason !== "error") send({ type: "answer", message: { ...message, content: [] } });
 		calls = message.content.filter(c => c.type === "toolCall");
-		if (message.stopReason === "length") send({ type: "failure", error: "Reviewer stopped: length" });
+		if (message.stopReason === "length") fail(ctx, "Reviewer stopped: length");
 	});
-	pi.on("turn_end", ({ message, toolResults }) => {
+	pi.on("turn_end", ({ message, toolResults }, ctx) => {
 		if (message.role !== "assistant") return;
 		// Provider failures have no tools. Let Pi persist them before a hard limit
 		// can stop this worker and start the fallback.
@@ -267,7 +272,7 @@ export default async function worker(pi: ExtensionAPI) {
 		if (report && toolResults.length === 1 && toolResults[0].toolName === "finish_review" && !toolResults[0].isError) {
 			send({ type: "report", report });
 		} else if (++turns >= 60 && calls.length) {
-			send({ type: "failure", error: "Reviewer reached the 60-turn limit." });
+			fail(ctx, "Reviewer reached the 60-turn limit.");
 		}
 		report = undefined;
 	});
