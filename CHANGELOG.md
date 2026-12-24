@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Stop the review worker at the correction and turn limits without sending an extra provider request.
+
 - Fall back to a full review after empty commits, start fresh after pruned rewrites, and let `/review stop` cancel Git discovery. Report-write failures no longer consume an invisible attempt or advance the policy round.
 
 - Keep reviews working without `/reload` when an open Pi session sends the previous model format to an updated worker.
