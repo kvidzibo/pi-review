@@ -111,7 +111,7 @@ export function createReviewer(events: EventBus, ctx: Pick<ExtensionContext, "mo
 	};
 	async function attempt({ cwd, run, previous, recordSession, log, signal }: Assignment,
 		model: NonNullable<ExtensionContext["model"]>, thinking: typeof level) {
-		const plan = await launchOptions(events, model, cwd, signal, settings.providerExtensions);
+		const plan = await launchOptions(events, model, cwd, signal, settings.providerExtensions, settings.contextPreset);
 		signal.throwIfAborted();
 		const brief = { cwd, target: run.target, scope: run.scope, base: run.base, head: run.head,
 			requirements: run.requirements, previous };

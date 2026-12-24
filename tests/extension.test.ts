@@ -930,6 +930,29 @@ test("a custom Bridge pair switches on usage and reverses the promoted backup on
 	assert.deepEqual(requests.map(r => r.reasoning_effort), ["low", "low", "medium", "medium"]);
 });
 
+test("named presets are verified in each worker and replacement is scoped to the attempt", async t => {
+	const { cwd, config, events, answers, requests, run, diff, finish } = await fallbackReview(t);
+	const path = join(cwd, "context.ts");
+	writeFileSync(path, `export default pi => {
+		if (process.env.PI_CONTEXT_PRESET === "Focused" && !process.env.PI_CONTEXT_ROLE) {
+			${verifyPreset}
+		}
+	}`);
+	config({ contextPreset: "Focused", fallbackModel: "two/team/backup" });
+	const launches: string[] = [];
+	events.on("pi-context:launch-v2", (data: any) => {
+		launches.push(data.model);
+		data.reply(Promise.resolve({ fingerprint: data.model, extensions: [path], launchExtensions: "providers",
+			tags: ["replace-review-methodology"], ruleIds: data.model === "one/main" ? ["reviewer/security"] : [] }));
+	});
+	answers.push("429 insufficient_quota", diff, finish);
+	const { details } = await run();
+	assert.equal(details.outcome, "clean", details.summary);
+	assert.deepEqual(launches, ["one/main", "two/team/backup"]);
+	checkReviewPrompt(requests[0], false);
+	checkReviewPrompt(requests[1], true);
+});
+
 test("quota fallback starts fresh against the same commits, records both sessions and skips exhausted primaries", async t => {
 	const { cwd, git, events, answers, requests, accounted, run, updates, diff, finish, tool, ctx, command, notices } = await fallbackReview(t);
 	const launches: string[] = [];

@@ -8,7 +8,7 @@ import { bottomBarLabel, editBottomBar } from "./bottom-bar.ts";
 import { reviewCard } from "./card.ts";
 import { worktree } from "./git.ts";
 import { atomic, history, plain, reportPath } from "./history.ts";
-import { contextRequest } from "./launch.ts";
+import { contextRequest, legacyAssignment } from "./launch.ts";
 import { modelKey, modelName, parsePin, sameModel } from "./models.ts";
 import { settingsMenu, type MenuChoice, type MenuItem } from "./settings-menu.ts";
 import { defaults, settingsSchema, summaryModes, thinkingLevels, type Settings } from "./schema.ts";
@@ -22,7 +22,7 @@ export function parseSettings(raw: string): Settings {
 	}
 	const settings = { ...defaults, ...current };
 	if (!Value.Check(settingsSchema, settings)) {
-		throw new Error("Invalid review.json. Expected optional model and fallbackModel (provider/id), providerExtensions (PROVIDER=PATH strings), thinking, fallbackThinking, fullRounds (1–100), mediumLimit (0–100), taskSummary (compact, detailed, issues, off), adaptive (enabled boolean, optional savingModel claude-bridge/id, integer points 0 ≤ returnAt < switchAt ≤ 100), statusIcon (boolean), bottomBar (short, round, elapsed, findings, result, runs, total as booleans).");
+		throw new Error("Invalid review.json. Expected optional model and fallbackModel (provider/id), contextPreset (preset name), providerExtensions (PROVIDER=PATH strings), thinking, fallbackThinking, fullRounds (1–100), mediumLimit (0–100), taskSummary (compact, detailed, issues, off), adaptive (enabled boolean, optional savingModel claude-bridge/id, integer points 0 ≤ returnAt < switchAt ≤ 100), statusIcon (boolean), bottomBar (short, round, elapsed, findings, result, runs, total as booleans).");
 	}
 	return settings;
 }
@@ -164,10 +164,15 @@ function pickThinking(ctx: ExtensionContext, settings: Settings, model: string, 
 	if (fallback) options.push({ value: "", label: "reviewer", description: `Follow the reviewer setting · ${settings.thinking ?? session}` });
 	options.push({ value: fallback ? "session" : "", label: "session", description: `Follow the active level · ${session}` });
 	for (const level of thinkingLevels) options.push({ value: level, label: level, description: thinkingDescriptions[level] });
-	for (const item of options) item.label = (item.value === (current ?? "") ? "✓ " : "  ") + item.label;
+	const title = `${fallback ? "Fallback" : "Reviewer"} thinking · ${modelLabel(ctx, model)}`;
+	return pickOption(ctx, options, current ?? "", title, "Pi adjusts the level to what this model supports.");
+}
+
+function pickOption(ctx: ExtensionContext, options: SelectItem[], current: string, title: string, hint: string) {
+	for (const item of options) item.label = (item.value === current ? "✓ " : "  ") + item.label;
 	return ctx.ui.custom<string | undefined>((tui, theme, keys, done) => {
 		const list = new SelectList(options, 10, getSelectListTheme(), { minPrimaryColumnWidth: 12, maxPrimaryColumnWidth: 36 });
-		list.setSelectedIndex(options.findIndex(item => item.value === (current ?? "")));
+		list.setSelectedIndex(Math.max(0, options.findIndex(item => item.value === current)));
 		list.onSelect = item => done(item.value);
 		list.onCancel = () => done(undefined);
 		const view = new class extends Container {
@@ -175,10 +180,9 @@ function pickThinking(ctx: ExtensionContext, settings: Settings, model: string, 
 			handleInput(data: string) { list.handleInput(data); tui.requestRender(); }
 		}();
 		view.addChild(new DynamicBorder(s => theme.fg("border", s)));
-		const title = `${fallback ? "Fallback" : "Reviewer"} thinking · ${modelLabel(ctx, model)}`;
 		view.addChild(new Text(theme.bold(theme.fg("accent", title)), 0, 0));
 		view.addChild(new Spacer(1));
-		view.addChild(new Text(theme.fg("muted", "Pi adjusts the level to what this model supports."), 0, 0));
+		view.addChild(new Text(theme.fg("muted", hint), 0, 0));
 		view.addChild(new Spacer(1));
 		view.addChild(list);
 		view.addChild(new Spacer(1));
@@ -263,9 +267,10 @@ async function change(ctx: ExtensionContext, key: string, settings: Settings, ra
 
 export async function openSettings(ctx: ExtensionContext, path: string, onSave?: (settings: Settings) => void, events?: EventBus) {
 	const report = (error: unknown) => ctx.ui.notify(plain(error instanceof Error ? error.message : String(error)), "error");
-	let preset: string | undefined;
+	let names: string[] | undefined, legacy: string | undefined, checkedLegacy = false;
 	async function assignment(edit: boolean) {
-		try { preset = await contextRequest<string>(events, "pi-context:assignment-v1", { ctx, edit }); }
+		checkedLegacy = true;
+		try { legacy = await legacyAssignment(events, ctx, edit); }
 		catch (error) { report(error); }
 	}
 	try {
@@ -278,21 +283,31 @@ export async function openSettings(ctx: ExtensionContext, path: string, onSave?:
 			catch (error) { report(error); }
 			// RPC clients and invalid files must still be able to use the raw editor.
 			const menuSettings = ctx.mode === "tui" ? settings : undefined;
-			if (menuSettings && !previous) await assignment(false);
-			previous = menuSettings ? await settingsMenu(ctx, menuItems(ctx, menuSettings, preset), previous, saved) : { id: "json", query: "" };
+			if (menuSettings && !previous) {
+				try { names = await contextRequest<string[]>(events, "pi-context:presets-v1", {}); }
+				catch (error) { report(error); names = []; }
+			}
+			const local = menuSettings?.contextPreset;
+			if (menuSettings && local === undefined && !checkedLegacy) await assignment(false);
+			const current = local ?? legacy ?? "Default";
+			const canPick = names ? names.length > 0 : local === undefined && legacy !== undefined;
+			previous = menuSettings ? await settingsMenu(ctx, menuItems(ctx, menuSettings, canPick ? current : undefined), previous, saved) : { id: "json", query: "" };
 			if (!previous) return;
 			const key = previous.id;
 			saved = undefined;
-			if (key === "context") {
-				await assignment(true);
-				continue;
-			}
 			let snapshot = original;
 			const save = (next: Settings) => {
 				snapshot = saveSettings(path, snapshot, next);
 				onSave?.(next);
 			};
-			if (previous.number !== undefined && settings) {
+			if (key === "context" && settings) {
+				if (!names) await assignment(true); // Older Pi Context owns its picker.
+				else {
+					const options = names.map(value => ({ value, label: plain(value) }));
+					const contextPreset = await pickOption(ctx, options, current, "Pi Context · Reviewer preset", "Default follows the model assignment, if any.");
+					if (contextPreset !== undefined) save({ ...settings, contextPreset });
+				}
+			} else if (previous.number !== undefined && settings) {
 				save({ ...settings, [key]: previous.number });
 			} else if (key === "adaptive" && settings) {
 				await editAdaptive(ctx, settings, pickModel, save);

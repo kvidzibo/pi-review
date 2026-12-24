@@ -295,6 +295,50 @@ test("Pi Context appears after fallback only when available and retries a failed
 	assert.ok(!existsSync(path));
 });
 
+test("Pi Context preselects the legacy name, saves explicit choices locally and never writes on cancel", async t => {
+	const { path, events, run, screens, errors, saved, read } = setup(t);
+	const open = [down, down, down, enter];
+	const reads: unknown[] = [];
+	events.on("pi-context:assignment-v1", (data: any) => {
+		reads.push([data.role, data.edit]);
+		data.reply(Promise.resolve("Focused"));
+	});
+	events.on("pi-context:presets-v1", (data: any) => {
+		reads.push(Object.keys(data));
+		data.reply(Promise.resolve(["Default", "Focused", "Other"]));
+	});
+	await run(open, [esc], [esc]);
+	assert.ok(!existsSync(path));
+	assert.match(screens.at(-1)!, /Pi Context\s+Focused/);
+	await run(open, [enter], [esc]);
+	assert.equal(read().contextPreset, "Focused");
+	await run(open, ["\x1b[A", enter], [esc]);
+	assert.equal(read().contextPreset, "Default");
+	await run(open, [esc], [esc]);
+	assert.match(screens.at(-1)!, /Pi Context\s+Default/);
+	assert.deepEqual(saved.map(s => s.contextPreset), ["Focused", "Default"]);
+	assert.deepEqual(reads, [["reply"], ["pi-review", false], ["reply"], ["pi-review", false], ["reply"], ["reply"]]);
+	assert.deepEqual(errors, []);
+	for (const contextPreset of ["", " ", "bad\nname", null, 3]) {
+		assert.throws(() => parseSettings(JSON.stringify({ contextPreset })), /contextPreset/);
+	}
+});
+
+test("failed preset listing does not open the legacy editor or write settings", async t => {
+	const { events, path, run, screens, errors } = setup(t);
+	const edits: boolean[] = [];
+	events.on("pi-context:assignment-v1", (data: any) => {
+		edits.push(data.edit);
+		data.reply(Promise.resolve("Focused"));
+	});
+	events.on("pi-context:presets-v1", (data: any) => data.reply(Promise.reject(new Error("Cannot list presets"))));
+	await run([esc]);
+	assert.deepEqual(errors, ["Cannot list presets"]);
+	assert.doesNotMatch(screens[0], /Pi Context/);
+	assert.ok(!edits.includes(true));
+	assert.ok(!existsSync(path));
+});
+
 test("fallback thinking accepts session or a valid thinking level", () => {
 	for (const fallbackThinking of ["session", "off", "low", "max"]) {
 		assert.equal(parseSettings(JSON.stringify({ fallbackThinking })).fallbackThinking, fallbackThinking);
