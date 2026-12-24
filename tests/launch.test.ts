@@ -12,41 +12,100 @@ const model = { provider: "fixture", id: "reviewer" }, cwd = process.cwd();
 
 test("standalone reviews disable discovery and do not inherit a parent preset or session", async t => {
 	const before = process.env;
-	process.env = { ...before, PI_CODING_AGENT_DIR: "relative-agent", PI_CONTEXT_ROLE: "parent",
+	process.env = { ...before, PI_CODING_AGENT_DIR: "relative-agent", PI_CONTEXT_ROLE: "parent", PI_CONTEXT_PRESET: "parent",
 		PI_CONTEXT_FINGERPRINT: "old", PI_CHILD_MODEL: "old", PI_CODING_AGENT_SESSION_DIR: "parent-sessions" };
 	t.after(() => { process.env = before; });
 	const { args, env } = await launchOptions(createEventBus(), model, cwd, new AbortController().signal);
 	assert.deepEqual(args, ["--no-extensions"]);
 	assert.equal(env.PI_CODING_AGENT_DIR, resolve("relative-agent"));
-	for (const key of ["PI_CONTEXT_ROLE", "PI_CONTEXT_FINGERPRINT", "PI_CHILD_MODEL", "PI_CODING_AGENT_SESSION_DIR"]) {
+	for (const key of ["PI_CONTEXT_PRESET", "PI_CONTEXT_ROLE", "PI_CONTEXT_FINGERPRINT", "PI_CHILD_MODEL", "PI_CODING_AGENT_SESSION_DIR"]) {
 		assert.equal(env[key], undefined);
 		assert.ok(process.env[key]);
 	}
 });
 
-test("a filtered preset supplies the only extension paths and uses the exact role, model and worktree", async () => {
+const plan = { fingerprint: "new", launchExtensions: "providers", extensions: [],
+	tags: ["replace-review-methodology"], ruleIds: ["other", "reviewer/security"] };
+const signal = new AbortController().signal;
+
+test("v2 launches by name, authorizes only matching providers and pins metadata across lookups", async () => {
 	const events = createEventBus();
-	const path = resolve("provider.ts");
-	const { providerExtensions } = parseSettings(JSON.stringify({ providerExtensions: [`fixture=${path}`] }));
 	const requests: unknown[] = [];
-	events.on("pi-context:launch-v1", (data: any) => {
-		const { reply, ...params } = data;
+	let change = {};
+	events.on("pi-context:launch-v2", ({ reply, ...params }: any) => {
 		requests.push(params);
-		reply(Promise.resolve({ fingerprint: "new", reviewMethodology: "replace", extensions: params.providerExtensions ? [path] : [] }));
+		reply(Promise.resolve(params.providerExtensions ? { ...plan, extensions: ["/provider"], ...change } : plan));
 	});
-	const { args, env, replaceMethodology } = await launchOptions(events, model, cwd, new AbortController().signal, providerExtensions);
-	assert.equal(replaceMethodology, true);
-	const expected = { role: "pi-review", model: "fixture/reviewer", cwd };
-	assert.deepEqual(requests, [{ ...expected, providerExtensions: undefined }, { ...expected, providerExtensions }]);
-	assert.deepEqual(args, ["--no-extensions", "-e", path]);
-	assert.equal(env.PI_CONTEXT_ROLE, "pi-review");
+	const settings = parseSettings(JSON.stringify({ providerExtensions: ["other=/unused", "fixture=/provider"], contextPreset: "Focused" }));
+	const launch = () => launchOptions(events, model, cwd, signal, settings.providerExtensions, settings.contextPreset);
+	const { env, args, replaceMethodology } = await launch();
+	const expected = { preset: "Focused", model: "fixture/reviewer", cwd };
+	assert.deepEqual(requests, [{ ...expected, providerExtensions: undefined },
+		{ ...expected, providerExtensions: ["fixture=/provider"] }]);
+	assert.equal(env.PI_CONTEXT_ROLE, undefined);
+	assert.equal(env.PI_CONTEXT_PRESET, "Focused");
 	assert.equal(env.PI_CONTEXT_FINGERPRINT, "new");
+	assert.deepEqual(args, ["--no-extensions", "-e", "/provider"]);
+	assert.equal(replaceMethodology, true);
+	for (change of [{ fingerprint: "changed" }, { ruleIds: ["reviewer/other"] }, { tags: [] }, { launchExtensions: undefined }]) {
+		await assert.rejects(launch(), /preset changed/);
+	}
+});
+
+test("v2 requires all replacement conditions", async () => {
+	for (const change of [{}, { extensions: undefined }, { launchExtensions: undefined }, { tags: [] }, { ruleIds: ["other/reviewer/check"] }]) {
+		const events = createEventBus();
+		events.on("pi-context:launch-v2", (data: any) => data.reply(Promise.resolve({ ...plan, ...change })));
+		const name = Object.keys(change).length ? "Focused" : "Default";
+		const result = await launchOptions(events, model, cwd, signal, undefined, name);
+		assert.equal(result.replaceMethodology, false);
+		assert.equal(result.env.PI_CONTEXT_PRESET, name);
+	}
+});
+
+test("only Default can run standalone; named presets fail closed", async () => {
+	const events = createEventBus();
+	const launch = (name?: string) => launchOptions(events, model, cwd, signal, undefined, name);
+	assert.deepEqual((await launch()).args, ["--no-extensions"]);
+	assert.deepEqual((await launch("Default")).args, ["--no-extensions"]);
+	await assert.rejects(launch("Focused"), /Focused/);
+	events.on("pi-context:launch-v2", (data: any) => data.reply(data.preset === "Broken"
+		? Promise.reject(new Error("resolution failed")) : Promise.resolve(undefined)));
+	await assert.rejects(launch("Broken"), /resolution failed/);
+	await assert.rejects(launch("Focused"), /Focused/);
+	assert.deepEqual((await launch()).args, ["--no-extensions"]);
+	assert.deepEqual((await launch("Default")).args, ["--no-extensions"]);
+});
+
+test("ambiguous named plans do not silently launch the last reply", async () => {
+	const events = createEventBus();
+	for (const result of [plan, undefined]) {
+		events.on("pi-context:launch-v2", (data: any) => data.reply(Promise.resolve(result)));
+	}
+	await assert.rejects(launchOptions(events, model, cwd, signal, undefined, "Default"), /Multiple Pi Context/);
+});
+
+test("omitting the preset follows the model exactly like explicit Default", async () => {
+	const events = createEventBus();
+	const requests: unknown[] = [];
+	events.on("pi-context:launch-v2", ({ reply, ...params }: any) => {
+		requests.push(params);
+		reply(Promise.resolve(plan));
+	});
+	for (const name of [undefined, "Default"]) {
+		const result = await launchOptions(events, model, cwd, signal, undefined, name);
+		assert.equal(result.env.PI_CONTEXT_PRESET, "Default");
+		assert.equal(result.env.PI_CONTEXT_FINGERPRINT, plan.fingerprint);
+		assert.equal(result.replaceMethodology, false);
+	}
+	const expected = { preset: "Default", model: "fixture/reviewer", cwd, providerExtensions: undefined };
+	assert.deepEqual(requests, [expected, expected]);
 });
 
 test("a session provider cannot inherit mappings from its first path segment", async () => {
 	const events = createEventBus();
 	const mappings: unknown[] = [];
-	events.on("pi-context:launch-v1", (data: any) => {
+	events.on("pi-context:launch-v2", (data: any) => {
 		mappings.push(data.providerExtensions);
 		data.reply(Promise.resolve({ fingerprint: "preset", extensions: [] }));
 	});
@@ -59,7 +118,7 @@ test("a session provider cannot inherit mappings from its first path segment", a
 test("configured provider mappings do not interfere with Default or unfiltered presets", async () => {
 	for (const preset of [undefined, { fingerprint: "normal" }]) {
 		const events = createEventBus();
-		events.on("pi-context:launch-v1", (data: any) => data.reply(data.providerExtensions?.length
+		events.on("pi-context:launch-v2", (data: any) => data.reply(data.providerExtensions?.length
 			? Promise.reject(new Error("requires a provider-only preset")) : Promise.resolve(preset)));
 		const { args } = await launchOptions(events, model, cwd, new AbortController().signal, ["fixture=/unused"]);
 		assert.deepEqual(args, preset ? [] : ["--no-extensions"]);
@@ -72,32 +131,22 @@ test("a filtered preset already including the provider through a symlink needs n
 	const link = join(dir, "provider");
 	symlinkSync(cwd, link, "junction");
 	const events = createEventBus();
-	events.on("pi-context:launch-v1", (data: any) => data.reply(data.providerExtensions?.length
+	events.on("pi-context:launch-v2", (data: any) => data.reply(data.providerExtensions?.length
 		? Promise.reject(new Error("requires a provider-only preset"))
 		: Promise.resolve({ fingerprint: "normal", extensions: [join(link, "src/index.ts")] })));
 	const { args } = await launchOptions(events, model, cwd, new AbortController().signal, ["fixture=" + resolve("src/index.ts")]);
 	assert.deepEqual(args, ["--no-extensions", "-e", join(link, "src/index.ts")]);
 });
 
-test("authorizing a provider cannot silently change the selected preset or review methodology", async () => {
-	for (const change of [{ fingerprint: "changed" }, { reviewMethodology: "replace" }]) {
-		const events = createEventBus();
-		events.on("pi-context:launch-v1", (data: any) => data.reply(Promise.resolve({
-			fingerprint: "original", extensions: [], ...(data.providerExtensions && change),
-		})));
-		await assert.rejects(launchOptions(events, model, cwd, new AbortController().signal, ["fixture=/provider"]), /preset changed/);
-	}
-});
-
 test("a preset without a fingerprint cannot enable discovery", async () => {
 	const events = createEventBus();
-	events.on("pi-context:launch-v1", (data: any) => data.reply(Promise.resolve({ fingerprint: "" })));
+	events.on("pi-context:launch-v2", (data: any) => data.reply(Promise.resolve({ fingerprint: "" })));
 	await assert.rejects(launchOptions(events, model, cwd, new AbortController().signal), /fingerprint/);
 });
 
 test("cancelling during preset resolution does not wait for the extension", async () => {
 	const events = createEventBus(), controller = new AbortController();
-	events.on("pi-context:launch-v1", (data: any) => data.reply(new Promise(() => {})));
+	events.on("pi-context:launch-v2", (data: any) => data.reply(new Promise(() => {})));
 	const pending = launchOptions(events, model, cwd, controller.signal);
 	controller.abort();
 	await assert.rejects(pending, { name: "AbortError" });

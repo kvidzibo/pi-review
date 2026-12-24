@@ -272,26 +272,39 @@ test("fallbackModel is optional and requires a provider/model identity", () => {
 	}
 });
 
-test("Pi Context appears after fallback only when available and retries a failed edit without saving", async t => {
-	const { path, ctx, events, run, screens, errors } = setup(t);
+test("Pi Context defaults to Default, saves choices locally and never writes on cancel", async t => {
+	const { path, events, run, screens, errors, saved, read } = setup(t);
 	await run([esc]);
 	assert.doesNotMatch(screens[0], /Pi Context/);
-
-	const requests: unknown[] = [];
-	events.on("pi-context:assignment-v1", (data: any) => {
-		const { reply, ...params } = data;
-		requests.push(params);
-		reply(requests.length === 2 ? Promise.reject(new Error("Picker failed")) : Promise.resolve(params.edit ? "Focused" : "Default"));
+	const open = [down, down, down, enter];
+	const reads: unknown[] = [];
+	events.on("pi-context:presets-v1", (data: any) => {
+		reads.push(Object.keys(data));
+		data.reply(Promise.resolve(["Default", "Focused", "Other"]));
 	});
-	await run([down, down, down, enter], [enter], [esc]);
-	assert.deepEqual(requests, [false, true, true].map(edit => ({ role: "pi-review", ctx, edit })));
-	assert.match(screens.at(-6)!, /→ Reviewer model/);
-	assert.match(screens.at(-5)!, /→ Adaptive model/);
-	assert.match(screens.at(-4)!, /→ Fallback model/);
-	assert.match(screens.at(-3)!, /Fallback model.*→ Pi Context\s+Default.*Review policy/s);
-	assert.deepEqual(errors, ["Picker failed"]);
-	assert.match(screens.at(-2)!, /→ Pi Context\s+Default/);
-	assert.match(screens.at(-1)!, /→ Pi Context\s+Focused/);
+	await run(open, [esc], [esc]);
+	assert.ok(!existsSync(path));
+	assert.match(screens.at(-1)!, /Fallback model.*Pi Context\s+Default.*Review policy/s);
+	await run(open, [down, enter], [esc]);
+	assert.equal(read().contextPreset, "Focused");
+	await run(open, ["\x1b[A", enter], [esc]);
+	assert.equal(read().contextPreset, "Default");
+	await run(open, [esc], [esc]);
+	assert.match(screens.at(-1)!, /Pi Context\s+Default/);
+	assert.deepEqual(saved.map(s => s.contextPreset), ["Focused", "Default"]);
+	assert.deepEqual(reads, [["reply"], ["reply"], ["reply"], ["reply"]]);
+	assert.deepEqual(errors, []);
+	for (const contextPreset of ["", " ", "bad\nname", null, 3]) {
+		assert.throws(() => parseSettings(JSON.stringify({ contextPreset })), /contextPreset/);
+	}
+});
+
+test("failed preset listing hides the picker without writing settings", async t => {
+	const { events, path, run, screens, errors } = setup(t);
+	events.on("pi-context:presets-v1", (data: any) => data.reply(Promise.reject(new Error("Cannot list presets"))));
+	await run([esc]);
+	assert.deepEqual(errors, ["Cannot list presets"]);
+	assert.doesNotMatch(screens[0], /Pi Context/);
 	assert.ok(!existsSync(path));
 });
 
@@ -351,6 +364,22 @@ test("fallback thinking can follow the reviewer, follow the session, or stay pin
 	await run(fallback, [enter], ["\x1b[A", "\x1b[A", "\x1b[A", enter], [esc]);
 	assert.deepEqual(read(), { ...both, thinking: "medium" });
 	assert.match(screens.at(-1)!, /two\/reviewer · reviewer \(medium\)/);
+});
+
+test("reset explains the preset change before dropping the local choice", async t => {
+	const { path, run, ui, read, errors } = setup(t);
+	writeFileSync(path, JSON.stringify({ contextPreset: "Focused" }));
+	let choice = 0;
+	ui.select = async (title, options) => {
+		assert.match(title, /Pi Context preset to Default/);
+		return options[choice];
+	};
+	await run([..."reset", enter], [esc]);
+	assert.equal(read().contextPreset, "Focused");
+	choice = 1;
+	await run([..."reset", enter], [esc]);
+	assert.deepEqual(read(), defaults);
+	assert.deepEqual(errors, []);
 });
 
 test("a missing fallback pin remains visible and reset turns it off", async t => {

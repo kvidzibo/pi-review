@@ -161,13 +161,13 @@ Each attempt runs the host’s bundled `pi --print` in a fresh process. Standalo
 
 The worker must be able to load the exact model, thinking level and credentials independently. It does not inherit session-only keys or provider registrations. A missing provider extension fails the review rather than silently routing to a built-in provider with the same name.
 
-**Optional presets:** With [Pi Context](https://github.com/kvidzibo/pi-context) 0.28.0+ enabled, open **/pi-review → Pi Context** and choose a preset such as **Bundled · Reviewer**. The row is hidden when the picker is unavailable. Pi Context saves the same assignment as **/pi-context → Presets → Agent assignments → pi-review**, not a copy in `review.json`. **Default** removes the reviewer override and follows the model assignment, if any.
+**Breaking upgrade:** Update [Pi Context](https://github.com/kvidzibo/pi-context) to 0.36.0 or later and update its consumers at the same time. Old reviewer assignments are ignored. Before reviewing, manually reselect your saved local preset in **/pi-review → Pi Context**.
 
-**Custom review checks:** With Pi Context 0.29.0+, explicitly assigning **Bundled · Reviewer** replaces the built-in review checks. In Pi Context, **Customize** the preset, toggle checks under **Instructions → Reviewer** and assign the copy to `pi-review`. Pi-review still supplies the read-only and safety rules, pinned diff coverage, severity definitions, reporting and completion protocol.
+**Optional presets:** Choose a saved local copy of a preset such as **Bundled · Reviewer**. Pi Review saves its exact name in `review.json` (for example, `"contextPreset": "Focused"`). Omitting `contextPreset` is the same as choosing **Default**: follow each model’s assignment, if any. Opening or cancelling the picker changes nothing.
 
-Pi Context sends `reviewMethodology: "replace"` only for an explicitly assigned provider-only preset with replacement enabled and active Reviewer checks. Older Pi Context versions, generic presets, model-only assignments and copies with every Reviewer check off or excluded keep pi-review’s defaults alongside any preset instructions.
+**Custom review checks:** In Pi Context, customize **Bundled · Reviewer** and toggle checks under **Instructions → Reviewer**. Select the copy in Pi Review. A named, provider-only preset replaces the built-in review checks only when it filters extensions, carries the `replace-review-methodology` tag and reports an active `reviewer/` rule. **Default** and other presets keep the built-in checks. Pi Review always supplies the read-only and safety rules, pinned diff coverage, severity definitions, reporting and completion protocol.
 
-Each attempt, including fallback, resolves the preset for its model and worktree. Without Pi Context or a matching preset, the reviewer stays standalone. No launcher command is needed. Remove `launchArgsCommand` from `review.json` if you tried the earlier preview.
+Each attempt, including fallback, resolves the preset for its model and worktree. Without Pi Context or a model assignment, **Default** runs standalone. A locally saved non-Default name requires Pi Context 0.36.0+ and an exact match. If you rename or delete a preset, select another one before reviewing.
 
 A filtered preset loads only its selected extensions alongside the reviewer. Other presets allow Pi’s normal extension discovery. Use trusted extensions only. If the plan fails or the worker cannot verify the same preset before the first model request, the review stops.
 

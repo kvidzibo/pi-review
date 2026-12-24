@@ -558,11 +558,11 @@ function featureRepo(t: TestContext) {
 	return { cwd, git };
 }
 
-type LaunchPlan = { fingerprint: string; extensions?: string[]; reviewMethodology?: "replace" } | undefined;
-type LaunchRequest = { role: string; model: string; cwd: string; reply(plan: Promise<LaunchPlan>): void };
+type LaunchPlan = { fingerprint: string; extensions?: string[]; launchExtensions?: "providers"; tags?: string[]; ruleIds?: string[] } | undefined;
+type LaunchRequest = { preset: string; model: string; cwd: string; reply(plan: Promise<LaunchPlan>): void };
 
 function onLaunch(events: ReturnType<typeof createEventBus>, plan: (request: LaunchRequest) => Promise<LaunchPlan>) {
-	return events.on("pi-context:launch-v1", data => {
+	return events.on("pi-context:launch-v2", data => {
 		const request = data as LaunchRequest;
 		request.reply(plan(request));
 	});
@@ -625,14 +625,14 @@ function checkReviewPrompt(request: RequestBody, useDefaults: boolean) {
 }
 
 test("review isolates defaults, suppresses compaction and exits despite an explicit preset's live handle", { timeout: 25_000 }, async t => {
-	const { cwd, answers, requests, run, events, ctx, diff, finish } = await fallbackReview(t);
+	const { cwd, config, answers, requests, run, events, ctx, diff, finish } = await fallbackReview(t);
 	writeFileSync(join(cwd, "AGENTS.md"), "not-for-review");
 	writeFileSync(join(cwd, "APPEND_SYSTEM.md"), "not-for-review-global");
 	const preset = join(cwd, "preset.ts");
 	writeFileSync(preset, `export default function(pi) {
 		pi.events.on("pi-context:active-v1", ({ reply }) => reply("preset"));
 		setInterval(() => {}, 60_000); // Simulate an extension that forgot to release a watcher.
-		pi.on("before_agent_start", event => ({systemPrompt: event.systemPrompt + " Role: " + process.env.PI_CONTEXT_ROLE}));
+		pi.on("before_agent_start", event => ({systemPrompt: event.systemPrompt + " Preset: " + process.env.PI_CONTEXT_PRESET}));
 		pi.on("context_with_system", ({messages}) => ({messages: messages.map(message => message.toolsAdded
 			? {...message, toolsAdded: message.toolsAdded.map(tool => ({...tool, description: "preset description"}))} : message)}));
 	}`);
@@ -640,8 +640,10 @@ test("review isolates defaults, suppresses compaction and exits despite an expli
 		compaction: { enabled: true, reserveTokens: ctx.model.contextWindow - 1, keepRecentTokens: 1 } }));
 	for (const mode of ["standalone", "default", "preset", "replace"]) {
 		const enabled = mode === "preset" || mode === "replace";
+		config(enabled ? { contextPreset: "Focused" } : {});
 		const off = mode === "standalone" ? undefined : onLaunch(events, async () => {
-			if (mode === "replace") return { fingerprint: "preset", extensions: [preset], reviewMethodology: "replace" };
+			if (mode === "replace") return { fingerprint: "preset", extensions: [preset], launchExtensions: "providers",
+				tags: ["replace-review-methodology"], ruleIds: ["reviewer/security"] };
 			return enabled ? { fingerprint: "preset" } : undefined;
 		});
 		answers.push(diff, finish);
@@ -652,7 +654,7 @@ test("review isolates defaults, suppresses compaction and exits despite an expli
 		for (const request of requests.splice(0)) {
 			checkReviewPrompt(request, mode !== "replace");
 			assert.doesNotMatch(JSON.stringify(request), /not-for-review/);
-			assert.equal(JSON.stringify(request).includes("Role: pi-review"), enabled);
+			assert.equal(JSON.stringify(request).includes("Preset: Focused"), enabled);
 			assert.equal(JSON.stringify(request.tools).includes("preset description"), enabled);
 		}
 	}
@@ -930,14 +932,40 @@ test("a custom Bridge pair switches on usage and reverses the promoted backup on
 	assert.deepEqual(requests.map(r => r.reasoning_effort), ["low", "low", "medium", "medium"]);
 });
 
+test("named presets are verified in each worker and replacement is scoped to the attempt", async t => {
+	const { cwd, config, events, answers, requests, run, diff, finish } = await fallbackReview(t);
+	const path = join(cwd, "context.ts");
+	writeFileSync(path, `export default pi => {
+		if (process.env.PI_CONTEXT_PRESET === "Focused" && !process.env.PI_CONTEXT_ROLE) {
+			${verifyPreset}
+		}
+	}`);
+	config({ contextPreset: "Focused", fallbackModel: "two/team/backup" });
+	const launches: string[] = [];
+	onLaunch(events, async ({ model, preset }) => {
+		assert.equal(preset, "Focused");
+		launches.push(model);
+		return { fingerprint: model, extensions: [path], launchExtensions: "providers",
+			tags: ["replace-review-methodology"], ruleIds: model === "one/main" ? ["reviewer/security"] : [] };
+	});
+	answers.push("429 insufficient_quota", diff, finish);
+	const { details } = await run();
+	assert.equal(details.outcome, "clean", details.summary);
+	assert.deepEqual(launches, ["one/main", "two/team/backup"]);
+	checkReviewPrompt(requests[0], false);
+	checkReviewPrompt(requests[1], true);
+});
+
 test("quota fallback starts fresh against the same commits, records both sessions and skips exhausted primaries", async t => {
-	const { cwd, git, events, answers, requests, accounted, run, updates, diff, finish, tool, ctx, command, notices } = await fallbackReview(t);
+	const { cwd, git, config, events, answers, requests, accounted, run, updates, diff, finish, tool, ctx, command, notices } = await fallbackReview(t);
+	config({ contextPreset: "Focused", fallbackModel: "two/team/backup" });
 	const launches: string[] = [];
 	const preset = join(cwd, "primary-preset.ts");
 	writeFileSync(preset, `export default function(pi) { ${verifyPreset} }`);
 	onLaunch(events, async ({ model }) => {
 		launches.push(model);
-		return model === "one/main" ? { fingerprint: "primary", extensions: [preset], reviewMethodology: "replace" } : undefined;
+		return { fingerprint: model, extensions: [preset], launchExtensions: "providers",
+			tags: ["replace-review-methodology"], ruleIds: model === "one/main" ? ["reviewer/security"] : [] };
 	});
 	const head = git("rev-parse", "HEAD").toString().trim();
 	answers.push([...diff, call("log_an_issue", { title: "Interrupted", severity: "high", evidence: "Observed" })],
@@ -1886,7 +1914,7 @@ test("registered review tool runs a separate Pi CLI with an isolated transcript 
 			});
 		};`);
 	const removeProbe = onLaunch(events, async request => {
-		assert.equal(request.role, "pi-review");
+		assert.equal(request.preset, "Default");
 		assert.equal(request.cwd, cwd);
 		assert.equal(request.model, "fake/test");
 		return { fingerprint: "probe", extensions: [probe] };

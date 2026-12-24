@@ -1,6 +1,6 @@
 {
   "name": "@kvidzibo/pi-review",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Independent, static Git reviews for Pi with structured findings, rechecks and worktree history.",
   "type": "module",
   "license": "MIT",
