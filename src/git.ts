@@ -167,7 +167,7 @@ async function* compactDiff(chunks: AsyncIterable<string>) {
 	let inHunk = false, svg = false;
 	const omitted = () => svg || added + removed >= 1000 || chars >= maxChars;
 	function render() {
-		if (!omitted()) return header + body;
+		if (!inHunk || !omitted()) return header + body;
 		return header + `[${svg ? "SVG" : "Large"} diff omitted: +${added} -${removed}, ${chars} characters]\n`;
 	}
 

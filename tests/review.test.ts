@@ -493,6 +493,14 @@ test("SVG notices cover only the requested paths and preserve rename metadata an
 	assert.match(diff, /\+visible/);
 	assert.match(await readBlob(cwd, tip, "a\tb.svg", 1), /hidden/);
 	assert.equal(remaining.size, 0);
+
+	git("mv", "a\tb.svg", "moved.svg");
+	git("commit", "-qm", "Rename without changing content");
+	const rename = await gitInspector(cwd, tip, git("rev-parse", "HEAD"));
+	const metadata = await rename.inspect({ operation: "diff" });
+	assert.match(metadata, /rename to moved\.svg/);
+	assert.doesNotMatch(metadata, /omitted/);
+	assert.equal(rename.remaining.size, 0);
 });
 
 test("line cutoff counts additions plus removals, not context, headers or hunk content resembling headers", async t => {
