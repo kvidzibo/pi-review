@@ -5,6 +5,10 @@ import { findingStats } from "./findings.ts";
 import { footerIcons } from "./footer-icon.ts";
 import { overview, type Entry } from "./overview.ts";
 
+// Delimit the review's styled fields with zero-column style resets. This lets us
+// find our span even when a neighbor renders identical text or changes its width.
+const boundary = "\x1b[m\x1b[m";
+
 // Keep one shared footer across all worktrees in this session.
 export class ReviewStatus {
 	private active = new Set<Entry>();
@@ -69,8 +73,13 @@ export class ReviewStatus {
 		this.text = statusLine(ctx.ui.theme, this.settings, result.status === "running" ? result : {
 			status: result.status, outcome: result.outcome, ...findingStats(result.findings), runs: this.finished.length, total: this.total,
 		}, ctx.mode !== "tui" ? undefined : () => (this.icons ??= footerIcons(ctx.ui)).render(ctx.ui.theme));
-		ctx.ui.setStatus("pi-review", this.text || undefined);
 		if (this.text && !this.mounted) this.mount(ctx);
+		ctx.ui.setStatus("pi-review", this.label(this.text));
+	}
+
+	private label(text: string) {
+		if (!text) return undefined;
+		return this.panel ? boundary + text + boundary : text;
 	}
 
 	private mount(ctx: ExtensionContext) {
@@ -90,44 +99,52 @@ export class ReviewStatus {
 	private enableClicks(ctx: ExtensionContext, footer: FooterComponent) {
 		const panel = overview(ctx.ui, this.active, () => this.finished);
 		this.panel = panel;
-		let row = -1, left = 0, right = 0;
+		const native: Component = footer;
 		// Preserve FooterComponent identity checks used by pi-child's dock listener.
-		ctx.ui.setFooter((_tui, _theme, data) => Object.assign(Object.create(footer), {
-			invalidate: () => {
-				footer.invalidate();
-				this.publish(ctx);
-			},
-			render: width => {
-				// Measure the full label even when the previous frame was compact.
-				let text = this.text;
-				const statuses = data.getExtensionStatuses();
-				left = 0;
-				let needed = visibleWidth(text);
-				// Pi sorts statuses by key, normalizes whitespace and inserts one space between them.
-				// Measure preceding siblings rather than searching for a possibly clipped or repeated label.
-				for (const [key, value] of statuses) {
-					if (key === "pi-review") continue;
-					const size = 1 + visibleWidth(value.replace(/[ \r\n\t]+/g, " ").trim());
-					if (key.localeCompare("pi-review") < 0) left += size;
-					needed += size;
-				}
-				if (text && this.current?.result.status === "running") {
-					if (needed > width) text = text.replace("Round ", "R");
-					if (statuses.get("pi-review") !== text) ctx.ui.setStatus("pi-review", text);
-				}
-				const lines = footer.render(width);
-				// Keep hit bounds from the rendered frame, excluding Pi's truncation marker.
-				row = lines.length - 1;
-				const visible = stripTerminalSequences(lines[row] ?? "").replace(/\.\.\.$/, "");
-				right = Math.min(left + visibleWidth(text), visibleWidth(visible));
-				return lines;
-			},
-			handleMouse(event) {
-				if ((event.type !== "click" && event.type !== "press") || event.button !== "left" || event.y !== row || event.x < left || event.x >= right) return;
-				// Claim the press too, so a quick second click doesn't start text selection.
-				if (event.type === "click") panel.toggle();
-				return { handled: true };
-			},
-		} satisfies Component));
+		ctx.ui.setFooter((tui, _theme, data) => {
+			const wrapped: Component = Object.assign(Object.create(footer), {
+				invalidate: () => {
+					footer.invalidate();
+					this.publish(ctx);
+				},
+				render: width => {
+					// Other extensions probe at a wider width to measure the unclipped
+					// row. Publishing during a probe would toggle Round/R every frame.
+					let text = this.text;
+					if (text && !this.settings.bottomBar?.short && this.current?.result.status === "running"
+						&& width <= tui.terminal.columns) {
+						const statuses = data.getExtensionStatuses();
+						let needed = visibleWidth(text);
+						// Keep the native full-format overflow fallback, not a hit test.
+						for (const [key, value] of statuses) {
+							if (key !== "pi-review") needed += 1 + visibleWidth(value.replace(/[ \r\n\t]+/g, " ").trim());
+						}
+						if (needed > width) text = text.replace("Round ", "R");
+						const label = this.label(text);
+						if (statuses.get("pi-review") !== label) ctx.ui.setStatus("pi-review", label);
+					}
+					return footer.render(width);
+				},
+				handleMouse: event => {
+					if ((event.type === "click" || event.type === "press") && event.button === "left" && this.text) {
+						// Ask the mounted renderer, including any other footer decorators. A
+						// clipped span may have lost its closing boundary, but not its start.
+						const lines = wrapped.render(event.width);
+						const [before, review, after] = (lines.at(-1) ?? "").split(boundary);
+						if (event.y === lines.length - 1 && review !== undefined) {
+							const left = visibleWidth(before);
+							const end = after === undefined ? stripTerminalSequences(review).replace(/\.\.\.$/, "") : review;
+							if (event.x >= left && event.x < left + visibleWidth(end)) {
+								// Claim the press too, so a quick second click doesn't start text selection.
+								if (event.type === "click") panel.toggle();
+								return { handled: true };
+							}
+						}
+					}
+					return native.handleMouse?.(event);
+				},
+			} satisfies Component);
+			return wrapped;
+		});
 	}
 }

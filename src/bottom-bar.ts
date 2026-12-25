@@ -10,11 +10,11 @@ type BarState = Pick<Progress, "count" | "advisoryCount"> & (Pick<Progress, "sta
 
 const defaults = { short: false, round: true, elapsed: true, findings: true, result: true, runs: true, total: true };
 
-// Live progress already carries duration() text. Keep sub-minute times as-is.
-function clock(time: string) {
+// Live progress already carries duration() text.
+function clock(time: string, padded: boolean) {
 	return time.replace(/^(?:(\d+)h )?(?:(\d+)m )?(\d+)s$/, (_, h, m, s) => {
 		if (h) return `${h}:${(m ?? "0").padStart(2, "0")}:${s.padStart(2, "0")}`;
-		return m ? `${m}:${s.padStart(2, "0")}` : time;
+		return m || padded ? `${m ?? "0"}:${s.padStart(2, "0")}` : time;
 	});
 }
 
@@ -22,7 +22,11 @@ export function statusLine(theme: Theme, settings: BarSettings, r: BarState,
 	icon?: () => string | undefined) {
 	const bar = { ...defaults, ...settings.bottomBar };
 	const fg = r.status === "running" ? "accent" : r.status === "cancelled" ? "muted" : verdictColor(r);
-	const timer = (value: string) => theme.fg(fg, bar.short ? clock(value) : value);
+	const padded = bar.short && settings.statusIcon !== false && (r.status === "running"
+		? bar.elapsed && bar.round : bar.total && bar.runs);
+	// Minimum widths: longer values still fit, and Pi folds ordinary spaces in statuses.
+	const field = (value: string, width: number) => theme.fg(fg, padded ? value.padStart(width, "\u00a0") : value);
+	const timer = (value: string) => field(bar.short ? clock(value, padded) : value, 5);
 	const findings = () => {
 		const advisory = r.advisoryCount ?? 0;
 		const blocking = r.count - advisory;
@@ -35,11 +39,11 @@ export function statusLine(theme: Theme, settings: BarSettings, r: BarState,
 	const fields: string[] = [];
 	if (r.status === "running") {
 		if (bar.elapsed) fields.push(timer(r.elapsed));
-		if (bar.round) fields.push(theme.fg(fg, bar.short ? `R${r.round}` : `Round ${r.round}`));
+		if (bar.round) fields.push(field(bar.short ? `R${r.round}` : `Round ${r.round}`, 3));
 		if (bar.findings && r.count > 0) fields.push(findings());
 	} else {
 		if (bar.total) fields.push(timer(duration(r.total)));
-		if (bar.runs) fields.push(theme.fg(fg, bar.short ? `×${r.runs}` : `${r.runs} run${r.runs === 1 ? "" : "s"}`));
+		if (bar.runs) fields.push(field(bar.short ? `×${r.runs}` : `${r.runs} run${r.runs === 1 ? "" : "s"}`, 3));
 		if (bar.result) {
 			if (r.status === "completed" && r.outcome === "changes_required") fields.push(findings());
 			else if (!bar.short || r.status === "cancelled" || r.outcome === "incomplete") {

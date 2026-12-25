@@ -6,7 +6,8 @@ import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { createAgentSessionFromServices, createAgentSessionRuntime, createAgentSessionServices, FooterComponent, InteractiveMode,
 	SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
-import { Container, stripTerminalSequences, type Terminal, type TuiAltScreen } from "@earendil-works/pi-tui";
+import { type Component, Container, stripTerminalSequences, truncateToWidth, visibleWidth, type Terminal, type TuiAltScreen } from "@earendil-works/pi-tui";
+import { statusLine } from "../src/bottom-bar.ts";
 import { openSettings, readSettings } from "../src/settings.ts";
 import type { Result } from "../src/schema.ts";
 import { ReviewStatus } from "../src/status.ts";
@@ -38,6 +39,15 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	ctx.ui.setWidget("probe", tui => { screen = tui as TuiAltScreen; return new Container(); }, { placement: "belowEditor" });
 	ctx.ui.setStatus("tasks", "Tasks 2");
 	ctx.ui.setStatus("cache", "Cache  92%"); // Pi collapses adjacent spaces before measuring.
+	const dock = screen!.children.at(-1);
+	assert.ok(dock instanceof Container && dock.children[0] instanceof FooterComponent);
+	const native: Component = dock.children[0];
+	let contextClicks = 0;
+	native.handleMouse = event => {
+		if (event.type !== "click" || event.button !== "left" || event.x !== 1 || event.y !== native.render(event.width).length - 1) return;
+		contextClicks++;
+		return { handled: true };
+	};
 	const statusBar = new ReviewStatus();
 	const update = statusBar.start(ctx, cwd);
 	const progress = { status: "running", round: 1, scope: "full", model: "test",
@@ -56,8 +66,7 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	const bottom = frame().at(-1)!.trim();
 	assert.equal(bottom, "Cache 92% \uf4af  5s Round 1 Tasks 2");
 	// pi-child dispatches its own timer clicks only with the built-in footer.
-	const dock = screen!.children.at(-1);
-	assert.ok(dock instanceof Container && dock.children[0] instanceof FooterComponent);
+	assert.ok(dock.children[0] instanceof FooterComponent);
 	const timer = bottom.indexOf("5s") + 1;
 	const reviewText = () => frame().slice(0, -1).join("\n");
 	const liveHeader = /Reviews +1 +1 running · 0 finished\b/;
@@ -88,6 +97,7 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	assert.equal(ctx.ui.getEditorText(), "x");
 	ctx.ui.setEditorText("");
 	assert.doesNotMatch(await click(2), /7 tool calls/);
+	assert.equal(contextClicks, 1);
 	assert.doesNotMatch(await click(bottom.length), /7 tool calls/);
 	assert.match(await click(11), /7 tool calls/);
 	assert.equal(screen!.hasOverlay(), false);
@@ -103,6 +113,8 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	columns--;
 	const compact = bottom.replace("Round 1", "R1");
 	assert.equal(frame().at(-1)!.trim(), compact);
+	assert.equal(stripTerminalSequences(dock.children[0].render(columns * 2).at(-1)!).trim(), compact,
+		"wide measurement probes must not republish the expanded label");
 	assert.doesNotMatch(await click(compact.indexOf("Tasks") + 1), /● Running/);
 	assert.match(await click(compact.indexOf(" Tasks")), /● Running/);
 	input!("\x1b");
@@ -121,7 +133,7 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	const row = frame().findIndex(line => line.includes("Short format"));
 	assert.ok(row >= 0, frame().join("\n"));
 	assert.match(await click(6, row + 1), /Short format\s+On/);
-	assert.equal(frame().at(-1)!.trim(), "Cache 92% \uf4af  5s R1 Tasks 2");
+	assert.equal(frame().at(-1)!.trim(), "Cache 92% \uf4af  \u00a00:05 \u00a0R1 Tasks 2");
 	assert.equal(readSettings(path).bottomBar?.short, true);
 	for (let i = 0; i < 3; i++) {
 		await press("\x1b[B");
@@ -231,8 +243,8 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	statusBar.start(ctx, cwd)({ ...r, round: 13 }, 7000);
 	statusBar.configure(ctx, { bottomBar: { short: true } });
 	const shortFooter = frame().at(-1)!;
-	assert.equal(shortFooter.trim(), "Cache 92% \uf4af  1:07 ×13 Tasks 2");
-	assertColor("success", "1:07");
+	assert.equal(shortFooter.trim(), "Cache 92% \uf4af  \u00a01:07 ×13 Tasks 2");
+	assertColor("success", "\u00a01:07");
 	const shortTime = shortFooter.indexOf("1:07") + 1;
 	assert.match(await click(shortTime), /Reviews +13 +finished +↕/);
 	const newest = /\bR13\b/, oldest = /\bR1\b/;
@@ -271,4 +283,77 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	assert.match(frame().at(-1)!, /×2 ⚠ 1 ℹ 1 Tasks/);
 	statusBar.configure(ctx, {});
 	assert.match(frame().at(-1)!, /2 runs 1 blocking · 1 advisory Tasks/);
+
+	await press("\x1b");
+	// A session-ID footer can reclaim context columns, insert dividers and add
+	// rows above the statuses. Keep the native data long to catch estimated hits.
+	ctx.ui.setStatus("cache", undefined);
+	ctx.ui.setStatus("pi-context", "Context with a long meter");
+	const review = "\uf4af  \u00a00:09 \u00a0R1";
+	const prefix = "界% │ ";
+	// Include an identical visible label elsewhere: only the actual review owns hits.
+	const duplicate = ctx.ui.theme.fg("accent", "\uf4af ") + review.slice(2);
+	ctx.ui.setStatus("tasks", duplicate);
+	statusBar.configure(ctx, { bottomBar: { short: true } });
+	statusBar.start(ctx, cwd)({ ...progress, elapsed: "9s" });
+	const wrapped: Component = dock.children[0];
+	const original = wrapped.render.bind(wrapped);
+	wrapped.render = width => {
+		const [pwd, stats, statuses] = original(width);
+		const wide = original(width + 128)[2];
+		if (!statuses || !wide) return [pwd, stats];
+		assert.ok(wide.endsWith(" " + duplicate));
+		const rendered = wide.slice(0, -1 - duplicate.length).replace("Context with a long meter ", prefix)
+			+ " │ " + duplicate;
+		return [pwd, ...(width < 24 ? ["session ID"] : []), stats, truncateToWidth(rendered, width)];
+	};
+	const decorated = frame().at(-1)!.trimEnd();
+	assert.equal(decorated, `${prefix}${review} │ ${review}`);
+	assert.equal(visibleWidth(review), 12);
+	const start = visibleWidth(prefix) + 1;
+	assert.doesNotMatch(await click(start - 2), /● Running/);
+	assert.doesNotMatch(await click(start + 12), /● Running/);
+	assert.doesNotMatch(await click(start + 15), /● Running/);
+	assert.doesNotMatch(await click(2), /● Running/);
+	assert.equal(contextClicks, 2);
+	assert.match(await click(start), /● Running/);
+	assert.doesNotMatch(await click(start + 11), /● Running/);
+	columns = start + 3;
+	assert.equal(frame().at(-1)!, prefix + "\uf4af...");
+	const clickFooter = (x: number) => wrapped.handleMouse?.({ type: "click", button: "left", x,
+		y: wrapped.render(columns).length - 1, width: columns, height: 4, screenX: x, screenY: terminal.rows - 1,
+		shift: false, alt: false, ctrl: false });
+	assert.equal(clickFooter(start), undefined); // Ellipsis, not review.
+	assert.ok(clickFooter(start - 1)?.handled); // Only the icon is visible.
+	assert.ok(clickFooter(start - 1)?.handled);
+	columns--;
+	assert.equal(clickFooter(start - 1), undefined); // Completely clipped.
+	columns = 90;
+	statusBar.configure(ctx, { bottomBar: { round: false, elapsed: false, findings: false } });
+	assert.doesNotMatch(await click(start), /● Running/);
+});
+
+test("paired short fields use minimum widths without truncating review data", () => {
+	const theme = { fg: (_: string, text: string) => text, style: (text: string) => text } as unknown as Parameters<typeof statusLine>[0];
+	const settings = { bottomBar: { short: true } };
+	const running = { status: "running", round: 1, elapsed: "9s", count: 0 } as const;
+	const finished = { status: "completed", outcome: "clean", count: 0, runs: 4, total: 9000 } as const;
+	for (const [state, expected] of [
+		[running, "\u00a00:09 \u00a0R1"],
+		[{ ...running, elapsed: "10s", round: 10 }, "\u00a00:10 R10"],
+		[{ ...running, elapsed: "1m 0s" }, "\u00a01:00 \u00a0R1"],
+		[{ ...running, elapsed: "10m 0s" }, "10:00 \u00a0R1"],
+		[finished, "\u00a00:09 \u00a0×4"],
+		[{ ...finished, total: 900 }, "900ms \u00a0×4"],
+	] as const) {
+		const line = statusLine(theme, settings, state);
+		assert.equal(stripTerminalSequences(line), "\uf4af  " + expected);
+		assert.equal(visibleWidth(line), 12);
+	}
+	assert.equal(stripTerminalSequences(statusLine(theme, settings, { ...running, elapsed: "1h 2m 3s", round: 123, count: 2, advisoryCount: 1 })),
+		"\uf4af  1:02:03 R123 ⚠ 1 ℹ 1");
+	assert.equal(stripTerminalSequences(statusLine(theme, settings, { ...finished, runs: 123, outcome: "incomplete" })), "\uf4af  \u00a00:09 ×123 Incomplete");
+	assert.equal(stripTerminalSequences(statusLine(theme, { ...settings, statusIcon: false }, running)), "[review] 9s R1");
+	assert.equal(stripTerminalSequences(statusLine(theme, { bottomBar: { short: true, round: false } }, running)), "\uf4af  9s");
+	assert.equal(stripTerminalSequences(statusLine(theme, {}, running)), "\uf4af  9s Round 1");
 });
