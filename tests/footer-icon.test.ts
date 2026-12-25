@@ -38,7 +38,7 @@ test("Kitty footer icons share the existing two cells and fall back when unavail
 	const findings = { ...running, count: 3 };
 	statusLine(theme, {}, findings, render);
 	statusLine(theme, { bottomBar: { short: true, findings: false } }, findings, render);
-	assert.equal(statusLine(theme, settings, running, render), "\uf4af  12s R2");
+	assert.equal(statusLine(theme, settings, running, render), "\uf4af  \u00a00:12 \u00a0R2");
 	assert.equal(writes.length, 0);
 	for (const state of [findings,
 		{ status: "completed", outcome: "changes_required", count: 12, runs: 1, total: 5000 } as const]) {

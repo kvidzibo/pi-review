@@ -77,10 +77,10 @@ Open **/pi-review → Bottom bar** to choose the fields. Use ↑/↓ and Space o
 
 | Phase | Fields | Full (default) | Short format |
 | --- | --- | --- | --- |
-| During review | Elapsed time, round, finding count | `45s Round 2 3 blocking` | `45s R2 ⚠ 3` |
+| During review | Elapsed time, round, finding count | `45s Round 2 3 blocking` | `0:45 R2 ⚠ 3` |
 | After review | Total time, run count, result | `2m 15s 3 runs Clean` | `2:15 ×3` |
 
-**Short format** uses the status colour alone for clean and failed reviews. If only Result is enabled, the coloured review indicator stays visible. Advisory counts are separate from blocking counts. For example, `1 blocking · 2 advisories` becomes `⚠ 1 ℹ 2` in short format. A clean review with suggestions shows `Clean 2 advisories` or `ℹ 2`. Even in full format, Pi’s built-in footer shortens `Round 2` to `R2` when the shared line would overflow.
+**Short format** reserves 12 terminal cells for the review icon, time and round or run count when all three are shown. The clock (`0:09` at nine seconds) and count are right-aligned; longer values and findings can extend the status. Short format uses the status colour alone for clean and failed reviews. If only Result is enabled, the coloured review indicator stays visible. Advisory counts are separate from blocking counts. For example, `1 blocking · 2 advisories` becomes `⚠ 1 ℹ 2` in short format. A clean review with suggestions shows `Clean 2 advisories` or `ℹ 2`. Even in full format, Pi’s built-in footer shortens `Round 2` to `R2` when the shared line would overflow.
 
 In `review.json`, the optional `bottomBar` object accepts `short` (default `false`) and `round`, `elapsed`, `findings`, `result`, `runs`, `total` (default `true`). For example, `"bottomBar": { "short": true, "runs": false }` hides the run count and shortens the other fields.
 
