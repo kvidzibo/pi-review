@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { AdaptiveReviewer, canAdapt, defaultSavingModel } from "../src/adaptive.ts";
 import { parsePin } from "../src/models.ts";
 import { adaptiveDefaults } from "../src/schema.ts";
@@ -100,6 +101,100 @@ test("sharing is opt-in, stores only pacing inputs and tolerates a broken cache"
 	assert.equal(unavailable.decide(config, opus, now)?.saving, true);
 });
 
+function bridge(t: TestContext) {
+	const dir = mkdtempSync(join(tmpdir(), "pi-review-bridge-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const modules = join(dir, "npm", "node_modules");
+	const sdk = join(modules, "@anthropic-ai", "claude-agent-sdk");
+	mkdirSync(sdk, { recursive: true });
+	mkdirSync(join(modules, "pi-claude-bridge"));
+	writeFileSync(join(modules, "pi-claude-bridge", "package.json"), "{}");
+	writeFileSync(join(sdk, "index.js"), "module.exports = {}");
+	const mock = { calls: 0, closed: 0, usage: async (): Promise<unknown> => null, executable: "" };
+	createRequire(import.meta.url)(sdk).query = ({ options }: { options: { pathToClaudeCodeExecutable: string } }) => ({
+		usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors }: { skipBehaviors: boolean }) {
+			assert.equal(skipBehaviors, true);
+			mock.executable = options.pathToClaudeCodeExecutable;
+			mock.calls++;
+			return mock.usage();
+		},
+		close() { mock.closed++; },
+	});
+	return { dir, mock, tracker: new AdaptiveReviewer(dir), signal: new AbortController().signal };
+}
+
+test("only missing usage triggers a plan check; refreshed percentages drive pacing and are shared", async t => {
+	const { dir, mock, tracker, signal } = bridge(t);
+	const time = Math.floor(Date.now() / 1000);
+	const window = (utilization: number, seconds: number) => ({ utilization, resets_at: new Date((time + seconds) * 1000).toISOString() });
+	tracker.observe({ headers: { [header + "5h-utilization"]: ".9", [header + "5h-reset"]: String(time + 14400) } }, time - 1800);
+	mock.usage = async () => ({ rate_limits_available: true, rate_limits: {
+		five_hour: window(20, 14400), seven_day: window(41, 362880),
+	} });
+	await tracker.select(adaptiveDefaults, opus, signal);
+	await tracker.select(config, parsePin(defaultSavingModel), signal);
+	assert.equal(mock.calls, 0);
+	const refreshed = await tracker.select(config, opus, signal);
+	assert.deepEqual(refreshed, { usage: "5h 20% · 7d 41%", saving: false, reason: "On pace" });
+	assert.deepEqual(await new AdaptiveReviewer(dir).select(config, opus, signal), refreshed);
+	assert.equal(mock.calls, 1);
+	assert.equal(mock.closed, 1);
+});
+
+test("a linked agent directory uses Bridge's SDK and absolute Claude executable", async t => {
+	const { dir, mock, signal } = bridge(t);
+	const linked = dir + "-link";
+	symlinkSync(dir, linked, "junction");
+	t.after(() => rmSync(linked, { recursive: true, force: true }));
+	const pathToClaudeCodeExecutable = join(dir, "claude");
+	writeFileSync(join(dir, "claude-bridge.json"), JSON.stringify({ provider: { pathToClaudeCodeExecutable } }));
+	await new AdaptiveReviewer(linked).select(config, opus, signal);
+	assert.equal(mock.executable, pathToClaudeCodeExecutable);
+});
+
+test("a concurrent chat response wins for its window without hiding refreshed weekly pressure", async t => {
+	const { dir, mock, tracker, signal } = bridge(t);
+	const time = Math.floor(Date.now() / 1000);
+	mock.usage = async () => {
+		new AdaptiveReviewer(dir).observe({ headers: {
+			[header + "5h-utilization"]: ".2", [header + "5h-reset"]: String(time + 14400),
+		} });
+		return { rate_limits_available: true, rate_limits: {
+			five_hour: { utilization: 10, resets_at: new Date((time + 14400) * 1000).toISOString() },
+			seven_day: { utilization: 70, resets_at: new Date((time + 362880) * 1000).toISOString() },
+		} };
+	};
+	const result = await tracker.select(config, opus, signal);
+	assert.equal(result?.usage, "5h 20% · 7d 70%");
+	assert.equal(result?.saving, true);
+});
+
+test("unavailable, invalid or failed refresh conserves quota; cancellation still stops selection", async t => {
+	const { tracker, mock, signal } = bridge(t);
+	for (const usage of [
+		async () => ({ rate_limits_available: true, rate_limits: null }),
+		async () => ({ rate_limits_available: true, rate_limits: { five_hour: { utilization: null, resets_at: "invalid" } } }),
+		async () => { throw new Error("unavailable"); },
+	]) {
+		mock.usage = usage;
+		assert.equal((await tracker.select(config, opus, signal))?.saving, true);
+	}
+	const time = Math.floor(Date.now() / 1000);
+	mock.usage = async () => ({ rate_limits_available: true, rate_limits: {
+		five_hour: { utilization: 30, resets_at: new Date((time + 14400) * 1000).toISOString() },
+	} });
+	// Ten points ahead in one window: below switchAt but above returnAt.
+	assert.equal((await tracker.select(config, opus, signal))?.saving, false);
+	tracker.observe({ headers: { [header + "5h-utilization"]: ".3", [header + "5h-reset"]: String(time + 14400) } }, time - 1800);
+	mock.usage = () => new Promise(() => {});
+	const controller = new AbortController();
+	const pending = tracker.select(config, opus, controller.signal);
+	controller.abort();
+	await assert.rejects(pending, { name: "AbortError" });
+	assert.equal(mock.calls, 5);
+	assert.equal(mock.closed, 5);
+});
+
 test("reject invalid or mismatched pairs and expire windows independently", () => {
 	const tracker = new AdaptiveReviewer();
 	const decide = (time = now) => tracker.decide(config, opus, time)!;
@@ -115,7 +210,7 @@ test("reject invalid or mismatched pairs and expire windows independently", () =
 	tracker.observe({ headers: { [header + "7d-utilization"]: "0", [header + "7d-reset"]: String(now + 3600) } }, now + 100);
 	assert.equal(decide(now + 1800).usage, "7d 0%");
 	assert.match(decide(now + 1800).reason, /Waiting for both/);
-	assert.equal(decide(now + 1900).saving, false);
+	assert.equal(decide(now + 1900).saving, true);
 	tracker.observe({ headers: { [header + "5h-utilization"]: ".9", [header + "5h-reset"]: String(now + 2001) } }, now + 2000);
 	assert.equal(decide(now + 2000).usage, "5h 90%");
 	assert.match(decide(now + 2001).reason, /Usage unavailable/);

@@ -60,9 +60,9 @@ function reviewSession(parent: ExtensionContext["sessionManager"], cwd: string) 
 	return SessionManager.create(cwd, dir, { parentSession });
 }
 
-export function createReviewer(events: EventBus, ctx: Pick<ExtensionContext, "modelRegistry" | "model" | "thinkingLevel" | "sessionManager">,
+export async function createReviewer(events: EventBus, ctx: Pick<ExtensionContext, "modelRegistry" | "model" | "thinkingLevel" | "sessionManager">,
 	settings: Settings, sessionCwd: string, account: (message: AssistantMessage) => void, onToolCall: () => void,
-	exhausted: Set<string>, adaptive: AdaptiveReviewer, bash?: ReturnType<typeof bashInspection>, forced?: Input["reviewer"]) {
+	exhausted: Set<string>, adaptive: AdaptiveReviewer, signal: AbortSignal, bash?: ReturnType<typeof bashInspection>, forced?: Input["reviewer"]) {
 	function find({ provider, id }: ModelRef) {
 		return ctx.modelRegistry.find(provider, id);
 	}
@@ -81,7 +81,7 @@ export function createReviewer(events: EventBus, ctx: Pick<ExtensionContext, "mo
 	const configured = pin ? find(pin) : ctx.model;
 	// Pin this choice for the entire review, including any retries. Responses
 	// from this attempt inform the next review, never the current one.
-	const pace = adaptive.decide(settings.adaptive, configured);
+	const pace = await adaptive.select(settings.adaptive, configured, signal);
 	const alternative = pace?.saving ? find(parsePin(settings.adaptive?.savingModel ?? defaultSavingModel)) : undefined;
 	if (pace?.saving && !alternative) pace.reason = "Saving model unavailable · Using the configured reviewer";
 	const primary = alternative ?? configured;
