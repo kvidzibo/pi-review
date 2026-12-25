@@ -1,3 +1,4 @@
+import { isBlocking } from "./findings.ts";
 import { ancestor, branch, commit, defaultTarget, git } from "./git.ts";
 import { locked, save, writeReport } from "./history.ts";
 import type { Input, Issue, Result, Run, Settings } from "./schema.ts";
@@ -17,9 +18,10 @@ export interface Worktree { cwd: string; dir: string }
 function decide(run: Run, settings: Settings) {
 	const failed = run.status !== "completed";
 	run.partial = run.limits.length > 0;
-	run.rereview = failed || (run.partial && !run.blocked) || run.findings.some(i => ["critical", "high"].includes(i.severity)) ||
-		run.findings.filter(i => i.severity === "medium").length > settings.mediumLimit;
-	run.outcome = failed ? "failed" : run.findings.length ? "changes_required" : run.limits.length ? "incomplete" : "clean";
+	const blocking = run.findings.filter(isBlocking);
+	run.rereview = failed || (run.partial && !run.blocked) || blocking.some(i => ["critical", "high"].includes(i.severity)) ||
+		blocking.filter(i => i.severity === "medium").length > settings.mediumLimit;
+	run.outcome = failed ? "failed" : blocking.length ? "changes_required" : run.limits.length ? "incomplete" : "clean";
 }
 
 export async function review({ cwd, dir }: Worktree, input: Input, settings: Settings, model: string,

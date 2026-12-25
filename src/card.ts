@@ -1,5 +1,6 @@
 import type { Theme, ThemeBg, ThemeColor } from "@earendil-works/pi-coding-agent";
 import { parseColor, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
+import { disposition, findingCount, previewFindings } from "./findings.ts";
 import { plain, reviewAction } from "./history.ts";
 import type { CardResult, Issue, Progress, Result } from "./schema.ts";
 
@@ -22,10 +23,6 @@ export function verdictColor(r: Outcome): ThemeColor {
 
 export function verdict(r: Outcome, theme: Theme) {
 	return theme.style(verdictLabel(r), { fg: verdictColor(r), bold: true });
-}
-
-export function findingCount(n: number) {
-	return `${n} finding${n === 1 ? "" : "s"}`;
 }
 
 export function toolCallCount(n: number) {
@@ -62,14 +59,15 @@ export function findingRows(findings: Result["findings"], theme: Theme, width: n
 	const idWidth = findings.reduce((max, f) => Math.max(max, visibleWidth(plain(f.id))), 0);
 	const severityWidth = findings.reduce((max, f) => Math.max(max, f.severity.length), 0);
 	const titleWidth = findings.reduce((max, f) => Math.max(max, visibleWidth(plain(f.title))), 0);
-	const titleColumn = idWidth + severityWidth + 4;
+	const titleColumn = idWidth + severityWidth + 8 + 6; // Both dispositions are eight columns.
 	// Keep wrapped overview text under its title unless the prefix would crowd it out.
 	const hang = mode === "overview" && width - titleColumn >= 20;
 	const indent = " ".repeat(titleColumn);
 	for (const f of findings) {
 		if (evidence && rows.length) rows.push("");
 		const id = plain(f.id);
-		const prefix = theme.fg("muted", id) + " ".repeat(idWidth - visibleWidth(id) + 2) + theme.fg(severityColors[f.severity], f.severity);
+		const prefix = theme.fg("muted", id) + " ".repeat(idWidth - visibleWidth(id) + 2)
+			+ theme.fg("muted", disposition(f)) + "  " + theme.fg(severityColors[f.severity], f.severity);
 		const title = plain(f.title);
 		if (hang || titleColumn + visibleWidth(title) <= width) {
 			const [first, ...rest] = hang ? wrapTextWithAnsi(title, width - titleColumn) : [title];
@@ -157,7 +155,7 @@ export function reviewCard(r: ReviewDisplay, theme: Theme, options: CardOptions)
 		const round = `Round ${r.round} · ${r.scope}`;
 		if (r.status === "running") {
 			const stats = [muted(plain(r.elapsed)), theme.fg("text", toolCallCount(r.toolCalls)),
-				theme.fg(r.count ? "warning" : "muted", findingCount(r.count))];
+				theme.fg(r.count > (r.advisoryCount ?? 0) ? "warning" : "muted", findingCount(r))];
 			const progress = stats.join(dot);
 			if (visibleWidth(progress) <= width) fields([title, muted(round), progress]);
 			else {
@@ -171,7 +169,7 @@ export function reviewCard(r: ReviewDisplay, theme: Theme, options: CardOptions)
 		const metadata = [muted(plain(r.head.slice(0, 10))), muted(plain(r.model))];
 		if (r.thinking) metadata.push(muted(`thinking: ${plain(r.thinking)}`));
 		if (r.status === "running" && r.diffSize !== undefined) metadata.push(diffLabel(r.diffSize, theme));
-		fields(metadata, r.status !== "running" && r.outcome === "clean" ? muted("No findings") : "");
+		fields(metadata, r.status !== "running" && r.outcome === "clean" && !r.findings.length ? muted("No findings") : "");
 		if (r.status === "running" && r.pace) lines.push(paceLine(r.pace, theme));
 		if (r.fallback) lines.push(theme.fg("warning", `Fallback from ${plain(r.fallback.from)}: ${plain(r.fallback.reason)}`));
 		if (cwd) lines.push(muted(plain(cwd)));
@@ -181,13 +179,13 @@ export function reviewCard(r: ReviewDisplay, theme: Theme, options: CardOptions)
 		}
 
 		if (expanded || r.status !== "completed") lines.push("", theme.fg("text", plain(r.summary)));
-		if (r.findings.length) lines.push("", ...findingRows(r.findings.slice(0, expanded ? undefined : 4), theme, width, expanded ? "evidence" : "compact"));
+		if (r.findings.length) lines.push("", ...findingRows(expanded ? r.findings : previewFindings(r.findings, 4), theme, width, expanded ? "evidence" : "compact"));
 		if (!expanded && r.findings.length > 4) lines.push(muted(`… ${r.findings.length - 4} more`));
 		for (const limit of r.limits) lines.push(theme.fg("warning", `Limit: ${plain(limit)}`));
-		if (r.outcome !== "clean") {
+		if (r.outcome !== "clean" || r.findings.length) {
 			lines.push("");
 			const hint = key ? muted(`${key} ${expanded ? "collapse" : "details"}`) : "";
-			row(theme.fg("text", findingCount(r.findings.length)) + nextStep(r, theme), hint);
+			row(theme.fg("text", findingCount(r.findings)) + nextStep(r, theme), hint);
 		}
 		if (expanded) {
 			if (r.report) lines.push("", muted("Report  ") + theme.fg("text", plain(r.report)));

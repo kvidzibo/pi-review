@@ -22,7 +22,7 @@ function invalidLocation({ file, line }: { file?: string; line?: number }) {
 function locationRetry(pending: Map<number, ToolCall["arguments"] | undefined>, finding: Issue) {
 	const matches = [...pending].filter(([, old]) =>
 		typeof old?.line === "number" && old.file === undefined &&
-		old.severity === finding.severity && old.title === finding.title && old.evidence === finding.evidence &&
+		old.disposition === finding.disposition && old.severity === finding.severity && old.title === finding.title && old.evidence === finding.evidence &&
 		(old.line === finding.line || (!finding.file && !finding.line)));
 	return matches.length === 1 ? matches[0][0] : undefined;
 }
@@ -44,8 +44,6 @@ const direct: Tool[] = [
 			page: Type.Optional(Type.Integer({ minimum: 1, maximum: 2147483647 })),
 			context: Type.Optional(Type.Integer({ minimum: 0, maximum: 200 })),
 			start: Type.Optional(Type.Integer({ minimum: 1, maximum: 2147483647 })) }, strict) },
-	{ name: "log_an_issue", description: "Record a confirmed defect. Only include retryId when correcting that specific rejected finding.",
-		parameters: Type.Object({ ...issue.properties, retryId: Type.Optional(Type.Integer({ minimum: 1 })) }, strict) },
 	{ name: "finish_review", description: "Complete the review. Call alone. Include skippedDiffReason only if diffs remain. Use limits for other gaps, otherwise [].",
 		parameters: Type.Object({ ...reportFields, skippedDiffReason: Type.Optional(text(512)) }, strict) },
 ];
@@ -80,9 +78,20 @@ function result(text: string, terminate = false) {
 	return { content: [{ type: "text" as const, text }], details: {}, terminate };
 }
 
-export function reviewTools(bash: boolean) {
+// A parent loaded before the update still has a strict history schema and
+// the old review protocol. Keep its tool and finding events defect-only.
+function issueTool(dispositions: boolean): Tool {
+	const { disposition, ...fields } = issue.properties;
+	const description = dispositions ? "Record a blocking defect or advisory suggestion. Set disposition independently of severity." : "Record a confirmed defect.";
+	return {
+		name: "log_an_issue", description: description + " Only include retryId when correcting that specific rejected finding.",
+		parameters: Type.Object({ ...fields, ...(dispositions && { disposition }), retryId: Type.Optional(Type.Integer({ minimum: 1 })) }, strict),
+	};
+}
+
+export function reviewTools(bash: boolean, dispositions = true) {
 	const inspections = bash ? [...reads, bashTool] : reads;
-	const tools: Tool[] = [...inspections, ...direct, {
+	const tools: Tool[] = [...inspections, ...direct, issueTool(dispositions), {
 		name: "codemode",
 		description: `Run async JavaScript in a fresh sandbox. Batch up to 16 reads with await tools.<name>(args) (${inspections.map(t => t.name).join(", ")}); returns text, throws on failure. Use text(value) or return. Call git and reporting tools directly.`,
 		parameters: Type.Object({ code: text(inspectionLimit) }, strict),
@@ -103,7 +112,7 @@ function legacyModel(name: string, provider?: string) {
 export default async function worker(pi: ExtensionAPI) {
 	if (!process.send || !process.env.PI_REVIEW_WORKER) throw new Error("Expected review worker.");
 	process.once("disconnect", () => process.exit(1));
-	const { base, head, model: requested, thinking, bash, provider, requireProvider = !!provider } = JSON.parse(process.env.PI_REVIEW_WORKER);
+	const { base, head, model: requested, thinking, bash, provider, requireProvider = !!provider, dispositions = false } = JSON.parse(process.env.PI_REVIEW_WORKER);
 	const model = typeof requested === "string" ? legacyModel(requested, provider) : requested;
 	if (!model) return send({ type: "failure", error: "Inconsistent review worker model. Check the reviewer and reload Pi." });
 	const cwd = process.cwd();
@@ -112,7 +121,7 @@ export default async function worker(pi: ExtensionAPI) {
 	});
 	if (!inspection) return;
 	const { inspect, remaining } = inspection;
-	const { inspections, tools } = reviewTools(bash);
+	const { inspections, tools } = reviewTools(bash, dispositions);
 	const pending = new Map<number, ToolCall["arguments"] | undefined>();
 	const logged = new Map<string, number | undefined>();
 	let nextRetry = 1, corrections = 0, turns = 0, sequence = 0;
@@ -151,15 +160,15 @@ export default async function worker(pi: ExtensionAPI) {
 				if (name === "log_an_issue") {
 					const { retryId, ...finding } = args as Issue & { retryId?: number };
 					if (invalidLocation(finding)) throw new Error("Use a repository-relative file with line, or omit both.");
-					const { severity, title, evidence, file, line } = finding;
-					const key = JSON.stringify([severity, title, evidence, file, line]);
+					const { disposition, severity, title, evidence, file, line } = finding;
+					const key = JSON.stringify([disposition, severity, title, evidence, file, line]);
 					if (retryId !== undefined && !pending.has(retryId) && logged.get(key) !== retryId) throw new Error("Unknown retryId.");
 					// An explicit retry may confirm a finding already submitted without its ID.
 					const correction = retryId ?? (logged.has(key) ? logged.get(key) : locationRetry(pending, finding));
 					if (!logged.has(key)) send({ type: "finding", finding });
 					if (correction !== undefined) pending.delete(correction);
 					logged.set(key, correction);
-					return result("Logged");
+					return result(disposition ? `Logged ${disposition} finding` : "Logged");
 				}
 				if (name === "finish_review") {
 					if (calls.length !== 1) throw new Error("Call finish_review alone.");

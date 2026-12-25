@@ -29,13 +29,17 @@ function toolInput<T extends TSchema>(schema: T) {
 export const reviewArgs = toolInput(input);
 
 export const issue = Type.Object({
+	disposition: StringEnum(["blocking", "advisory"] as const),
 	severity: StringEnum(["critical", "high", "medium", "low"] as const),
 	title: text(180), evidence: text(6000), file: Type.Optional(text(1024)), line: Type.Optional(Type.Integer({ minimum: 1 })),
 }, strict);
-export type Issue = Static<typeof issue>;
 const sessionId = Type.Optional(Type.String({ pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]*$" }));
 const fallback = Type.Optional(Type.Object({ from: Type.String(), reason: Type.String(), sessionId }, strict));
-const finding = Type.Object({ ...issue.properties, id: text(64), resolution: Type.Optional(text()) }, strict);
+// Saved reports and session entries predate disposition. Missing means blocking.
+const finding = Type.Object({
+	...issue.properties, disposition: Type.Optional(issue.properties.disposition), id: text(64), resolution: Type.Optional(text()),
+}, strict);
+export type Issue = Omit<Static<typeof finding>, "id" | "resolution">;
 export const result = Type.Object({
 	round: Type.Integer(), scope: StringEnum(["full", "fix"] as const),
 	status: StringEnum(["completed", "failed", "cancelled"] as const),
@@ -63,7 +67,8 @@ export const progress = Type.Object({
 	diffSize,
 	pace: Type.Optional(Type.Object({ usage: Type.String(), saving: Type.Boolean(), reason: Type.String() }, strict)),
 	status: Type.Literal("running"), round: result.properties.round, scope: result.properties.scope,
-	head: Type.String(), model: Type.String(), fallback, thinking: Type.String(), count: Type.Integer(), toolCalls: Type.Integer(), elapsed: Type.String(),
+	head: Type.String(), model: Type.String(), fallback, thinking: Type.String(), count: Type.Integer(),
+	advisoryCount: Type.Optional(Type.Integer({ minimum: 0 })), toolCalls: Type.Integer(), elapsed: Type.String(),
 }, strict);
 export type Progress = Static<typeof progress>;
 

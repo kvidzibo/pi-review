@@ -1,6 +1,7 @@
 import type { ExtensionUIContext, Theme } from "@earendil-works/pi-coding-agent";
 import { Container, isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { diffLabel, duration, findingCount, findingRows, paceLine, type ReviewDisplay, toolCallCount, verdict } from "./card.ts";
+import { diffLabel, duration, findingRows, paceLine, type ReviewDisplay, toolCallCount, verdict } from "./card.ts";
+import { findingCount } from "./findings.ts";
 import { plain } from "./history.ts";
 import type { Progress } from "./schema.ts";
 
@@ -44,7 +45,7 @@ function layout(entries: readonly Entry[], live: Row[], theme: Theme, width: num
 			if (lines.length) lines.push(divider);
 			const title = muted(id.padEnd(idWidth)) + "  " + status;
 			const count = r.status === "running" ? r.count : r.findings.length;
-			const findings = findingCount(count);
+			const findings = findingCount(r.status === "running" ? r : r.findings);
 			const stats = [count ? findings : muted(findings)];
 			if (r.status === "running") stats.push(muted(toolCallCount(r.toolCalls)));
 			const line = title + " ".repeat(statusWidth - visibleWidth(status)) + dot + muted(time.padStart(timeWidth)) + dot + stats.join(dot);

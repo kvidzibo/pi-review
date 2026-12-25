@@ -12,7 +12,7 @@ import { duration, reviewCard } from "../src/card.ts";
 import { history } from "../src/history.ts";
 import { overview, type Entry } from "../src/overview.ts";
 import type { Result } from "../src/schema.ts";
-import { taskSummary } from "../src/summary.ts";
+import { reviewNotice, taskSummary } from "../src/summary.ts";
 import { getCurrentSystemPrompt, validateToolArguments, type ProviderResponse, type ToolCall } from "@earendil-works/pi-ai";
 import { Value } from "typebox/value";
 import extension, { parseSettings } from "../src/index.ts";
@@ -75,6 +75,7 @@ test("compact review parameters retain argument shapes and enforce limits before
 	assert.ok(declaration.length < 600);
 	// Bound the always-present parent context, not just the tool declaration.
 	assert.ok(declaration.length + promptSnippet.length + promptGuidelines.join(" ").length < 900);
+	assert.match(promptGuidelines.join(" "), /blocking findings.*Advisories are optional/);
 	assert.doesNotMatch(promptGuidelines.join(" "), /review_resolve|validation|Per-review tools/);
 	const parse = (args: ToolCall["arguments"]) => validateToolArguments(tools.review, { type: "toolCall", id: "id", name, arguments: args });
 	const review = { cwd: ".", base: "main", requirements: "spec" };
@@ -234,11 +235,11 @@ test("detailed recap gives each round its own verdict and evidence in chronologi
 	const overview = stripTerminalSequences(taskSummary([{ cwd: "/tmp/tree", target: "main",
 		rounds: [{ r, durationMs: 85000 }, { r: latest, durationMs: 57000 }],
 	}], "detailed", theme, 26));
-	assert.match(overview, /Round 2 · full · 1 finding.*R2-F1.*Re-review after fixes.*\/review recap/s);
+	assert.match(overview, /Round 2 · full · 1 blocking.*R2-F1.*Re-review after fixes.*\/review recap/s);
 	assert.doesNotMatch(overview, /Evidence 1|R1-F5/);
 	const text = render(latest);
-	assert.match(text, /\[review summary\]\s+2 reviews · 2m 22s\s+\/tmp\/tree vs main\s+Round 1 · Changes required +─+ +5 findings/);
-	assert.match(text, /base…first · full · test\/model · 1m 25s\s+First pass.*R1-F5.*code.ts:5\s+Evidence 5\s+Round 2 · Changes required +─+ +1 finding/s);
+	assert.match(text, /\[review summary\]\s+2 reviews · 2m 22s\s+\/tmp\/tree vs main\s+Round 1 · Changes required +─+ +5 blocking/);
+	assert.match(text, /base…first · full · test\/model · 1m 25s\s+First pass.*R1-F5.*code.ts:5\s+Evidence 5\s+Round 2 · Changes required +─+ +1 blocking/s);
 	assert.match(text, /base…second · full · test\/model · 57s\s+Checked fixes.*R2-F1.*Evidence 1\s+Next +Re-review after fixes/s);
 	assert.equal(text.match(/Next/g)?.length, 1);
 	assert.doesNotMatch(text, /Cycle|Not reported again|comment\.md/);
@@ -251,7 +252,7 @@ test("detailed recap gives each round its own verdict and evidence in chronologi
 	const retry = stripTerminalSequences(taskSummary([{ cwd: "/tmp/tree", target: "main",
 		rounds: [{ r: failed, durationMs: 500 }, { r: clean, durationMs: 57000 }],
 	}], "detailed", theme));
-	assert.match(retry, /Round 1 · × Failed.*5 findings.*First pass.*Evidence 5\s+Round 2 \(retry\) · ✓ Clean.*Checked fixes/s);
+	assert.match(retry, /Round 1 · × Failed.*5 blocking.*First pass.*Evidence 5\s+Round 2 \(retry\) · ✓ Clean.*Checked fixes/s);
 	const single = stripTerminalSequences(taskSummary([{ cwd: "/tmp/tree", target: "main",
 		rounds: [{ r, durationMs: 85000 }],
 	}], "detailed", theme));
@@ -290,19 +291,19 @@ test("review overview aligns live and finished stats and wraps within Pi Child�
 		assert.ok(raw[4].includes(theme.bold(live.cwd)));
 		const past = lines.find(line => line.includes("Changes required"))!;
 		assert.match(lines[3], /^ R11 +● Running +· +8s +· +0 findings +· +1 tool call$/);
-		assert.match(past, /^ R9 +Changes required +· +1m 12s +· +1 finding/);
+		assert.match(past, /^ R9 +Changes required +· +1m 12s +· +1 blocking/);
 		const totals = "Diff: 137 files +12,846 −3,992";
 		if (width === 78) assert.equal(lines[lines.indexOf(past) + 1].trim(), totals);
 		else assert.ok(past.endsWith("·  " + totals));
 		assert.equal(lines[3].indexOf("·"), past.indexOf("·"));
-		assert.equal(lines[3].lastIndexOf("0 findings"), past.indexOf("1 finding"));
-		assert.match(lines.join("\n"), /62% · Saving quota.*Fallback from primary: unavailable.*R9-F1 +high +Retry/s);
+		assert.equal(lines[3].lastIndexOf("0 findings"), past.indexOf("1 blocking"));
+		assert.match(lines.join("\n"), /62% · Saving quota.*Fallback from primary: unavailable.*R9-F1 +blocking +high +Retry/s);
 		const compact = lines.join("").replaceAll(" ", "");
 		for (const text of [path, "Retry".repeat(28) + "timeout", file + ":42"]) assert.ok(compact.includes(text));
 	}
 	live.result.elapsed = "1h 12m 15s";
 	const updated = widget.render(283).map(stripTerminalSequences);
-	assert.equal(updated[3].indexOf("0 findings"), updated.find(line => line.includes("Changes required"))!.indexOf("1 finding"));
+	assert.equal(updated[3].indexOf("0 findings"), updated.find(line => line.includes("Changes required"))!.indexOf("1 blocking"));
 	for (const width of [1, 2, 3, 4, 12, 24, 38]) {
 		const lines = widget.render(width).map(stripTerminalSequences);
 		assert.ok(lines.every(line => visibleWidth(line) <= width));
@@ -352,7 +353,7 @@ test("review renderer adapts to terminal width, expansion and review policy", ()
 	}
 	const recap = taskSummary(groups, "compact", theme);
 	const compact = stripTerminalSequences(recap);
-	assert.match(compact, /\[review summary\] Changes required.*R3-F1 +medium +Session 界 expired\s+src\/auth.ts:42.*R3-F3.*… 2 more/s);
+	assert.match(compact, /\[review summary\] Changes required.*R3-F1 +blocking +medium +Session 界 expired\s+src\/auth.ts:42.*R3-F3.*… 2 more/s);
 	assert.doesNotMatch(compact, /R3-F4|Evidence|comment.md|[╭╰│]/);
 	const wide = view(collapsed);
 	assert.doesNotMatch(wide, /test\/model ·|thinking:/);
@@ -405,13 +406,13 @@ test("review renderer adapts to terminal width, expansion and review policy", ()
 		assert.ok(view(card(result, false, { ...renderContext, durationMs })).includes(`Round 3 · fix · ${expected}`));
 	}
 	assert.match(wide, /\[review\] Changes required · Round 3 · fix/);
-	assert.match(wide, /R3-F1 +medium +Session 界 expired +src\/auth.ts:42/);
+	assert.match(wide, /R3-F1 +blocking +medium +Session 界 expired +src\/auth.ts:42/);
 	assert.match(wide, /… 1 more/);
 	const aligned = view(card({ ...result, findings: [result.findings[0], { ...result.findings[1], id: "R3-F10", title: "Short" }] }));
 	const columns = aligned.split("\n").filter(line => line.includes("src/auth.ts")).map(line => visibleWidth(line.split("src/auth.ts")[0]));
 	assert.equal(columns.length, 2);
 	assert.equal(columns[0], columns[1]);
-	assert.match(wide, /5 findings · Re-review after fixes +alt\+o details/);
+	assert.match(wide, /5 blocking · Re-review after fixes +alt\+o details/);
 	assert.doesNotMatch(wide, /R3-F5|Evidence|Summary|comment.md/);
 	assert.match(view(collapsed, 44), /expired *\n +src\/auth.ts:42/);
 	assert.equal(view(collapsed), wide);
@@ -615,7 +616,8 @@ async function fallbackReview(t: TestContext, backupReasoning = false) {
 function checkReviewPrompt(request: RequestBody, useDefaults: boolean) {
 	const prompt = JSON.stringify(request.messages.filter(m => m.role === "system"));
 	for (const rule of ["No tests, edits", "call git diff", "log_an_issue", "finish_review", "skippedDiffReason", "Use critical",
-		"Reassess prior findings independently", "Log any still present", "Inspect relevant omitted content"]) {
+		"Reassess prior findings independently", "Log any still present", "Inspect relevant omitted content",
+		"disposition independently of severity", "material test coverage gaps", "low-severity defects", "optional cleanup, redundant tests"]) {
 		assert.ok(prompt.includes(rule), rule);
 	}
 	for (const rule of ["Assess the entire review range", "Inspect relevant callers", "decisive evidence",
@@ -689,7 +691,7 @@ test("an already-running parent can use an updated worker without reloading", as
 	const preset = join(cwd, "legacy.ts");
 	writeFileSync(preset, `export default pi => {
 		${verifyPreset}
-		const { model, requireProvider, ...setup } = JSON.parse(process.env.PI_REVIEW_WORKER);
+		const { model, requireProvider, dispositions, ...setup } = JSON.parse(process.env.PI_REVIEW_WORKER);
 		process.env.PI_REVIEW_WORKER = JSON.stringify({ ...setup, model: model.provider + "/" + model.id,
 			provider: requireProvider ? model.provider : undefined });
 	};`);
@@ -712,8 +714,13 @@ test("an already-running parent can use an updated worker without reloading", as
 	assert.equal(requests.length, 0);
 
 	ctx.model = model("local/team");
-	answers.push(diff, finish);
-	assert.equal((await run()).details.outcome, "clean");
+	const defect = { severity: "low", title: "Missing check", evidence: "No guard" };
+	answers.push([...diff, call("log_an_issue", defect)], finish);
+	const legacy = (await run()).details;
+	assert.equal(legacy.outcome, "changes_required", legacy.summary);
+	assert.deepEqual(legacy.findings, [{ ...defect, id: "R4-F1" }]);
+	const schema = requests[0].tools.find(t => t.function.name === "log_an_issue")!.function.parameters;
+	assert.ok(!("disposition" in schema.properties));
 	assert.deepEqual(requests.map(r => [r.provider, r.model]), Array(2).fill(["local/team", "review"]));
 });
 
@@ -968,7 +975,7 @@ test("quota fallback starts fresh against the same commits, records both session
 			tags: ["replace-review-methodology"], ruleIds: model === "one/main" ? ["reviewer/security"] : [] };
 	});
 	const head = git("rev-parse", "HEAD").toString().trim();
-	answers.push([...diff, call("log_an_issue", { title: "Interrupted", severity: "high", evidence: "Observed" })],
+	answers.push([...diff, call("log_an_issue", { disposition: "blocking", title: "Interrupted", severity: "high", evidence: "Observed" })],
 		() => {
 			git("commit", "-q", "--allow-empty", "-m", "moved");
 			return "429 insufficient_quota";
@@ -1140,7 +1147,7 @@ test("/review stop covers Git discovery and a running worker without cancelling 
 	assert.equal(requests.length, 2);
 	assert.match(notices.at(-1)!, /Round 1.*Checked code/s);
 
-	answers.push(diff, [call("log_an_issue", { title: "Timeout", severity: "high", evidence: "Unbounded wait" })], () => {
+	answers.push(diff, [call("log_an_issue", { disposition: "blocking", title: "Timeout", severity: "high", evidence: "Unbounded wait" })], () => {
 		void command.handler("stop", ctx);
 		return finish;
 	});
@@ -1265,7 +1272,7 @@ test("default Bash retains Pi hooks and cannot replace pinned diff pages", async
 	writeFileSync(join(tree, "code"), "x".repeat(18000) + "last page\n");
 	git("-C", tree, "commit", "-qam", "long patch");
 	writeFileSync(join(tree, "code"), "uncommitted");
-	const finding = { severity: "high", title: "Broken", evidence: "Missing type", file: "code", line: 1 };
+	const finding = { disposition: "blocking", severity: "high", title: "Broken", evidence: "Missing type", file: "code", line: 1 };
 	answers.push([call("bash", { command: "git diff main HEAD -- code | tail -c 100" }),
 		call("bash", { command: "echo forbidden" }), call("bash", { command: "head types.d.ts" }),
 		call("bash", { command: "printf '%20000s' x; exit 7" }), ...reviewDiff],
@@ -1396,7 +1403,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	const diff = call("git", { operation: "diff" });
 	const finish = () => call("finish_review", { summary: "Checked", limits: [] });
 	const { answers, modelRegistry, model } = await mockProvider(t, cwd);
-	answers.push([diff], [call("log_an_issue", { title: "Missing timeout", severity: "high", file: "code", line: 1, evidence: "Never expires" })], [finish()]);
+	answers.push([diff], [call("log_an_issue", { disposition: "blocking", title: "Missing timeout", severity: "high", file: "code", line: 1, evidence: "Never expires" })], [finish()]);
 	const ctx = { cwd, ui, mode: "tui", sessionManager: parent, model: model(), modelRegistry };
 	load();
 	await events.session_start({ type: "session_start", reason: "startup" }, ctx);
@@ -1421,12 +1428,12 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	assert.match(live[0], liveHeader);
 	assert.match(live[0], /R1 +● Running.*0 findings.*0 tool calls/);
 	assert.doesNotMatch(live[0], /Diff/);
-	assert.match(live.at(-1)!, /R1 +● Running.*1 finding.*3 tool calls.*Diff: 1 file \+1 −0.*high\s+Missing timeout/s);
+	assert.match(live.at(-1)!, /R1 +● Running.*1 blocking.*3 tool calls.*Diff: 1 file \+1 −0.*high\s+Missing timeout/s);
 	assert.match(screen(), /Reviews +1 +finished\b.*R1 +Changes required.*high\s+Missing timeout/s);
 	assert.doesNotMatch(screen(), /● Running/);
 	assert.ok(screen().includes(cwd));
 	assert.doesNotMatch(screen(), /comment\.md/);
-	assert.match(line(), /\uf4af  .+ 1 run 1 finding Tasks 2$/);
+	assert.match(line(), /\uf4af  .+ 1 run 1 blocking Tasks 2$/);
 	const firstFooter = line();
 	await events.agent_settled({ type: "agent_settled" }, ctx);
 	assert.equal(line(), firstFooter);
@@ -1624,7 +1631,7 @@ test("worktree rounds count attempts across tasks and bases independently of rev
 	// Fail only the final report write, with a high finding already checkpointed.
 	const dir = join(cwd, ".git", "pi-review");
 	const report = join(dir, "comment.md");
-	answers.push(reviewDiff, [call("log_an_issue", { severity: "high", title: "Lost change", evidence: "Stale write" })], () => {
+	answers.push(reviewDiff, [call("log_an_issue", { disposition: "blocking", severity: "high", title: "Lost change", evidence: "Stale write" })], () => {
 		rmSync(report);
 		mkdirSync(report);
 		return finishReview();
@@ -1640,7 +1647,7 @@ test("worktree rounds count attempts across tasks and bases independently of rev
 	assert.equal(result.rereview, true);
 	assert.equal(result.report, "");
 	assert.match(result.summary, /Could not write review report:.*(EISDIR|ENOTDIR|EPERM).*Checked code/s);
-	assert.deepEqual(result.findings, [{ id: "R8-F1", severity: "high", title: "Lost change", evidence: "Stale write" }]);
+	assert.deepEqual(result.findings, [{ disposition: "blocking", id: "R8-F1", severity: "high", title: "Lost change", evidence: "Stale write" }]);
 	assert.deepEqual(failure.details, { ...result, round: 8, thinking: failure.details.thinking });
 	assert.deepEqual(entries.at(-1), failure.details);
 	const saved = history(dir).at(-1)!;
@@ -1681,7 +1688,7 @@ test("only current task review results reach the terminal once at settlement", a
 		}, setFooter() { assert.fail("Replaced a custom footer"); } },
 		model: model(), modelRegistry,
 	};
-	const issue = call("log_an_issue", { title: "Expiry\ncheck", severity: "high", evidence: "No timeout" });
+	const issue = call("log_an_issue", { disposition: "blocking", title: "Expiry\ncheck", severity: "high", evidence: "No timeout" });
 	const finish = (summary: string, limits: string[] = []) => call("finish_review", { summary, limits, blocked: !!limits.length });
 	const run = async (...calls: ReturnType<typeof call>[]) => {
 		if (calls.length) answers.push(reviewDiff, ...calls.map(action => [action]));
@@ -1698,7 +1705,7 @@ test("only current task review results reach the terminal once at settlement", a
 	await settle();
 	await settle();
 	assert.equal(notices.length, 1);
-	assert.match(notices[0], /\[review summary\] ✓ Clean.*Checked again.*Round 1: 1 finding → Round 2: ✓ Clean/s);
+	assert.match(notices[0], /\[review summary\] ✓ Clean.*Checked again.*Round 1: 1 blocking → Round 2: ✓ Clean/s);
 	assert.doesNotMatch(notices[0], /Not reported again|R1-F1|Expiry check|No timeout/);
 
 	mode("detailed");
@@ -1723,7 +1730,7 @@ test("only current task review results reach the terminal once at settlement", a
 	git("checkout", "-qb", "other");
 	await run(finish("New cycle"));
 	await settle();
-	assert.match(notices[2], /✓ Clean.*New cycle.*1 finding.*Old cycle.*R6-F1.*Expiry check/s);
+	assert.match(notices[2], /✓ Clean.*New cycle.*1 blocking.*Old cycle.*R6-F1.*Expiry check/s);
 	assert.doesNotMatch(notices[2], /Not reported again/);
 	await run(finish("Clean"));
 	await settle();
@@ -1850,10 +1857,45 @@ test("diff pages report outstanding paths and other limits cannot hide missing d
 	assert.match(changed.details.limits[0], /Paths needing a complete git diff: 2/);
 });
 
+test("advisories survive worker logging, structured results, cards and summaries without requiring changes", async t => {
+	const { answers, run, requests, diff, finish, tool, updates } = await fallbackReview(t);
+	const suggestion = { title: "Redundant test", evidence: "Same assertion twice", severity: "low", disposition: "advisory" };
+	answers.push([...diff, call("log_an_issue", suggestion)], finish);
+	const output = await run();
+	const r: Result = output.structuredContent;
+	assert.equal(r.outcome, "clean", r.summary);
+	assert.equal(r.rereview, false);
+	assert.ok(Value.Check(tool.outputSchema, r));
+	assert.deepEqual(r.findings, [{ ...suggestion, id: "R1-F1" }]);
+	assert.deepEqual(JSON.parse(output.content[0].text), r);
+	const schema = requests[0].tools.find(t => t.function.name === "log_an_issue")!.function.parameters;
+	assert.ok(schema.required?.includes("disposition"));
+	assert.match(JSON.stringify(requests[1].messages.at(-1)), /Logged advisory finding/);
+	assert.match(updates.at(-1)!.content[0].text, /1 advisory/);
+	assert.match(reviewNotice(r, 500), /clean · 1 advisory.*R1-F1 advisory LOW.*Same assertion twice/s);
+	const view = (result: Result) => reviewCard(result, theme, { expanded: false, key: "alt+o", outputPad: 1 })
+		.render(96).map(stripTerminalSequences).join("\n");
+	const card = view(r);
+	assert.match(card, /✓ Clean.*R1-F1 +advisory +low +Redundant test.*1 advisory +alt\+o details/s);
+	assert.doesNotMatch(card, /No findings|Changes required|Re-review/);
+	for (const mode of ["compact", "detailed", "issues"] as const) {
+		const summary = taskSummary([{ cwd: "/tmp/review", target: "main", rounds: [{ r, durationMs: 500 }] }], mode, theme);
+		assert.match(stripTerminalSequences(summary), /✓ Clean.*R1-F1 +advisory +low +Redundant test/s);
+	}
+
+	// A different disposition must not be suppressed as a duplicate of the first call.
+	const blocking = { ...suggestion, disposition: "blocking" };
+	answers.push([...diff, call("log_an_issue", suggestion), call("log_an_issue", blocking)], finish);
+	const mixed = (await run()).structuredContent;
+	assert.equal(mixed.outcome, "changes_required");
+	assert.equal(mixed.rereview, false);
+	assert.match(view(mixed), /Changes required.*R2-F2 +blocking +low.*R2-F1 +advisory +low.*1 blocking · 1 advisory/s);
+});
+
 test("a missing-file correction without a retry ID counts once at the medium limit", async t => {
 	const { cwd, config, answers, run, requests, diff, finish } = await fallbackReview(t);
 	config({ mediumLimit: 1 });
-	const issue = { title: "Missing guard", evidence: "Observed", severity: "medium", line: 1 };
+	const issue = { disposition: "blocking", title: "Missing guard", evidence: "Observed", severity: "medium", line: 1 };
 	const corrected = { ...issue, file: "code" };
 	answers.push([...diff, call("log_an_issue", issue)], [call("log_an_issue", corrected)], finish);
 	const result = (await run()).structuredContent;
@@ -1869,7 +1911,7 @@ test("a missing-file correction without a retry ID counts once at the medium lim
 
 test("corrections resolve only the matching rejection, even when an explicit retry follows", async t => {
 	const { answers, run, requests, diff, finish } = await fallbackReview(t);
-	const issue = { title: "Missing guard", evidence: "Observed", severity: "medium" };
+	const issue = { disposition: "blocking", title: "Missing guard", evidence: "Observed", severity: "medium" };
 	const log = (args: object) => call("log_an_issue", { ...issue, ...args });
 	answers.push([...diff, log({ line: 1 }), log({ line: 2 })],
 		[log({ file: "code", line: 3 }), log({ file: "code", line: 2 })], finish,
@@ -1937,7 +1979,7 @@ test("registered review tool runs a separate Pi CLI with an isolated transcript 
 	answers.push(() => {
 		t.mock.timers.tick(1000);
 		return [call("git", { operation: "diff" }), call("grep", { pattern: "FEATURE", literal: true, ignoreCase: true, path: "code" })];
-	}, [call("log_an_issue", { severity: "high", title: "Fault 界", evidence: "observed" })],
+	}, [call("log_an_issue", { disposition: "blocking", severity: "high", title: "Fault 界", evidence: "observed" })],
 	[call("finish_review", { summary: "Read code", limits: [] })]);
 	const parent = SessionManager.create(tmpdir(), join(cwd, "custom-sessions"));
 	parent.appendMessage({ role: "user", content: "Private parent context", timestamp: Date.now() });
@@ -1952,12 +1994,12 @@ test("registered review tool runs a separate Pi CLI with an isolated transcript 
 		"0 tool calls", "0 tool calls", "1 tool call", "2 tool calls", "3 tool calls", "3 tool calls", "4 tool calls",
 	]);
 	assert.match(updates[1].content[0].text, /0 findings · .*s elapsed/);
-	assert.match(updates[5].content[0].text, /1 finding · .*s elapsed/);
+	assert.match(updates[5].content[0].text, /1 blocking · .*s elapsed/);
 	const view = (output: unknown, isPartial = false) => tools.review.renderResult(output, { expanded: false, isPartial }, theme, renderContext)
 		.render(80).map(stripTerminalSequences).join("\n");
 	assert.match(view(updates[1], true), /Running .*s · 0 tool calls · 0 findings/);
 	assert.match(view(updates[2], true), /Running .*s · 1 tool call · 0 findings/);
-	assert.match(view(updates[5], true), /Running .*s · 3 tool calls · 1 finding /);
+	assert.match(view(updates[5], true), /Running .*s · 3 tool calls · 1 blocking /);
 	assert.match(view(updates[5], true), /Diff: 1 file \+1 −0/);
 	assert.doesNotMatch(view(res), /tool call|Diff:/);
 	assert.ok(!("diffSize" in res.details));
@@ -2029,7 +2071,7 @@ test("registered review tool runs a separate Pi CLI with an isolated transcript 
 	for (const width of [22, 80]) assert.ok(component.render(width).every((s: string) => visibleWidth(s) <= width));
 	writeFileSync(join(cwd, "review.json"), '{"thinking":"off"}');
 	const finish = call("finish_review", { summary: "Corrected", limits: [] });
-	const valid = { title: "Issue", evidence: "Observed", severity: "high" };
+	const valid = { disposition: "blocking", title: "Issue", evidence: "Observed", severity: "high" };
 	answers.push([call("bash", {})], [call("read_file", { path: "code", start: 0 })],
 		[call("log_an_issue", { ...valid, title: "x".repeat(181) })],
 		[call("log_an_issue", { ...valid, line: 1, retryId: "1" })], [call("git", { operation: "diff" }), call("log_an_issue", { ...valid, retryId: "1" })], [finish]);

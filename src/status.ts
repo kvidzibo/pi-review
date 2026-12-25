@@ -1,6 +1,7 @@
 import { FooterComponent, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { type Component, Container, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { statusLine, type BarSettings } from "./bottom-bar.ts";
+import { findingStats } from "./findings.ts";
 import { footerIcons } from "./footer-icon.ts";
 import { overview, type Entry } from "./overview.ts";
 
@@ -66,7 +67,7 @@ export class ReviewStatus {
 		if (!this.current) return;
 		const { result } = this.current;
 		this.text = statusLine(ctx.ui.theme, this.settings, result.status === "running" ? result : {
-			status: result.status, outcome: result.outcome, count: result.findings.length, runs: this.finished.length, total: this.total,
+			status: result.status, outcome: result.outcome, ...findingStats(result.findings), runs: this.finished.length, total: this.total,
 		}, ctx.mode !== "tui" ? undefined : () => (this.icons ??= footerIcons(ctx.ui)).render(ctx.ui.theme));
 		ctx.ui.setStatus("pi-review", this.text || undefined);
 		if (this.text && !this.mounted) this.mount(ctx);

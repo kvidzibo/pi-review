@@ -32,7 +32,7 @@ async function fixture(t: TestContext, fullRounds = defaults.fullRounds) {
 	return { cwd, git, tree, change, base, head, run };
 }
 const done = { summary: "Assessed patch", limits: [] };
-const issue: Issue = { severity: "high", title: "Broken <img> @user", evidence: "trigger and impact", file: "code", line: 1 };
+const issue: Issue = { disposition: "blocking", severity: "high", title: "Broken <img> @user", evidence: "trigger and impact", file: "code", line: 1 };
 
 test("review is pinned to commits, not working files, even during changes", async t => {
 	const { run, base, head, cwd, change } = await fixture(t);
@@ -201,18 +201,20 @@ test("re-review receives findings without resolution steps and retains legacy no
 	const path = join(tree.dir, "history.json");
 	const old = JSON.parse(readFileSync(path, "utf8"));
 	old.runs[0].focus = ["timeouts"];
+	assert.ok(old.runs[0].findings.every((item: Issue) => !("disposition" in item)));
 	old.runs[0].findings[1].resolution = "Dismissed: Caller validates";
 	writeFileSync(path, JSON.stringify(old));
 	change("fixed");
 	const second = await run(async ({ previous, run }) => {
 		assert.deepEqual(previous[0], r.findings[0]);
+		assert.equal(previous[1].disposition, "blocking");
 		assert.equal(previous[1].resolution, "Dismissed: Caller validates");
 		assert.equal(run.requirements, "Save records");
 		assert.equal("focus" in run, false);
 		return done;
 	});
 	assert.equal(second.round, 2);
-	assert.match(readFileSync(second.report, "utf8"), /Dismissed: Caller validates/);
+	assert.match(readFileSync(second.report, "utf8"), /R1-F2 · blocking · low.*Dismissed: Caller validates/s);
 	assert.equal(history(tree.dir)[0].findings[1].resolution, "Dismissed: Caller validates");
 	assert.equal(second.outcome, "clean", second.summary);
 	assert.equal(second.rereview, false);
@@ -277,6 +279,88 @@ test("same-tree fix with an empty full fallback fails before recording an attemp
 	git("commit", "--allow-empty", "-qm", "Metadata only");
 	await assert.rejects(run(async () => done), /No committed changes/);
 	assert.equal(history(tree.dir).length, 2);
+});
+
+test("only blocking findings affect approval and severity thresholds", async t => {
+	const { run, tree } = await fixture(t);
+	const advice: Issue = { ...issue, disposition: "advisory", title: "Redundant test" };
+	const low: Issue = { ...issue, severity: "low" };
+	const advisory = await run(async ({ log }) => { log(advice); return done; });
+	assert.equal(advisory.outcome, "clean");
+	assert.equal(advisory.rereview, false);
+	assert.ok(Value.Check(result, advisory));
+	assert.equal(advisory.findings[0].disposition, "advisory");
+	assert.deepEqual(history(tree.dir)[0].findings, advisory.findings);
+	assert.match(readFileSync(advisory.report, "utf8"), /clean · 1 advisory.*R1-F1 · advisory · high.*Redundant test/s);
+
+	const mixed = await run(async ({ log, previous }) => {
+		assert.deepEqual(previous, advisory.findings);
+		log(advice);
+		log(low);
+		for (let i = 0; i < 3; i++) log({ ...advice, severity: "medium" });
+		return done;
+	});
+	assert.equal(mixed.outcome, "changes_required");
+	assert.equal(mixed.rereview, false);
+	assert.match(readFileSync(mixed.report, "utf8"), /1 blocking · 4 advisories.*R2-F2 · blocking · low/s);
+	const defect = await run(async ({ log }) => { log(low); return done; });
+	assert.equal(defect.outcome, "changes_required");
+	assert.equal(defect.rereview, false);
+	const serious = await run(async ({ log }) => { log(advice); log(issue); return done; });
+	assert.equal(serious.outcome, "changes_required");
+	assert.equal(serious.rereview, true);
+});
+
+test("shared v1 history keeps strict finding records across fallback and legacy writes", async t => {
+	const { run, tree } = await fixture(t);
+	const advice: Issue = { ...issue, disposition: "advisory" };
+	const result = await run(async ({ log, restart }) => {
+		log(advice);
+		restart("backup", "low", "unavailable");
+		log(advice);
+		log(issue);
+		return done;
+	});
+	const path = join(tree.dir, "history.json");
+	const saved = JSON.parse(readFileSync(path, "utf8"));
+	const [first] = saved.runs;
+	assert.deepEqual(first.findings.map((f: { id: string }) => f.id), ["R1-F3"]);
+	assert.deepEqual(first.interruptedFindings, []);
+	assert.match(first.summary, /Advisory R1-F2 \(high\): Broken .* — code:1 · trigger and impact/);
+	assert.doesNotMatch(first.summary, /R1-F1/);
+	for (const item of [...first.findings, ...first.interruptedFindings]) {
+		assert.ok(!("disposition" in item));
+	}
+	// An older parent keeps unknown run fields and appends unclassified findings.
+	const { advisories, interruptedAdvisories, scopeSummary, ...legacyRecord } = first;
+	saved.runs.push(legacyRecord);
+	writeFileSync(path, JSON.stringify(saved));
+	const [current, legacy] = history(tree.dir);
+	assert.equal(current.summary, done.summary);
+	assert.deepEqual(current.findings, result.findings);
+	assert.equal(current.interruptedFindings?.[0].disposition, "advisory");
+	assert.equal(legacy.findings[0].disposition, "blocking");
+});
+
+test("advisories cannot mask inspection gaps or failed reviews", async t => {
+	const { run } = await fixture(t);
+	const advice: Issue = { ...issue, disposition: "advisory" };
+	for (const blocked of [false, true]) {
+		const partial = await run(async ({ log }) => {
+			log(advice);
+			return { ...done, limits: ["Missing source"], blocked };
+		});
+		assert.equal(partial.round, 1);
+		assert.equal(partial.outcome, "incomplete");
+		assert.equal(partial.rereview, !blocked);
+		assert.equal(!!partial.blocked, blocked);
+	}
+	const failed = await run(async ({ log }) => { log(advice); throw new Error("Interrupted"); });
+	assert.equal(failed.status, "failed");
+	assert.equal(failed.outcome, "failed");
+	assert.equal(failed.rereview, true);
+	assert.equal(failed.findings[0].disposition, "advisory");
+	assert.equal((await run(async () => done)).round, 1);
 });
 
 test("severity thresholds and round 10 fix diff; partial reruns never skip changes", async t => {

@@ -3,7 +3,8 @@ import { getAgentDir, type ExtensionAPI, type ExtensionCommandContext, type Exte
 import { Container, Text } from "@earendil-works/pi-tui";
 import { Value } from "typebox/value";
 import { AdaptiveReviewer } from "./adaptive.ts";
-import { duration, findingCount, label, reviewCard, toolCallCount } from "./card.ts";
+import { duration, label, reviewCard, toolCallCount } from "./card.ts";
+import { disposition, findingCount, findingStats } from "./findings.ts";
 import { diffSize, worktree } from "./git.ts";
 import { describe, history, plain } from "./history.ts";
 import { review } from "./review.ts";
@@ -116,11 +117,11 @@ export default function piReview(pi: ExtensionAPI) {
 			if (!current) return update(`Starting review · ${elapsed} elapsed`);
 			const { scope, head, findings, model, thinking, fallback } = current;
 			const round = ctx.mode === "tui" ? attempt : current.round;
-			const count = findings.length;
-			const line = `Reviewing round ${round} · ${scope} · ${toolCallCount(toolCalls)} · ${findingCount(count)}`;
+			const stats = findingStats(findings);
+			const line = `Reviewing round ${round} · ${scope} · ${toolCallCount(toolCalls)} · ${findingCount(stats)}`;
 			const target = `${head.slice(0, 10)} · ${plain(model)}` + (fallback ? ` (fallback: ${fallback.reason})` : "");
 			if (ctx.mode !== "tui") return update(`${line} · ${target}`);
-			const progress: Progress = { status: "running", round, scope, head, model, thinking, count, toolCalls, elapsed,
+			const progress: Progress = { status: "running", round, scope, head, model, thinking, ...stats, toolCalls, elapsed,
 				...(fallback ? { fallback } : pace && { pace }) };
 			if (size !== undefined) progress.diffSize = size;
 			display?.({ ...progress, findings });
@@ -172,7 +173,7 @@ export default function piReview(pi: ExtensionAPI) {
 		description: "Review commits against base (previous target or default branch).",
 		promptSnippet: "Independent static Git review.",
 		promptGuidelines: [
-			"Give review requirements, not approval requests. Address findings. Report blockers and unchanged limits/failures; never loop. If rereview, retry after fixes or unblocking, never while blocked. Non-clean isn't approval.",
+			"Give review requirements, not approval requests. Address blocking findings even if low. Advisories are optional; clean can include them. Report blockers and unchanged limits/failures; never loop. If rereview, retry after fixes or unblocking, never while blocked. Non-clean isn't approval.",
 		],
 		async execute(_id, args, signal, update, ctx) {
 			reviewArgs.validate(args);
@@ -232,7 +233,7 @@ export default function piReview(pi: ExtensionAPI) {
 					if (ctx.mode === "tui") return ctx.ui.notify(historyNotice(runs, ctx.ui.theme));
 					const rows = runs.flatMap(r => [plain(describe(r)),
 						...(r.sessionId ? [`  pi --session ${r.sessionId}`] : []),
-						...r.findings.map(f => `  ${plain(f.id)} ${plain(f.title)}${f.resolution ? ` — ${plain(f.resolution)}` : ""}`)]);
+						...r.findings.map(f => `  ${plain(f.id)} ${disposition(f)} ${f.severity} ${plain(f.title)}${f.resolution ? ` — ${plain(f.resolution)}` : ""}`)]);
 					ctx.ui.notify(rows.join("\n"));
 				} else {
 					const statusKey = ctx.mode === "tui" ? "pi-review-starting" : "pi-review";

@@ -81,11 +81,11 @@ function menuItems(ctx: ExtensionContext, settings: Settings, preset?: string): 
 		{ group: policy, id: "fullRounds", label: "Full review rounds", value: String(fullRounds), min: 1, aliases: "diff passes",
 			note: "Rounds covering the full diff", help: `Review the full diff for ${fullRounds} round${fullRounds === 1 ? "" : "s"}, then focus on new changes.` },
 		{ group: policy, id: "mediumLimit", label: "Medium finding limit", value: String(mediumLimit), min: 0, aliases: "severity findings",
-			note: "Allowed before re-review", help: `Review again for ${mediumLimit + 1}+ medium findings or any high or critical finding.` },
+			note: "Allowed before re-review", help: `Blocking only: review again for ${mediumLimit + 1}+ medium findings or any high or critical finding.` },
 		{ group: results, id: "summary", label: "Review summary", value: "View latest", aliases: "history report recap",
 			note: "This worktree only", help: "Open the latest saved review in this worktree without running a new one." },
 		{ group: results, id: "taskSummary", label: "After-task recap", value: summaryLabels[settings.taskSummary], aliases: "after task summary recap issues",
-			note: "When Pi finishes", help: "Show a terminal recap when Pi finishes. Issues include limits and failed reviews." },
+			note: "When Pi finishes", help: "Show a terminal recap when Pi finishes. Issues include advisories, limits and failed reviews." },
 		{ group: results, id: "bottomBar", label: "Bottom bar", value: bottomBarLabel(settings), aliases: "fields format footer status",
 			note: "Review status in the footer", help: "Choose the fields and format shown during and after a review." },
 		{ group: config, id: "json", label: "Edit raw JSON", value: "review.json", aliases: "file",
@@ -250,7 +250,7 @@ async function change(ctx: ExtensionContext, key: string, settings: Settings, ra
 		return edited === undefined ? undefined : parseSettings(edited);
 	}
 	if (key === "reset") {
-		const summary = `Reset the Pi Context preset to Default and clear provider extension mappings. Use session settings, turn off adaptive switching and the fallback model, and use ${defaults.fullRounds} full rounds, a limit of ${defaults.mediumLimit} medium findings, compact task summaries and all bottom bar fields in full format.`;
+		const summary = `Reset the Pi Context preset to Default and clear provider extension mappings. Use session settings, turn off adaptive switching and the fallback model, and use ${defaults.fullRounds} full rounds, a limit of ${defaults.mediumLimit} blocking medium findings, compact task summaries and all bottom bar fields in full format.`;
 		const choice = await ctx.ui.select(`Restore review defaults for all projects?\n${summary}`, ["Keep current settings", "Restore defaults"]);
 		return choice === "Restore defaults" ? defaults : undefined;
 	}
