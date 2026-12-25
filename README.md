@@ -45,7 +45,7 @@ Pi calls `review` directly so its card stays visible even in codemode’s `only`
 
 The verdict applies only to the commits pinned at the start. Moving HEAD, switching branches or updating the target during review does not change that verdict. Review the new range separately.
 
-The result includes the pinned `base` and `head` SHAs, `round`, `scope`, `model`, `status`, `outcome`, `rereview`, `summary`, `limits`, `findings` and a local `report` path. Each finding has a stable attempt-based ID, `disposition` (`blocking` or `advisory`), severity, title, evidence and optional file/line. Findings in older reports without a disposition count as blocking. Inspect the evidence before acting. A review is not permission to merge or publish.
+The result includes the pinned `base` and `head` SHAs, `round`, `scope`, `model`, `status`, `outcome`, `rereview`, `summary`, `limits`, `findings` and a local `report` path. Each finding has a stable attempt-based ID, `disposition` (`blocking` or `advisory`), severity, title, evidence and optional file/line. Findings in older reports without a disposition count as blocking. After updating, use `/reload` in open Pi sessions to enable advisory findings. Inspect the evidence before acting. A review is not permission to merge or publish.
 
 Pi’s terminal uses borderless cards for live reviews, results, saved summaries and `/review history`. Automatic and saved review summaries use cobalt blue adapted to your theme’s light or dark appearance. Other cards use your theme’s backgrounds: neutral for running reviews, required changes or incomplete reviews, success for clean reviews, error for failed or cancelled reviews, and the custom message color for history.
 

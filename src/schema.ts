@@ -33,13 +33,13 @@ export const issue = Type.Object({
 	severity: StringEnum(["critical", "high", "medium", "low"] as const),
 	title: text(180), evidence: text(6000), file: Type.Optional(text(1024)), line: Type.Optional(Type.Integer({ minimum: 1 })),
 }, strict);
-export type Issue = Static<typeof issue>;
 const sessionId = Type.Optional(Type.String({ pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]*$" }));
 const fallback = Type.Optional(Type.Object({ from: Type.String(), reason: Type.String(), sessionId }, strict));
 // Saved reports and session entries predate disposition. Missing means blocking.
 const finding = Type.Object({
 	...issue.properties, disposition: Type.Optional(issue.properties.disposition), id: text(64), resolution: Type.Optional(text()),
 }, strict);
+export type Issue = Omit<Static<typeof finding>, "id" | "resolution">;
 export const result = Type.Object({
 	round: Type.Integer(), scope: StringEnum(["full", "fix"] as const),
 	status: StringEnum(["completed", "failed", "cancelled"] as const),

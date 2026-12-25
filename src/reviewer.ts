@@ -127,7 +127,7 @@ export function createReviewer(events: EventBus, ctx: Pick<ExtensionContext, "mo
 			recordSession(session.getSessionId(), message => SessionManager.open(file).appendCustomMessageEntry("pi-review", message, true));
 		}
 		const requireProvider = ctx.modelRegistry.getRegisteredProviderIds().includes(model.provider);
-		const setup = { base: run.base, head: run.head, model: { provider: model.provider, id: model.id }, thinking, bash: !!bash, requireProvider };
+		const setup = { base: run.base, head: run.head, model: { provider: model.provider, id: model.id }, thinking, bash: !!bash, requireProvider, dispositions: true };
 		const { tools } = reviewTools(!!bash);
 		const cli = join(getPackageDir(), "dist", "bundle", "cli.js");
 		// Pi loads extensions before reading stdin. Only the reviewer can request the brief.

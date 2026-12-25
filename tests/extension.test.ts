@@ -691,7 +691,7 @@ test("an already-running parent can use an updated worker without reloading", as
 	const preset = join(cwd, "legacy.ts");
 	writeFileSync(preset, `export default pi => {
 		${verifyPreset}
-		const { model, requireProvider, ...setup } = JSON.parse(process.env.PI_REVIEW_WORKER);
+		const { model, requireProvider, dispositions, ...setup } = JSON.parse(process.env.PI_REVIEW_WORKER);
 		process.env.PI_REVIEW_WORKER = JSON.stringify({ ...setup, model: model.provider + "/" + model.id,
 			provider: requireProvider ? model.provider : undefined });
 	};`);
@@ -714,8 +714,13 @@ test("an already-running parent can use an updated worker without reloading", as
 	assert.equal(requests.length, 0);
 
 	ctx.model = model("local/team");
-	answers.push(diff, finish);
-	assert.equal((await run()).details.outcome, "clean");
+	const defect = { severity: "low", title: "Missing check", evidence: "No guard" };
+	answers.push([...diff, call("log_an_issue", defect)], finish);
+	const legacy = (await run()).details;
+	assert.equal(legacy.outcome, "changes_required", legacy.summary);
+	assert.deepEqual(legacy.findings, [{ ...defect, id: "R4-F1" }]);
+	const schema = requests[0].tools.find(t => t.function.name === "log_an_issue")!.function.parameters;
+	assert.ok(!("disposition" in schema.properties));
 	assert.deepEqual(requests.map(r => [r.provider, r.model]), Array(2).fill(["local/team", "review"]));
 });
 
