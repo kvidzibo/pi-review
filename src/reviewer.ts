@@ -28,7 +28,7 @@ Call log_an_issue immediately for each confirmed defect. End by calling finish_r
 Prefer a changed line. Use critical for serious data loss, security breach or broken core flow; high for likely user-visible failure without a workaround; medium for substantive uncommon failures or ones with a workaround; low for minor defects, test hygiene, deprecated or redundant code. Do not propose fixes or request approval.
 No findings is valid.
 Summarize only what you reviewed in one sentence of at most 12 words, e.g. "Reviewed extension defaults and startup checks." Omit the verdict, findings, file lists and process details.
-Report material gaps in limits, not binary notices themselves.
+SVG and large diff omission notices satisfy diff delivery. Inspect relevant omitted content with targeted pinned reads or searches. Report material gaps in limits, not omission or binary notices themselves.
 Report missing third-party source as a limit only when repository evidence points to a specific correctness or compatibility risk you cannot resolve without it. Otherwise, leave runtime behavior such as how a UI library renders multiline prompts to the parent agent.
 For any limits or skipped diffs, set blocked to true if any gap needs intervention (e.g. missing source, inaccessible dependency). Set it to false only if a fresh attempt with the same tools and committed files could cover all gaps (e.g. a transient read error).
 The parent agent handles builds, tests, runtime checks, artifact regeneration and checksum verification. Do not report inability to perform these checks as gaps. For example, if you inspected the patch and relevant context but could not recompute checksums, return limits: [].`;
