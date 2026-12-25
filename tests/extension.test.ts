@@ -75,7 +75,9 @@ test("compact review parameters retain argument shapes and enforce limits before
 	assert.ok(declaration.length < 600);
 	// Bound the always-present parent context, not just the tool declaration.
 	assert.ok(declaration.length + promptSnippet.length + promptGuidelines.join(" ").length < 900);
-	assert.match(promptGuidelines.join(" "), /blocking findings.*Advisories are optional/);
+	assert.match(promptGuidelines.join(" "), /blocking findings.*Clean may have optional advisories/);
+	assert.match(promptGuidelines.join(" "), /rereview=true: retry after fixes\/unblocking/);
+	assert.match(promptGuidelines.join(" "), /rereview=false: verify locally; don't re-review\.$/);
 	assert.doesNotMatch(promptGuidelines.join(" "), /review_resolve|validation|Per-review tools/);
 	const parse = (args: ToolCall["arguments"]) => validateToolArguments(tools.review, { type: "toolCall", id: "id", name, arguments: args });
 	const review = { cwd: ".", base: "main", requirements: "spec" };
@@ -220,12 +222,31 @@ test("one recap per worktree keeps the latest verdict separate from earlier gaps
 		const repeated = stripTerminalSequences(taskSummary([{ cwd, target: "main", rounds: [first, blocked] }], mode, theme));
 		if (mode === "detailed") assert.match(repeated, /Round 2 \(retry\) · Incomplete.*Coverage limit\s+Missing Codemode.*Next +Blocked/s);
 		else assert.match(repeated, /Limit: Missing Codemode.*Blocked/s);
-		assert.doesNotMatch(repeated, /Earlier limit|resolution unconfirmed/);
+		assert.match(repeated.replace(/\s+/g, " "), /Blocked · resolve before retrying · No re-review requested/);
+		assert.doesNotMatch(repeated, /Earlier limit|resolution unconfirmed|Re-review not required/);
 		assert.equal(repeated.match(/Missing Codemode/g)?.length, mode === "detailed" ? 2 : 1);
 	}
 	const mixed = stripTerminalSequences(taskSummary([{ cwd, target: "main", rounds: [retry, blocked] }], "compact", theme));
 	assert.equal(mixed.match(/Missing Codemode/g)?.length, 1);
 	assert.match(mixed, /resolution unconfirmed\s+• Missing pi-tui/);
+});
+
+test("summaries distinguish required fixes from a required re-review", () => {
+	const r: Result = {
+		status: "completed", outcome: "changes_required", rereview: false, round: 2, scope: "full",
+		base: "a", head: "b", model: "test/model", report: "", summary: "Checked fixes", limits: [],
+		findings: [{ id: "R2-F1", severity: "low", disposition: "blocking", title: "Wrong label", evidence: "Incorrect units" }],
+	};
+	const rounds = [{ r: { ...r, round: 1, rereview: true }, durationMs: 100 }, { r, durationMs: 100 }];
+	const groups = [{ cwd: "/tmp/tree", target: "main", rounds }];
+	const saved = reviewCard(r, theme, { expanded: true, saved: true, outputPad: 1, key: "" });
+	for (const summary of [saved.render(80).join("\n"), taskSummary(groups, "detailed", theme, 12),
+		...(["compact", "issues", "detailed"] as const).map(mode => taskSummary(groups, mode, theme))]) {
+		const text = stripTerminalSequences(summary);
+		assert.match(text, /Changes required/);
+		assert.equal(text.match(/Re-review not required/g)?.length, 1);
+		assert.doesNotMatch(text, /Re-review after fixes|Re-review required/);
+	}
 });
 
 test("detailed recap gives each round its own verdict and evidence in chronological order", () => {
@@ -254,7 +275,8 @@ test("detailed recap gives each round its own verdict and evidence in chronologi
 	const clean: Result = { ...latest, outcome: "clean", rereview: false, findings: [] };
 	const resolved = render(clean);
 	assert.match(resolved, /Round 1 · Changes required.*R1-F5.*Evidence 5\s+Round 2 · ✓ Clean.*Checked fixes/s);
-	assert.doesNotMatch(resolved, /Next|Re-review|Not reported again/);
+	assert.match(resolved, /Re-review not required/);
+	assert.doesNotMatch(resolved, /Next|Re-review after fixes|Not reported again/);
 	assert.doesNotMatch(render({ ...clean, scope: "fix" }), /Not reported again/);
 	const failed: Result = { ...r, status: "failed", outcome: "failed" };
 	const retry = stripTerminalSequences(taskSummary([{ cwd: "/tmp/tree", target: "main",
@@ -1657,12 +1679,12 @@ test("worktree rounds count attempts across tasks and bases independently of rev
 		const tui = { terminal: { rows: 32 }, requestRender() {} };
 		const view = factory(tui, theme, getKeybindings(), () => {});
 		const render = () => stripTerminalSequences(view.render(100).join("\n"));
-		assert.match(render(), /Round 1 · full.*Pass 1.*Missing file/s);
+		assert.match(render(), /Round 1 · full.*Blocked.*No re-review requested.*Pass 1.*Missing file/s);
 		view.handleInput("\x1b[C");
 		assert.match(render(), /Round 2 · full.*Pass 2/s);
 		view.handleInput("\x1b[D");
 		view.handleInput("\x1b[D");
-		assert.match(render(), /Round 6 · full.*Pass 6/s);
+		assert.match(render(), /Round 6 · full.*Re-review not required.*Pass 6/s);
 		assert.doesNotMatch(render(), /comment\.md/);
 		for (const width of [10, 40, 70]) assert.ok(view.render(width).every((line: string) => visibleWidth(line) <= width));
 		opened = true;
@@ -1814,7 +1836,7 @@ test("only current task review results reach the terminal once at settlement", a
 	await run(finish("No defects", ["Missing dependency sources"]));
 	await run(finish("Checked the API contract"));
 	await settle();
-	assert.match(notices[7], /Round 15: Incomplete → Round 16 \(retry\): ✓ Clean\s+Earlier limit \(Round 15\): Missing dependency sources/);
+	assert.match(notices[7], /Round 15: Incomplete → Round 16 \(retry\): ✓ Clean · Re-review not required\s+Earlier limit \(Round 15\): Missing dependency sources/);
 
 	writeFileSync(join(cwd, "review.json"), JSON.stringify({ fullRounds: 1, taskSummary: "issues" }));
 	writeFileSync(join(cwd, "icon"), Buffer.from([0, 1, 2, 255]));

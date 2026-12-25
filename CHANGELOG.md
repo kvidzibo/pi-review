@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show the re-review decision in review summaries. When no re-review is requested, direct the agent to verify fixes locally without another review.
+
 - Refresh missing or expired Claude quota readings before adaptive reviews. If usage is still unavailable, use the quota-saving model (Sonnet 5.6 by default) instead of the primary.
 
 - Reserve 12 cells for the review icon, time and round or run count in the short footer. Keep the clickable review region aligned when other extensions compact or divide the shared row.
