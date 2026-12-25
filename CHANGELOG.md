@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Show the re-review decision in review summaries. When no re-review is requested, direct the agent to verify fixes locally without another review.
+- Show the re-review decision in review summaries. When no re-review is requested, direct the agent to fix blockers, verify locally and proceed with authorized delivery if checks pass and nothing is blocked.
 
 - Refresh missing or expired Claude quota readings before adaptive reviews. If usage is still unavailable, use the quota-saving model (Sonnet 5.6 by default) instead of the primary.
 
