@@ -109,7 +109,8 @@ export class AdaptiveReviewer {
 		const active = this.active(time);
 		const usage = active.map(w => `${w.key} ${Math.round(w.used * 100)}%`).join(" · ");
 		if (!active.length) {
-			this.saving = true;
+			// Conserve for this review only. An outage isn't a measured threshold crossing.
+			this.saving = false;
 			return { usage, saving: true, reason: "Usage unavailable · Conserving quota" };
 		}
 		const worst = active.reduce((a, b) => a.ahead >= b.ahead ? a : b);

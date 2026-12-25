@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -110,10 +110,11 @@ function bridge(t: TestContext) {
 	mkdirSync(join(modules, "pi-claude-bridge"));
 	writeFileSync(join(modules, "pi-claude-bridge", "package.json"), "{}");
 	writeFileSync(join(sdk, "index.js"), "module.exports = {}");
-	const mock = { calls: 0, closed: 0, usage: async (): Promise<unknown> => null };
-	createRequire(import.meta.url)(sdk).query = () => ({
+	const mock = { calls: 0, closed: 0, usage: async (): Promise<unknown> => null, executable: "" };
+	createRequire(import.meta.url)(sdk).query = ({ options }: { options: { pathToClaudeCodeExecutable: string } }) => ({
 		usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors }: { skipBehaviors: boolean }) {
 			assert.equal(skipBehaviors, true);
+			mock.executable = options.pathToClaudeCodeExecutable;
 			mock.calls++;
 			return mock.usage();
 		},
@@ -138,6 +139,17 @@ test("only missing usage triggers a plan check; refreshed percentages drive paci
 	assert.deepEqual(await new AdaptiveReviewer(dir).select(config, opus, signal), refreshed);
 	assert.equal(mock.calls, 1);
 	assert.equal(mock.closed, 1);
+});
+
+test("a linked agent directory uses Bridge's SDK and absolute Claude executable", async t => {
+	const { dir, mock, signal } = bridge(t);
+	const linked = dir + "-link";
+	symlinkSync(dir, linked, "junction");
+	t.after(() => rmSync(linked, { recursive: true, force: true }));
+	const pathToClaudeCodeExecutable = join(dir, "claude");
+	writeFileSync(join(dir, "claude-bridge.json"), JSON.stringify({ provider: { pathToClaudeCodeExecutable } }));
+	await new AdaptiveReviewer(linked).select(config, opus, signal);
+	assert.equal(mock.executable, pathToClaudeCodeExecutable);
 });
 
 test("a concurrent chat response wins for its window without hiding refreshed weekly pressure", async t => {
@@ -167,13 +179,20 @@ test("unavailable, invalid or failed refresh conserves quota; cancellation still
 		mock.usage = usage;
 		assert.equal((await tracker.select(config, opus, signal))?.saving, true);
 	}
+	const time = Math.floor(Date.now() / 1000);
+	mock.usage = async () => ({ rate_limits_available: true, rate_limits: {
+		five_hour: { utilization: 30, resets_at: new Date((time + 14400) * 1000).toISOString() },
+	} });
+	// Ten points ahead in one window: below switchAt but above returnAt.
+	assert.equal((await tracker.select(config, opus, signal))?.saving, false);
+	tracker.observe({ headers: { [header + "5h-utilization"]: ".3", [header + "5h-reset"]: String(time + 14400) } }, time - 1800);
 	mock.usage = () => new Promise(() => {});
 	const controller = new AbortController();
 	const pending = tracker.select(config, opus, controller.signal);
 	controller.abort();
 	await assert.rejects(pending, { name: "AbortError" });
-	assert.equal(mock.calls, 4);
-	assert.equal(mock.closed, 4);
+	assert.equal(mock.calls, 5);
+	assert.equal(mock.closed, 5);
 });
 
 test("reject invalid or mismatched pairs and expire windows independently", () => {

@@ -1,7 +1,8 @@
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { isAbsolute, join, sep } from "node:path";
 import { aborted } from "node:util";
 
 type Window = { utilization: number | null; resets_at: string | null };
@@ -12,12 +13,15 @@ type Usage = {
 
 // Reuse the npm Bridge's SDK, never a dependency of the reviewed repo.
 export async function refreshUsage(agentDir: string, signal: AbortSignal) {
-	const modules = resolve(agentDir, "npm", "node_modules");
+	const modules = realpathSync(join(agentDir, "npm", "node_modules"));
 	const bridge = join(modules, "pi-claude-bridge", "package.json");
 	if (!existsSync(bridge)) return;
 	const require = createRequire(bridge);
 	const path = require.resolve("@anthropic-ai/claude-agent-sdk");
 	if (!path.startsWith(modules + sep)) return;
+	const config = join(agentDir, "claude-bridge.json");
+	const executable = existsSync(config) ? JSON.parse(readFileSync(config, "utf8"))?.provider?.pathToClaudeCodeExecutable : undefined;
+	if (executable && (typeof executable !== "string" || !isAbsolute(executable))) return;
 	const { query } = require(path);
 	const deadline = AbortSignal.any([signal, AbortSignal.timeout(5000)]);
 	const cwd = mkdtempSync(join(tmpdir(), "pi-review-quota-"));
@@ -27,6 +31,7 @@ export async function refreshUsage(agentDir: string, signal: AbortSignal) {
 	try {
 		const session = query({ prompt: input(), options: {
 			cwd, abortController: controller, persistSession: false, tools: [], settingSources: [], strictMcpConfig: true,
+			...(executable && { pathToClaudeCodeExecutable: executable }),
 			settings: { disableAllHooks: true, syncClaudeAiPlugins: false, syncClaudeAiSkills: false, autoMemoryEnabled: false },
 			// Blanket nonessential-traffic suppression also disables the usage endpoint.
 			env: { ...process.env, ENABLE_CLAUDEAI_MCP_SERVERS: "0", DISABLE_AUTOUPDATER: "1",
@@ -47,6 +52,7 @@ export async function refreshUsage(agentDir: string, signal: AbortSignal) {
 		} finally { session.close(); }
 	} finally {
 		controller.abort();
-		rmSync(cwd, { recursive: true, force: true });
+		// Windows may lock the cwd until the SDK child finishes exiting.
+		void rm(cwd, { recursive: true, force: true, maxRetries: 12 }).catch(() => {});
 	}
 }
