@@ -76,9 +76,10 @@ test("compact review parameters retain argument shapes and enforce limits before
 	// Bound the always-present parent context, not just the tool declaration.
 	assert.ok(declaration.length + promptSnippet.length + promptGuidelines.join(" ").length < 900);
 	assert.match(promptGuidelines.join(" "), /blocking findings.*Advisories are optional/);
-	assert.match(promptGuidelines.join(" "), /rereview=true, retry after fixes or unblocking/);
-	assert.match(promptGuidelines.join(" "), /rereview=false, verify fixes locally; don't re-review/);
+	assert.match(promptGuidelines.join(" "), /rereview=true: retry after fixes or unblocking/);
+	assert.match(promptGuidelines.join(" "), /rereview=false: verify locally; don't re-review/);
 	assert.match(promptGuidelines.join(" "), /Never loop or retry while blocked/);
+	assert.match(promptGuidelines.join(" "), /Non-clean isn't approval/);
 	assert.doesNotMatch(promptGuidelines.join(" "), /review_resolve|validation|Per-review tools/);
 	const parse = (args: ToolCall["arguments"]) => validateToolArguments(tools.review, { type: "toolCall", id: "id", name, arguments: args });
 	const review = { cwd: ".", base: "main", requirements: "spec" };

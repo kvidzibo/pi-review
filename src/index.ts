@@ -178,7 +178,7 @@ export default function piReview(pi: ExtensionAPI) {
 		promptSnippet: "Independent static Git review.",
 		promptGuidelines: [
 			"Set review.reviewer only if the user directly requests both model (provider/id) and thinking.",
-			"Give review requirements, not approval requests. Fix even low blocking findings. Advisories are optional, even on clean. If rereview=true, retry after fixes or unblocking. If rereview=false, verify fixes locally; don't re-review. Report blockers, limits, failures. Never loop or retry while blocked.",
+			"Give review requirements, not approval requests. Fix even low blocking findings. Advisories are optional. rereview=true: retry after fixes or unblocking. rereview=false: verify locally; don't re-review. Report blockers, limits, failures. Never loop or retry while blocked. Non-clean isn't approval.",
 		],
 		async execute(_id, args, signal, update, ctx) {
 			reviewArgs.validate(args);
