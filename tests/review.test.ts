@@ -326,7 +326,7 @@ test("shared v1 history keeps strict finding records across fallback and legacy 
 	const [first] = saved.runs;
 	assert.deepEqual(first.findings.map((f: { id: string }) => f.id), ["R1-F3"]);
 	assert.deepEqual(first.interruptedFindings, []);
-	assert.match(first.summary, /Advisory R1-F2 \(high\): Broken/);
+	assert.match(first.summary, /Advisory R1-F2 \(high\): Broken .* — code:1 · trigger and impact/);
 	assert.doesNotMatch(first.summary, /R1-F1/);
 	for (const item of [...first.findings, ...first.interruptedFindings]) {
 		assert.ok(!("disposition" in item));

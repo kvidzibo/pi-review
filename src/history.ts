@@ -76,7 +76,11 @@ function storedRun(run: Run) {
 		...(interruptedAdvisories?.length && { interruptedAdvisories }),
 		...(advisories.length && {
 			advisories, scopeSummary: run.summary,
-			summary: [run.summary, ...advisories.map(f => `Advisory ${f.id} (${f.severity}): ${f.title}`)].join(" · "),
+			summary: [run.summary, ...advisories.map(f => {
+				const location = f.file ? ` — ${f.file}${f.line ? `:${f.line}` : ""}` : "";
+				const resolution = f.resolution ? ` · Resolution: ${f.resolution}` : "";
+				return `Advisory ${f.id} (${f.severity}): ${f.title}${location} · ${f.evidence}${resolution}`;
+			})].join(" · "),
 		}),
 	};
 }
