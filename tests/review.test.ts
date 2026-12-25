@@ -201,12 +201,13 @@ test("re-review receives findings without resolution steps and retains legacy no
 	const path = join(tree.dir, "history.json");
 	const old = JSON.parse(readFileSync(path, "utf8"));
 	old.runs[0].focus = ["timeouts"];
-	delete old.runs[0].findings[1].disposition;
+	assert.ok(old.runs[0].findings.every((item: Issue) => !("disposition" in item)));
 	old.runs[0].findings[1].resolution = "Dismissed: Caller validates";
 	writeFileSync(path, JSON.stringify(old));
 	change("fixed");
 	const second = await run(async ({ previous, run }) => {
 		assert.deepEqual(previous[0], r.findings[0]);
+		assert.equal(previous[1].disposition, "blocking");
 		assert.equal(previous[1].resolution, "Dismissed: Caller validates");
 		assert.equal(run.requirements, "Save records");
 		assert.equal("focus" in run, false);
@@ -308,6 +309,32 @@ test("only blocking findings affect approval and severity thresholds", async t =
 	const serious = await run(async ({ log }) => { log(advice); log(issue); return done; });
 	assert.equal(serious.outcome, "changes_required");
 	assert.equal(serious.rereview, true);
+});
+
+test("shared v1 history keeps strict finding records across fallback and legacy writes", async t => {
+	const { run, tree } = await fixture(t);
+	const advice: Issue = { ...issue, disposition: "advisory" };
+	const result = await run(async ({ log, restart }) => {
+		log(advice);
+		restart("backup", "low", "unavailable");
+		log(issue);
+		log(advice);
+		return done;
+	});
+	const path = join(tree.dir, "history.json");
+	const saved = JSON.parse(readFileSync(path, "utf8"));
+	const [first] = saved.runs;
+	assert.deepEqual(first.advisoryIds, ["R1-F1", "R1-F3"]);
+	for (const item of [...first.findings, ...first.interruptedFindings]) {
+		assert.ok(!("disposition" in item));
+	}
+	// An older parent keeps unknown run fields and appends unclassified findings.
+	saved.runs.push({ ...first, advisoryIds: undefined, interruptedFindings: undefined, findings: [first.findings[0]] });
+	writeFileSync(path, JSON.stringify(saved));
+	const [current, legacy] = history(tree.dir);
+	assert.deepEqual(current.findings, result.findings);
+	assert.equal(current.interruptedFindings?.[0].disposition, "advisory");
+	assert.equal(legacy.findings[0].disposition, "blocking");
 });
 
 test("advisories cannot mask inspection gaps or failed reviews", async t => {

@@ -4,11 +4,11 @@ import { join } from "node:path";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { disposition, findingCount } from "./findings.ts";
-import { result, legacyValidation, type Result, type Run } from "./schema.ts";
+import { result, text, legacyValidation, type Result, type Run } from "./schema.ts";
 
 const { report: _report, ...fields } = result.properties;
 const historySchema = Type.Object({ version: Type.Literal(1), runs: Type.Array(Type.Object({
-	reportFailed: Type.Optional(Type.Boolean()),
+	reportFailed: Type.Optional(Type.Boolean()), advisoryIds: Type.Optional(Type.Array(text(64))),
 	...fields, interruptedFindings: Type.Optional(fields.findings), branch: Type.String(), target: Type.String(), tip: Type.String(), cycle: Type.Integer(),
 	requirements: Type.String(), validation: Type.Optional(legacyValidation),
 	mergeBase: Type.String(), partial: Type.Boolean(), durationMs: Type.Number(), thinking: Type.String(),
@@ -21,6 +21,13 @@ export function history(dir: string): Run[] {
 	if (!lstatSync(path).isFile()) throw new Error("Expected a regular history file.");
 	const data = JSON.parse(readFileSync(path, "utf8"));
 	if (!Value.Check(historySchema, data)) throw new Error("Invalid pi-review history; refusing to overwrite it.");
+	for (const run of data.runs) {
+		const advisory = new Set(run.advisoryIds);
+		delete run.advisoryIds;
+		for (const item of [...run.findings, ...(run.interruptedFindings ?? [])]) {
+			item.disposition ??= advisory.has(item.id) ? "advisory" : "blocking";
+		}
+	}
 	return data.runs as Run[];
 }
 
@@ -45,10 +52,22 @@ export async function locked<T>(dir: string, operation: (runs: Run[]) => Promise
 	finally { rmdirSync(lock); }
 }
 
+// Open sessions on v1 accept extra run fields but reject extra finding fields.
+function storedRun(run: Run) {
+	const advisoryIds: string[] = [];
+	function encode({ disposition, ...item }: Run["findings"][number]) {
+		if (disposition === "advisory") advisoryIds.push(item.id);
+		return item;
+	}
+	const interruptedFindings = run.interruptedFindings?.map(encode);
+	const findings = run.findings.map(encode);
+	return { ...run, findings, interruptedFindings, advisoryIds: advisoryIds.length ? advisoryIds : undefined };
+}
+
 export function save(dir: string, runs: Run[]) {
 	const data = { version: 1, runs };
 	if (!Value.Check(historySchema, data)) throw new Error("Cannot persist invalid review data.");
-	atomic(join(dir, "history.json"), JSON.stringify(data, null, 2) + "\n");
+	atomic(join(dir, "history.json"), JSON.stringify({ ...data, runs: runs.map(storedRun) }, null, 2) + "\n");
 }
 
 export function plain(str: string) {
