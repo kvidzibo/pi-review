@@ -16,7 +16,7 @@ From a checkout, run `npm ci --ignore-scripts` to install the Codemode runtime, 
 
 Commit the change on a feature branch. Run `/review main` in that worktree, or ask Pi:
 
-> Review this branch against main. The change should retain logged issues when a job is cancelled. Address confirmed findings and re-review when required.
+> Review this branch against main. The change should retain logged issues when a job is cancelled. Address blocking findings and re-review when required.
 
 - `/review [base]` starts a foreground review. The optional base is a local Git revision, not a PR URL. No fetch occurs.
 - `/review recap` opens all rounds from the most recent settled review task in this terminal session, including reviews of other worktrees. Use ←/→ to switch rounds, ↑/↓ or Page Up/Down to scroll, and Esc to close.
@@ -24,7 +24,7 @@ Commit the change on a feature branch. Run `/review main` in that worktree, or a
 - `/pi-review` (also `/review settings`) opens the menu. Choose **Review summary** to read the latest saved attempt in this worktree without starting a review. Scroll with the arrow keys or Page Up/Down and press Escape to return. Settings apply across projects via `review.json` in Pi's agent directory.
 - `/review stop` cancels the current review in this Pi session, even during Git discovery. A tool call also respects Pi cancellation.
 
-The reviewer starts with the worktree path and pinned review range. No patch is sent up front. Pinned reads exclude staged, unstaged and untracked changes. **Tool reviews can also use live Bash** when Pi permits it; see [Bash and Codemode](#bash-and-codemode). A `clean` review means no findings or coverage limits, not that tests passed. Run tests separately.
+The reviewer starts with the worktree path and pinned review range. No patch is sent up front. Pinned reads exclude staged, unstaged and untracked changes. **Tool reviews can also use live Bash** when Pi permits it; see [Bash and Codemode](#bash-and-codemode). A `clean` review means no blocking findings or coverage limits, not that tests passed. It can still include advisory findings. Run tests separately.
 
 Choosing a reviewer? [Compare model scores and costs by thinking level](MODEL-COMPARISON.md) on FrontierCode-AA 2.0, a coding benchmark rather than a test of review accuracy.
 
@@ -45,15 +45,15 @@ Pi calls `review` directly so its card stays visible even in codemode’s `only`
 
 The verdict applies only to the commits pinned at the start. Moving HEAD, switching branches or updating the target during review does not change that verdict. Review the new range separately.
 
-The result includes the pinned `base` and `head` SHAs, `round`, `scope`, `model`, `status`, `outcome`, `rereview`, `summary`, `limits`, `findings` and a local `report` path. Each finding has a stable attempt-based ID, severity, title, evidence and optional file/line. Inspect the evidence before acting. A review is not permission to merge or publish.
+The result includes the pinned `base` and `head` SHAs, `round`, `scope`, `model`, `status`, `outcome`, `rereview`, `summary`, `limits`, `findings` and a local `report` path. Each finding has a stable attempt-based ID, `disposition` (`blocking` or `advisory`), severity, title, evidence and optional file/line. Findings in older reports without a disposition count as blocking. Inspect the evidence before acting. A review is not permission to merge or publish.
 
-Pi’s terminal uses borderless cards for live reviews, results, saved summaries and `/review history`. Automatic and saved review summaries use cobalt blue adapted to your theme’s light or dark appearance. Other cards use your theme’s backgrounds: neutral for running reviews or findings, success for clean reviews, error for failed or cancelled reviews, and the custom message color for history.
+Pi’s terminal uses borderless cards for live reviews, results, saved summaries and `/review history`. Automatic and saved review summaries use cobalt blue adapted to your theme’s light or dark appearance. Other cards use your theme’s backgrounds: neutral for running reviews, required changes or incomplete reviews, success for clean reviews, error for failed or cancelled reviews, and the custom message color for history.
 
-The `review` card shows the reviewer model and effective thinking level. While running, it shows elapsed time, reviewer tool calls and findings. The call count starts at zero for each review and includes reads, searches, issue logging, retries and the final submission. When finished, it shows the final duration and up to four findings with severity labels and file locations. Expand tool output (default **Ctrl+O**) to see all findings, evidence, the summary and report path. Coverage limits stay visible when collapsed. The `/review` command still shows the full result as a notification.
+The `review` card shows the reviewer model and effective thinking level. While running, it shows elapsed time, reviewer tool calls and findings. The call count starts at zero for each review and includes reads, searches, issue logging, retries and the final submission. When finished, it shows the final duration and up to four findings with disposition, severity and file locations. Short previews show blocking findings first. Expand tool output (default **Ctrl+O**) to see all findings, evidence, the summary and report path. Coverage limits stay visible when collapsed. The `/review` command still shows the full result as a notification.
 
 While the tool runs, the card shows the size of the pinned diff beside the model, for example **Diff: 8 files +342 −86**. This counts files and lines added and removed, not review progress. A fix-only round counts just the fixes. Git counts a detected rename once and binary changes as files without text lines. The totals wrap together on narrow cards. If Git can't compute them, the card shows **Diff size unavailable** and the review continues.
 
-Call `review` again after committing fixes. Requirements are retained on the same branch. The reviewer independently reassesses previous findings, not earlier verdicts. Even with custom checks or a fix-only diff, the reviewer must log unresolved findings again; they do not carry over automatically.
+When `rereview` is true, call `review` again after committing fixes or resolving blockers. Requirements are retained on the same branch. The reviewer independently reassesses previous findings, not earlier verdicts. Even with custom checks or a fix-only diff, the reviewer must log unresolved findings again; they do not carry over automatically.
 
 ### Bash and Codemode
 
@@ -75,14 +75,14 @@ Open **/pi-review → Bottom bar** to choose the fields. Use ↑/↓ and Space o
 
 | Phase | Fields | Full (default) | Short format |
 | --- | --- | --- | --- |
-| During review | Elapsed time, round, finding count | `45s Round 2 3 findings` | `45s R2 ⚠ 3` |
+| During review | Elapsed time, round, finding count | `45s Round 2 3 blocking` | `45s R2 ⚠ 3` |
 | After review | Total time, run count, result | `2m 15s 3 runs Clean` | `2:15 ×3` |
 
-**Short format** uses the status colour alone for clean and failed reviews. If only Result is enabled, the coloured review indicator stays visible. A completed review with findings shows the count as its result. Even in full format, Pi’s built-in footer shortens `Round 2` to `R2` when the shared line would overflow.
+**Short format** uses the status colour alone for clean and failed reviews. If only Result is enabled, the coloured review indicator stays visible. Advisory counts are separate from blocking counts. For example, `1 blocking · 2 advisories` becomes `⚠ 1 ℹ 2` in short format. A clean review with suggestions shows `Clean 2 advisories` or `ℹ 2`. Even in full format, Pi’s built-in footer shortens `Round 2` to `R2` when the shared line would overflow.
 
 In `review.json`, the optional `bottomBar` object accepts `short` (default `false`) and `round`, `elapsed`, `findings`, `result`, `runs`, `total` (default `true`). For example, `"bottomBar": { "short": true, "runs": false }` hides the run count and shortens the other fields.
 
-The Nerd Fonts code-review bubble (U+F4AF), time and round or run count follow the review state: accent while running, success for clean, warning for findings or incomplete reviews, error for failures and muted for cancellations. Set `"statusIcon": false` in `review.json` to use `[review]` instead.
+The Nerd Fonts code-review bubble (U+F4AF), time and round or run count follow the review state: accent while running, success for clean, warning for blocking findings or incomplete reviews, error for failures and muted for cancellations. Set `"statusIcon": false` in `review.json` to use `[review]` instead.
 
 #### Larger icons in Kitty
 
@@ -109,7 +109,7 @@ Choose **After-task recap** in `/pi-review` or set `taskSummary` in `review.json
 
 - `compact` (default): latest summary, up to three finding titles, review history and up to three distinct earlier unconfirmed limits. Across cycles, the history shows pinned ranges and groups identical retries.
 - `detailed`: every round and retry in chronological order, each with its own verdict, finding count, commit range, scope, model, duration, full summary, coverage limits and all findings with evidence. If a new cycle starts, the recap shows each cycle’s target without restarting the displayed round number. Only the latest review sets the next step.
-- `issues`: compact summary for worktrees with unconfirmed gaps or any cycle ending with findings, coverage limits, failure or cancellation.
+- `issues`: compact summary for worktrees with unconfirmed gaps or any cycle ending with findings (including advisories), coverage limits, failure or cancellation.
 - `off`: no automatic summary. Inline cards and the saved **Review summary** remain available.
 
 ## Inspect a review session
@@ -126,8 +126,10 @@ Opening a transcript doesn't restart the review loop. Any follow-up uses normal 
 
 ## Policy
 
-- Any finding means `changes_required` on a completed review. One critical or high, or more than two mediums, requires re-review. Lows never trigger it. Address all findings even if `rereview` is false.
-- Failed, cancelled and transiently interrupted reviews request another pass. A completed review with coverage limits but no findings is `incomplete`.
+- **Blocking** findings include correctness and security defects, regressions and material test coverage gaps. Any blocking finding means `changes_required` on a completed review, even a low-severity defect.
+- **Advisory** findings are optional cleanup, redundant tests or other nonessential suggestions. They remain visible but never block approval or trigger re-review.
+- Severity is separate from disposition. Only blocking findings count toward re-review: one critical or high, or more than `mediumLimit` mediums (default two). Address blocking findings even if `rereview` is false.
+- Failed, cancelled and transiently interrupted reviews request another pass. A completed review with coverage limits but no blocking findings is `incomplete`, even with advisories.
 - For gaps or skipped diffs, the reviewer must say whether the same tools and files could cover them on retry. Missing source or inaccessible dependencies need intervention: the tool returns `blocked: true` and doesn't request a retry for that gap. A second consecutive partial review on the same HEAD also sets `blocked`. Serious findings can still require re-review after fixes and unblocking. These flags guide the agent; they don't disable manual reviews.
 - The first nine complete rounds cover the full diff. Later rounds review fixes since the last fully assessed head, falling back to the full range if the reviewed tree is unchanged, even on a new commit. Partial or failed attempts don't move the baseline. A branch switch, moved target, changed merge base or rewritten head lineage starts a fresh cycle.
 
@@ -165,7 +167,7 @@ The worker must be able to load the exact model, thinking level and credentials 
 
 **Optional presets:** Choose a saved local copy of a preset such as **Bundled · Reviewer**. Pi Review saves its exact name in `review.json` (for example, `"contextPreset": "Focused"`). Omitting `contextPreset` is the same as choosing **Default**: follow each model’s assignment, if any. Opening or cancelling the picker changes nothing.
 
-**Custom review checks:** In Pi Context, customize **Bundled · Reviewer** and toggle checks under **Instructions → Reviewer**. Select the copy in Pi Review. A named, provider-only preset replaces the built-in review checks only when it filters extensions, carries the `replace-review-methodology` tag and reports an active `reviewer/` rule. **Default** and other presets keep the built-in checks. Pi Review always supplies the read-only and safety rules, pinned diff coverage, severity definitions, reporting and completion protocol.
+**Custom review checks:** In Pi Context, customize **Bundled · Reviewer** and toggle checks under **Instructions → Reviewer**. Select the copy in Pi Review. A named, provider-only preset replaces the built-in review checks only when it filters extensions, carries the `replace-review-methodology` tag and reports an active `reviewer/` rule. **Default** and other presets keep the built-in checks. Pi Review always supplies the read-only and safety rules, pinned diff coverage, disposition and severity definitions, reporting and completion protocol.
 
 Each attempt, including fallback, resolves the preset for its model and worktree. Without Pi Context or a model assignment, **Default** runs standalone. A locally saved non-Default name requires Pi Context 0.36.0+ and an exact match. If you rename or delete a preset, select another one before reviewing.
 

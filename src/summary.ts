@@ -1,6 +1,7 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { sliceByColumn, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
-import { duration, findingCount, findingRows, label, nextStep, panel, verdict, verdictLabel } from "./card.ts";
+import { duration, findingRows, label, nextStep, panel, verdict, verdictLabel } from "./card.ts";
+import { disposition, findingCount, previewFindings } from "./findings.ts";
 import { plain, reviewAction } from "./history.ts";
 import type { Result, Run, Settings } from "./schema.ts";
 
@@ -14,11 +15,11 @@ export function notice(card: Component) {
 export function reviewNotice(r: Result, durationMs: number) {
 	const action = reviewAction(r);
 	const lines = [`Round ${r.round} · ${r.scope} · ${r.head.slice(0, 10)} · ${plain(r.model)} · ${duration(durationMs)}`,
-		`${r.status} · ${r.outcome} · ${findingCount(r.findings.length)}${action ? ` · ${action}` : ""}`];
+		`${r.status} · ${r.outcome} · ${findingCount(r.findings)}${action ? ` · ${action}` : ""}`];
 	if (r.fallback) lines.push(`Fallback from ${plain(r.fallback.from)}: ${plain(r.fallback.reason)}`);
 	for (const f of r.findings) {
 		const location = f.file ? ` ${plain(f.file)}${f.line ? `:${f.line}` : ""}` : "";
-		lines.push(`${f.id} ${f.severity.toUpperCase()}${location}  ${plain(f.title)}`);
+		lines.push(`${plain(f.id)} ${disposition(f)} ${f.severity.toUpperCase()}${location}  ${plain(f.title)}`);
 		lines.push(plain(f.evidence));
 	}
 	lines.push(plain(r.summary));
@@ -38,7 +39,7 @@ export function historyNotice(runs: Run[], theme: Theme) {
 	return notice(panel(theme, "customMessageBg", 1, width => {
 		const lines = [label(theme, "review history")];
 		for (const [i, r] of runs.entries()) {
-			lines.push("", verdict(r, theme) + theme.fg("muted", ` · Round ${runs.length - i} · ${r.scope} · ${plain(r.head.slice(0, 10))} · ${findingCount(r.findings.length)}`));
+			lines.push("", verdict(r, theme) + theme.fg("muted", ` · Round ${runs.length - i} · ${r.scope} · ${plain(r.head.slice(0, 10))} · ${findingCount(r.findings)}`));
 			const action = reviewAction(r);
 			if (action) lines.push(theme.fg("warning", action));
 			lines.push(...findingRows(r.findings, theme, width));
@@ -101,7 +102,8 @@ function timeline({ rounds }: ReviewGroup, multipleCycles: boolean) {
 	}
 	return rounds.map(({ r }, i) => {
 		const retry = needsRetry(rounds[i - 1]?.r) ? " (retry)" : "";
-		const status = r.outcome === "changes_required" ? findingCount(r.findings.length) : verdictLabel(r);
+		const status = r.outcome === "changes_required" ? findingCount(r.findings)
+			: verdictLabel(r) + (r.outcome === "clean" && r.findings.length ? ` · ${findingCount(r.findings)}` : "");
 		return `${multipleCycles ? range(r) + "  " : ""}Round ${r.round}${retry}: ${status}`;
 	}).join(multipleCycles ? "\n" : " → ");
 }
@@ -121,14 +123,15 @@ function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof e
 		const gap = width - visibleWidth(title) - visibleWidth(dir) - visibleWidth(stats) - 2;
 		const header = gap >= 2 ? [title + muted("  " + dir + " ".repeat(gap) + stats)] : [title + muted("  " + stats), muted(dir)];
 		const lines = [...header, "",
-			verdict(last, theme) + muted(`  ${range(last)} · Round ${last.round} · ${last.scope} · ${findingCount(last.findings.length)}`),
+			verdict(last, theme) + muted(`  ${range(last)} · Round ${last.round} · ${last.scope} · ${findingCount(last.findings)}`),
 			theme.fg("text", preview(last.summary, width))];
 		const firstOf = (notes: string[]) => (notes.length > 1 ? `1 of ${notes.length}: ` : "") + notes[0];
 		if (last.limits.length) lines.push(warning(preview(`Limit: ${firstOf(last.limits)}`, width)));
 		for (const group of groups.slice(0, -1)) {
 			const { r } = group.rounds.at(-1)!;
 			if (r.status !== "completed" || r.findings.length) {
-				lines.push(warning(`Earlier cycle · Round ${r.round} · ${verdictLabel(r)} · ${range(r)}`));
+				const style = r.outcome === "clean" ? muted : warning;
+				lines.push(style(`Earlier cycle · Round ${r.round} · ${verdictLabel(r)} · ${range(r)}`));
 			}
 		}
 		if (limits.length) {
@@ -137,8 +140,8 @@ function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof e
 		const findings = last.findings.length ? last.findings : attempts.slice(0, -1).flatMap(({ r }) => r.findings);
 		if (findings.length) {
 			lines.push("", muted(last.findings.length ? "Findings" : "Earlier findings · see rounds for status"));
-			for (const f of findings.slice(0, 3)) {
-				const prefix = `${plain(f.id)}  ${f.severity}  `;
+			for (const f of previewFindings(findings, 3)) {
+				const prefix = `${plain(f.id)}  ${disposition(f)}  ${f.severity}  `;
 				const title = plain(f.title);
 				const room = Math.max(1, width - visibleWidth(prefix));
 				const shown = visibleWidth(title) <= room ? title : sliceByColumn(title, 0, room - 1, true) + "…";
@@ -161,7 +164,7 @@ function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof e
 			for (const [i, { r, durationMs }] of group.rounds.entries()) {
 				const retry = needsRetry(group.rounds[i - 1]?.r) ? " (retry)" : "";
 				const heading = accent(`Round ${r.round}${retry}`) + muted(" · ") + verdict(r, theme);
-				const count = muted(findingCount(r.findings.length));
+				const count = muted(findingCount(r.findings));
 				const rule = width - visibleWidth(heading) - visibleWidth(count) - 2;
 				if (groups.length === 1 || i > 0) lines.push("");
 				if (rule >= 3) lines.push(heading + muted(` ${"─".repeat(rule)} `) + count);
@@ -178,9 +181,9 @@ function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof e
 	}
 
 	const lines = [title + " " + verdict(last, theme) + muted(` · ${plain(last.head.slice(0, 10))} · ${last.scope}`), path];
-	if (attempts.length > 1) lines.push(muted(`${stats} · ${findingCount(last.findings.length)} on latest`));
+	if (attempts.length > 1) lines.push(muted(`${stats} · ${findingCount(last.findings)} on latest`));
 	lines.push("", theme.fg("text", preview(last.summary, width)));
-	if (last.findings.length) lines.push("", ...findingRows(last.findings.slice(0, 3), theme, width));
+	if (last.findings.length) lines.push("", ...findingRows(previewFindings(last.findings, 3), theme, width));
 	if (last.findings.length > 3) lines.push(muted(`… ${last.findings.length - 3} more`));
 	if (last.limits.length) lines.push(warning(preview(`Limit: ${last.limits[0]}`, width)));
 	if (last.limits.length > 1) lines.push(muted(`… ${last.limits.length - 1} more coverage limits`));
@@ -189,7 +192,7 @@ function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof e
 		const { r: end } = group.rounds.at(-1)!;
 		lines.push(muted(timeline(group, groups.length > 1)) + (end === last ? nextStep(last, theme) : ""));
 		if (end !== last && (end.findings.length || end.status !== "completed")) {
-			lines.push(muted(preview(end.summary, width)), ...findingRows(end.findings.slice(0, 3), theme, width));
+			lines.push(muted(preview(end.summary, width)), ...findingRows(previewFindings(end.findings, 3), theme, width));
 		}
 	}
 	for (const { r } of rounds.slice(0, -1)) {
@@ -214,7 +217,10 @@ export function taskSummary(groups: ReviewGroup[], mode: Settings["taskSummary"]
 	const cards = [];
 	for (const cycles of trees.values()) {
 		const gaps = earlierGaps(cycles);
-		if (mode === "issues" && !gaps.limits.length && cycles.every(group => group.rounds.at(-1)!.r.outcome === "clean")) continue;
+		if (mode === "issues" && !gaps.limits.length && cycles.every(group => {
+			const { r } = group.rounds.at(-1)!;
+			return r.outcome === "clean" && !r.findings.length;
+		})) continue;
 		const render = (style: typeof mode | "overview") => notice(panel(theme, "summary", 1, width => recap(cycles, gaps, style, theme, width)));
 		const multiple = cycles.length > 1 || cycles[0].rounds.length > 1;
 		cards.push({ full: render(mode), overview: multiple ? () => render("overview") : undefined });

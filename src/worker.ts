@@ -22,7 +22,7 @@ function invalidLocation({ file, line }: { file?: string; line?: number }) {
 function locationRetry(pending: Map<number, ToolCall["arguments"] | undefined>, finding: Issue) {
 	const matches = [...pending].filter(([, old]) =>
 		typeof old?.line === "number" && old.file === undefined &&
-		old.severity === finding.severity && old.title === finding.title && old.evidence === finding.evidence &&
+		old.disposition === finding.disposition && old.severity === finding.severity && old.title === finding.title && old.evidence === finding.evidence &&
 		(old.line === finding.line || (!finding.file && !finding.line)));
 	return matches.length === 1 ? matches[0][0] : undefined;
 }
@@ -44,7 +44,7 @@ const direct: Tool[] = [
 			page: Type.Optional(Type.Integer({ minimum: 1, maximum: 2147483647 })),
 			context: Type.Optional(Type.Integer({ minimum: 0, maximum: 200 })),
 			start: Type.Optional(Type.Integer({ minimum: 1, maximum: 2147483647 })) }, strict) },
-	{ name: "log_an_issue", description: "Record a confirmed defect. Only include retryId when correcting that specific rejected finding.",
+	{ name: "log_an_issue", description: "Record a blocking defect or advisory suggestion. Set disposition independently of severity. Only include retryId when correcting that specific rejected finding.",
 		parameters: Type.Object({ ...issue.properties, retryId: Type.Optional(Type.Integer({ minimum: 1 })) }, strict) },
 	{ name: "finish_review", description: "Complete the review. Call alone. Include skippedDiffReason only if diffs remain. Use limits for other gaps, otherwise [].",
 		parameters: Type.Object({ ...reportFields, skippedDiffReason: Type.Optional(text(512)) }, strict) },
@@ -151,15 +151,15 @@ export default async function worker(pi: ExtensionAPI) {
 				if (name === "log_an_issue") {
 					const { retryId, ...finding } = args as Issue & { retryId?: number };
 					if (invalidLocation(finding)) throw new Error("Use a repository-relative file with line, or omit both.");
-					const { severity, title, evidence, file, line } = finding;
-					const key = JSON.stringify([severity, title, evidence, file, line]);
+					const { disposition, severity, title, evidence, file, line } = finding;
+					const key = JSON.stringify([disposition, severity, title, evidence, file, line]);
 					if (retryId !== undefined && !pending.has(retryId) && logged.get(key) !== retryId) throw new Error("Unknown retryId.");
 					// An explicit retry may confirm a finding already submitted without its ID.
 					const correction = retryId ?? (logged.has(key) ? logged.get(key) : locationRetry(pending, finding));
 					if (!logged.has(key)) send({ type: "finding", finding });
 					if (correction !== undefined) pending.delete(correction);
 					logged.set(key, correction);
-					return result("Logged");
+					return result(`Logged ${disposition} finding`);
 				}
 				if (name === "finish_review") {
 					if (calls.length !== 1) throw new Error("Call finish_review alone.");

@@ -156,7 +156,7 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	let count = 0;
 	for (const [status, outcome, fg, label] of [
 		["completed", "clean", "success", "Clean"],
-		["completed", "changes_required", "warning", "1 finding"],
+		["completed", "changes_required", "warning", "1 blocking"],
 		["completed", "incomplete", "warning", "Incomplete"],
 		["failed", "failed", "error", "Failed"],
 		["cancelled", "failed", "muted", "Cancelled"],
@@ -256,4 +256,19 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	statusBar.configure(ctx, { bottomBar: { result: false, runs: false, total: false } });
 	assert.doesNotMatch(frame().join("\n"), /Reviews\b/);
 	assert.equal(frame().at(-1)!.trim(), "Cache 92% Tasks 2");
+
+	const advisory = { id: "R1-F1", disposition: "advisory", severity: "low", title: "Duplicate test", evidence: "Same inputs" } as const;
+	statusBar.restore(ctx, [{ cwd, durationMs: 5000, result: { ...r, findings: [advisory] } }], {});
+	assert.match(frame().at(-1)!, /1 run Clean 1 advisory/);
+	assertColor("success", "\uf4af ");
+	assert.match(await click(11), /✓ Clean.*1 advisory.*R1-F1 +advisory +low +Duplicate test/s);
+	statusBar.configure(ctx, { bottomBar: { short: true } });
+	assert.match(frame().at(-1)!, /×1 ℹ 1 Tasks/);
+	const mixed = statusBar.start(ctx, cwd);
+	mixed({ ...progress, count: 2, advisoryCount: 1 });
+	assert.match(frame().at(-1)!, /⚠ 1 ℹ 1 Tasks/);
+	mixed({ ...r, outcome: "changes_required", findings: [advisory, { ...advisory, id: "R1-F2", disposition: "blocking" }] }, 5000);
+	assert.match(frame().at(-1)!, /×2 ⚠ 1 ℹ 1 Tasks/);
+	statusBar.configure(ctx, {});
+	assert.match(frame().at(-1)!, /2 runs 1 blocking · 1 advisory Tasks/);
 });

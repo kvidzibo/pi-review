@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, rmd
 import { join } from "node:path";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
+import { disposition, findingCount } from "./findings.ts";
 import { result, legacyValidation, type Result, type Run } from "./schema.ts";
 
 const { report: _report, ...fields } = result.properties;
@@ -63,7 +64,7 @@ export function reviewAction(r: Omit<Result, "report">) {
 }
 export function describe(run: Run) {
 	const action = reviewAction(run);
-	return `Round ${run.round} · ${run.scope} · ${run.head.slice(0, 10)} · ${run.status} · ${run.outcome} · ${run.findings.length} findings${action ? ` · ${action}` : ""}`;
+	return `Round ${run.round} · ${run.scope} · ${run.head.slice(0, 10)} · ${run.status} · ${run.outcome} · ${findingCount(run.findings)}${action ? ` · ${action}` : ""}`;
 }
 export function render(runs: Run[]) {
 	return runs.slice().reverse().map(run => {
@@ -72,7 +73,7 @@ export function render(runs: Run[]) {
 		if (run.fallback) lines.push(`Fallback from ${escape(run.fallback.from)}: ${escape(run.fallback.reason)}`);
 		for (const item of run.findings) {
 			const location = item.file ? ` — ${escape(item.file)}${item.line ? `:${item.line}` : ""}` : "";
-			lines.push(`**${escape(item.id)} · ${escape(item.severity)}** ${escape(item.title)}${location}`, escape(item.evidence));
+			lines.push(`**${escape(item.id)} · ${disposition(item)} · ${escape(item.severity)}** ${escape(item.title)}${location}`, escape(item.evidence));
 			if (item.resolution) lines.push(`Resolution: ${escape(item.resolution)}`);
 		}
 		if (run.validation?.length) {

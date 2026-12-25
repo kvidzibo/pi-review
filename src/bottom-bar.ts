@@ -1,11 +1,12 @@
 import { DynamicBorder, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import { matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
-import { duration, findingCount, verdictColor, verdictLabel } from "./card.ts";
+import { duration, verdictColor, verdictLabel } from "./card.ts";
+import { findingCount } from "./findings.ts";
 import type { Progress, Result, Settings } from "./schema.ts";
 
 export type BarSettings = Pick<Settings, "bottomBar" | "statusIcon">;
-type BarState = Pick<Progress, "status" | "round" | "elapsed" | "count">
-	| (Pick<Result, "status" | "outcome"> & { count: number; runs: number; total: number });
+type BarState = Pick<Progress, "count" | "advisoryCount"> & (Pick<Progress, "status" | "round" | "elapsed">
+	| (Pick<Result, "status" | "outcome"> & { runs: number; total: number }));
 
 const defaults = { short: false, round: true, elapsed: true, findings: true, result: true, runs: true, total: true };
 
@@ -23,9 +24,13 @@ export function statusLine(theme: Theme, settings: BarSettings, r: BarState,
 	const fg = r.status === "running" ? "accent" : r.status === "cancelled" ? "muted" : verdictColor(r);
 	const timer = (value: string) => theme.fg(fg, bar.short ? clock(value) : value);
 	const findings = () => {
-		const image = bar.short && icon?.();
-		if (image) return image + theme.fg("warning", String(r.count));
-		return theme.fg("warning", bar.short ? `⚠ ${r.count}` : findingCount(r.count));
+		const advisory = r.advisoryCount ?? 0;
+		const blocking = r.count - advisory;
+		if (!bar.short) return theme.fg(blocking ? "warning" : "muted", findingCount(r));
+		const parts = [];
+		if (blocking) parts.push((icon?.() ?? theme.fg("warning", "⚠ ")) + theme.fg("warning", String(blocking)));
+		if (advisory) parts.push(theme.fg("muted", `ℹ ${advisory}`));
+		return parts.join(" ");
 	};
 	const fields: string[] = [];
 	if (r.status === "running") {
@@ -40,6 +45,7 @@ export function statusLine(theme: Theme, settings: BarSettings, r: BarState,
 			else if (!bar.short || r.status === "cancelled" || r.outcome === "incomplete") {
 				fields.push(theme.style(verdictLabel(r, false), { fg, bold: true }));
 			}
+			if (r.outcome === "clean" && r.advisoryCount) fields.push(findings());
 		}
 	}
 	// A short clean or failed result can be just the coloured mark.

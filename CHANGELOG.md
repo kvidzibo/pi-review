@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Distinguish advisory suggestions from blocking defects in review results, reports and terminal views. Advisories alone allow a clean review and never require another pass. Older findings remain blocking.
+
 - Show notices instead of SVG patches and per-file diffs reaching 1,000 changed lines or 64,000 characters. Reviewers can still inspect pinned content directly.
 
 - **Breaking:** Update Pi Context to 0.36.0 or later and its consumers together. Old reviewer assignments are ignored. Before reviewing, manually reselect your saved local preset in `/pi-review → Pi Context`. Without a selection, Default follows the model or runs standalone.
