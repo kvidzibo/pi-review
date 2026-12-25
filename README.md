@@ -32,7 +32,7 @@ Choosing a reviewer? [Compare model scores and costs by thinking level](MODEL-CO
 
 Pi calls `review` directly so its card stays visible even in codemode’s `only` mode. Codemode scripts can’t call `tools.review()`.
 
-`review` accepts optional `cwd`, `base` and `requirements`. For example:
+`review` accepts optional `cwd`, `base`, `requirements` and `reviewer`. For example:
 
 ```json
 {
@@ -40,6 +40,8 @@ Pi calls `review` directly so its card stays visible even in codemode’s `only`
   "requirements": "Cancelling a job retains confirmed findings."
 }
 ```
+
+Only set `reviewer` when the user directly requests both the model and thinking level. For example, `"reviewer": {"model": "provider/model-id", "thinking": "high"}` forces that exact pair for one call. An unavailable model or unsupported level fails the review. Adaptive switching and fallback are disabled for that call. Saved settings, later calls and manual `/review` are unchanged.
 
 `cwd` may be absolute or relative to Pi. Use one worktree per task. If the target is omitted, pi-review reuses the last target on the same branch, then looks for a single remote's symbolic HEAD or a unique main/master branch. Specify the target if detection fails. A full review compares the merge base to HEAD (like `git diff main...HEAD` for target `main`). Empty ranges are rejected.
 
