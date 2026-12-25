@@ -75,8 +75,8 @@ test("compact review parameters retain argument shapes and enforce limits before
 	assert.ok(declaration.length < 600);
 	// Bound the always-present parent context, not just the tool declaration.
 	assert.ok(declaration.length + promptSnippet.length + promptGuidelines.join(" ").length < 900);
-	assert.match(promptGuidelines.join(" "), /blocking findings.*Advisories are optional/);
-	assert.match(promptGuidelines.join(" "), /rereview=true: retry after fixes or unblocking/);
+	assert.match(promptGuidelines.join(" "), /blocking findings.*Clean may have optional advisories/);
+	assert.match(promptGuidelines.join(" "), /rereview=true: retry after fixes\/unblocking/);
 	assert.match(promptGuidelines.join(" "), /rereview=false: verify locally; don't re-review/);
 	assert.match(promptGuidelines.join(" "), /Never loop or retry while blocked/);
 	assert.match(promptGuidelines.join(" "), /Non-clean isn't approval/);
