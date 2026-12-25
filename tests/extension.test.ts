@@ -80,10 +80,18 @@ test("compact review parameters retain argument shapes and enforce limits before
 	const parse = (args: ToolCall["arguments"]) => validateToolArguments(tools.review, { type: "toolCall", id: "id", name, arguments: args });
 	const review = { cwd: ".", base: "main", requirements: "spec" };
 	assert.deepEqual(parse(review), review);
+	assert.match(promptGuidelines.join(" "), /review\.reviewer only if the user directly requests both/);
+	const reviewer = { model: "local/team/reviewer", thinking: "high" };
+	assert.deepEqual(parse({ ...review, reviewer }), { ...review, reviewer });
+	assert.throws(() => parse({ reviewer: { model: reviewer.model } }), /thinking/);
+	assert.throws(() => parse({ reviewer: { thinking: "high" } }), /model/);
+	assert.throws(() => parse({ reviewer: { ...reviewer, thinking: "auto" } }), /thinking/);
+	assert.throws(() => parse({ reviewer: { ...reviewer, fallback: true } }), /fallback/);
 	assert.throws(() => parse({ validation: [{ check: "test", result: "passed" }] }), /validation/);
 	const run = (args: ToolCall["arguments"]) => tools.review.execute("id", parse(args));
 	assert.throws(() => parse({ focus: ["API"] }), /focus/);
 	await assert.rejects(run({ requirements: "x".repeat(16001) }), /requirements.*16000/);
+	await assert.rejects(run({ reviewer: { ...reviewer, model: "bare" } }), /reviewer\/model/);
 	const tool = { name: "inspect_types", description: "Read installed types", command: "head types.d.ts" };
 	assert.throws(() => parse({ tools: [tool] }), /tools/);
 });
@@ -778,6 +786,39 @@ function usage(five: number) {
 		"anthropic-ratelimit-unified-7d-reset": String(now + 362880),
 	};
 }
+
+test("an exact reviewer bypasses pacing for one call without changing saved or session settings", async t => {
+	const { ctx, cwd, config, model, chatUsage, answers, requests, requested, run, diff, finish, tool } = await fallbackReview(t);
+	const settings = { model: opus, thinking: "low", adaptive, fallbackModel: "two/team/backup" };
+	config(settings);
+	ctx.model = model("claude-bridge");
+	await chatUsage(.6);
+	const reviewer = { model: "claude-bridge/team/saver", thinking: "medium" };
+	answers.push(diff, finish, diff, finish);
+	const { details } = await tool.execute("id", { reviewer }, undefined, undefined, ctx);
+	assert.equal(details.outcome, "clean", details.summary);
+	assert.equal(details.model, reviewer.model);
+	assert.equal(details.thinking, reviewer.thinking);
+	assert.equal((await run()).details.model, sonnet);
+	assert.deepEqual(requested(), [reviewer.model, reviewer.model, sonnet, sonnet]);
+	assert.deepEqual(requests.map(r => r.reasoning_effort), ["medium", "medium", "low", "low"]);
+	assert.deepEqual(JSON.parse(readFileSync(join(cwd, "review.json"), "utf8")), settings);
+	assert.equal(ctx.model.id, "claude-opus-5-6");
+	assert.equal(ctx.thinkingLevel, "high");
+});
+
+test("an exact reviewer fails instead of clamping or switching to a backup", async t => {
+	const { ctx, answers, requested, tool } = await fallbackReview(t);
+	const force = (model: string) => tool.execute("id", { reviewer: { model, thinking: "high" } }, undefined, undefined, ctx);
+	await assert.rejects(force("missing/model"), /unavailable: missing\/model/);
+	await assert.rejects(force("two/team/backup"), /does not support thinking level high/);
+	assert.deepEqual(requested(), []);
+	answers.push("429 insufficient_quota");
+	const { details } = await force("one/main");
+	assert.equal(details.status, "failed");
+	assert.equal(details.fallback, undefined);
+	assert.deepEqual(requested(), ["one/main"]);
+});
 
 test("the scoped picker and session fallback route colliding names to their exact providers", async t => {
 	const { command, ctx, cwd, config, model, answers, requests, run, diff, finish, notices } = await fallbackReview(t);

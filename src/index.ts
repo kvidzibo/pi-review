@@ -88,7 +88,7 @@ export default function piReview(pi: ExtensionAPI) {
 		}, () => {
 			toolCalls++;
 			refresh();
-		}, exhausted, adaptive, tool?.bash);
+		}, exhausted, adaptive, tool?.bash, args.reviewer);
 		// Terminal rounds match finding IDs. The model still sees the policy round.
 		let attempt: number;
 		let current: Run | undefined;
@@ -173,6 +173,7 @@ export default function piReview(pi: ExtensionAPI) {
 		description: "Review commits against base (previous target or default branch).",
 		promptSnippet: "Independent static Git review.",
 		promptGuidelines: [
+			"Set review.reviewer only if the user directly requests both model (provider/id) and thinking.",
 			"Give review requirements, not approval requests. Address blocking findings even if low. Advisories are optional; clean can include them. Report blockers and unchanged limits/failures; never loop. If rereview, retry after fixes or unblocking, never while blocked. Non-clean isn't approval.",
 		],
 		async execute(_id, args, signal, update, ctx) {

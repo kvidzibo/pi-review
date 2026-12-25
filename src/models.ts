@@ -1,6 +1,6 @@
 export type ModelRef = { provider: string; id: string };
 
-// Only parse review.json pins. A live session provider can itself contain "/".
+// Only parse explicit provider/id pins. A live session provider can itself contain "/".
 export function parsePin(pin: string): ModelRef {
 	const slash = pin.indexOf("/");
 	return { provider: pin.slice(0, slash), id: pin.slice(slash + 1) };

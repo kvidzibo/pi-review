@@ -4,6 +4,8 @@
 
 - Reserve 12 cells for the review icon, time and round or run count in the short footer. Keep the clickable review region aligned when other extensions compact or divide the shared row.
 
+- Let users request an exact model and thinking level for one `review` call without changing settings or allowing automatic substitutions.
+
 - Distinguish advisory suggestions from blocking defects in review results, reports and terminal views. Advisories alone allow a clean review and never require another pass. Older findings remain blocking.
 
 - Show notices instead of SVG patches and per-file diffs reaching 1,000 changed lines or 64,000 characters. Reviewers can still inspect pinned content directly.

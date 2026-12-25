@@ -3,11 +3,11 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
-import { clampThinkingLevel, type AssistantMessage } from "@earendil-works/pi-ai";
+import { clampThinkingLevel, getSupportedThinkingLevels, type AssistantMessage } from "@earendil-works/pi-ai";
 import { getPackageDir, SessionManager, type EventBus, type ExtensionContext, type ExtensionToolContext } from "@earendil-works/pi-coding-agent";
 import { inspectionLimit } from "./git.ts";
 import { modelKey, modelName, parsePin, sameModel, type ModelRef } from "./models.ts";
-import type { Settings } from "./schema.ts";
+import type { Input, Settings } from "./schema.ts";
 import { defaultSavingModel, type AdaptiveReviewer } from "./adaptive.ts";
 import type { Assignment, Reviewer } from "./review.ts";
 import { providerFailure, ProviderFailure, quota } from "./fallback.ts";
@@ -62,9 +62,20 @@ function reviewSession(parent: ExtensionContext["sessionManager"], cwd: string) 
 
 export function createReviewer(events: EventBus, ctx: Pick<ExtensionContext, "modelRegistry" | "model" | "thinkingLevel" | "sessionManager">,
 	settings: Settings, sessionCwd: string, account: (message: AssistantMessage) => void, onToolCall: () => void,
-	exhausted: Set<string>, adaptive: AdaptiveReviewer, bash?: ReturnType<typeof bashInspection>) {
+	exhausted: Set<string>, adaptive: AdaptiveReviewer, bash?: ReturnType<typeof bashInspection>, forced?: Input["reviewer"]) {
 	function find({ provider, id }: ModelRef) {
 		return ctx.modelRegistry.find(provider, id);
+	}
+	// An explicit pair must not be clamped, paced or replaced by a fallback.
+	if (forced) {
+		const pin = parsePin(forced.model);
+		const model = find(pin);
+		if (!model || !sameModel(model, pin)) throw new Error(`Reviewer model unavailable: ${forced.model}`);
+		if (!getSupportedThinkingLevels(model).includes(forced.thinking)) {
+			throw new Error(`${forced.model} does not support thinking level ${forced.thinking}.`);
+		}
+		const reviewer: Reviewer = task => attempt(task, model, forced.thinking);
+		return { reviewer, model: forced.model, thinking: forced.thinking };
 	}
 	const pin = settings.model ? parsePin(settings.model) : undefined;
 	const configured = pin ? find(pin) : ctx.model;

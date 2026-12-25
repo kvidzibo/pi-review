@@ -5,11 +5,17 @@ import { Value } from "typebox/value";
 const StringEnum = <T extends readonly string[]>(values: T) => Type.Unsafe<T[number]>(enumSchema(values));
 const strict = { additionalProperties: false };
 export const text = (maxLength = 4096) => Type.String({ pattern: "\\S", maxLength });
+export const thinkingLevels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+const modelPin = Type.String({ pattern: "^[^/\\s]+/\\S+$" });
 const cwd = Type.Optional(Type.String({ pattern: "\\S" }));
 export const input = Type.Object({
 	cwd,
 	base: Type.Optional(Type.String({ pattern: "\\S" })),
 	requirements: Type.Optional(text(16000)),
+	reviewer: Type.Optional(Type.Object({
+		model: modelPin,
+		thinking: StringEnum(thinkingLevels),
+	}, strict)),
 }, strict);
 export type Input = Static<typeof input>;
 
@@ -92,7 +98,6 @@ export interface Run extends Omit<Result, "report"> {
 	thinking: string;
 }
 
-export const thinkingLevels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 export const summaryModes = ["compact", "detailed", "issues", "off"] as const;
 export const adaptiveDefaults = { enabled: false, switchAt: 15, returnAt: 5 };
 export const settingsSchema = Type.Object({
@@ -110,8 +115,8 @@ export const settingsSchema = Type.Object({
 		short: Type.Boolean(), round: Type.Boolean(), elapsed: Type.Boolean(), findings: Type.Boolean(),
 		result: Type.Boolean(), runs: Type.Boolean(), total: Type.Boolean(),
 	}), strict)),
-	model: Type.Optional(Type.String({ pattern: "^[^/\\s]+/\\S+$" })),
-	fallbackModel: Type.Optional(Type.String({ pattern: "^[^/\\s]+/\\S+$" })),
+	model: Type.Optional(modelPin),
+	fallbackModel: Type.Optional(modelPin),
 	thinking: Type.Optional(StringEnum(thinkingLevels)),
 	fallbackThinking: Type.Optional(StringEnum(["session", ...thinkingLevels] as const)),
 	fullRounds: Type.Integer({ minimum: 1, maximum: 100 }),
