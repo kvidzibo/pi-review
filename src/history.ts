@@ -3,32 +3,43 @@ import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync, rmd
 import { join } from "node:path";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
-import { disposition, findingCount } from "./findings.ts";
-import { result, text, legacyValidation, type Result, type Run } from "./schema.ts";
+import { disposition, findingCount, isBlocking } from "./findings.ts";
+import { result, legacyValidation, type Result, type Run } from "./schema.ts";
 
 const { report: _report, ...fields } = result.properties;
+const advisoryList = Type.Optional(Type.Array(Type.Object({
+	...fields.findings.items.properties, disposition: Type.Literal("advisory"),
+}, { additionalProperties: false })));
 const historySchema = Type.Object({ version: Type.Literal(1), runs: Type.Array(Type.Object({
-	reportFailed: Type.Optional(Type.Boolean()), advisoryIds: Type.Optional(Type.Array(text(64))),
+	reportFailed: Type.Optional(Type.Boolean()), scopeSummary: Type.Optional(Type.String()),
+	advisories: advisoryList, interruptedAdvisories: advisoryList,
 	...fields, interruptedFindings: Type.Optional(fields.findings), branch: Type.String(), target: Type.String(), tip: Type.String(), cycle: Type.Integer(),
 	requirements: Type.String(), validation: Type.Optional(legacyValidation),
 	mergeBase: Type.String(), partial: Type.Boolean(), durationMs: Type.Number(), thinking: Type.String(),
 	focus: Type.Optional(Type.Array(Type.String())), // Legacy review hints, retained only in saved history.
 	manualLimits: Type.Optional(Type.Array(Type.String())), // Legacy host exclusions, retained only in saved history.
 })) });
+
+function restoreFindings(findings: Run["findings"], advisories?: Run["findings"]) {
+	for (const item of findings) item.disposition ??= "blocking";
+	if (!advisories?.length) return findings;
+	// IDs are assigned in logging order, including across a fallback.
+	const sequence = (id: string) => Number(id.split("-F").at(-1));
+	return findings.concat(advisories).sort((a, b) => sequence(a.id) - sequence(b.id));
+}
+
 export function history(dir: string): Run[] {
 	const path = join(dir, "history.json");
 	if (!existsSync(path)) return [];
 	if (!lstatSync(path).isFile()) throw new Error("Expected a regular history file.");
 	const data = JSON.parse(readFileSync(path, "utf8"));
 	if (!Value.Check(historySchema, data)) throw new Error("Invalid pi-review history; refusing to overwrite it.");
-	for (const run of data.runs) {
-		const advisory = new Set(run.advisoryIds);
-		delete run.advisoryIds;
-		for (const item of [...run.findings, ...(run.interruptedFindings ?? [])]) {
-			item.disposition ??= advisory.has(item.id) ? "advisory" : "blocking";
-		}
-	}
-	return data.runs as Run[];
+	return data.runs.map(({ advisories, interruptedAdvisories, scopeSummary, ...run }) => {
+		run.summary = scopeSummary ?? run.summary;
+		run.findings = restoreFindings(run.findings, advisories);
+		if (run.interruptedFindings || interruptedAdvisories) run.interruptedFindings = restoreFindings(run.interruptedFindings ?? [], interruptedAdvisories);
+		return run;
+	});
 }
 
 export function atomic(path: string, content: string) {
@@ -52,16 +63,22 @@ export async function locked<T>(dir: string, operation: (runs: Run[]) => Promise
 	finally { rmdirSync(lock); }
 }
 
-// Open sessions on v1 accept extra run fields but reject extra finding fields.
+// Open v1 sessions reject extra finding fields and recheck every item in
+// findings as a defect. Keep suggestions separate, with a readable fallback
+// for old sessions regenerating comment.md from the shared history.
 function storedRun(run: Run) {
-	const advisoryIds: string[] = [];
-	function encode({ disposition, ...item }: Run["findings"][number]) {
-		if (disposition === "advisory") advisoryIds.push(item.id);
-		return item;
-	}
-	const interruptedFindings = run.interruptedFindings?.map(encode);
-	const findings = run.findings.map(encode);
-	return { ...run, findings, interruptedFindings, advisoryIds: advisoryIds.length ? advisoryIds : undefined };
+	const defects = (items: Run["findings"]) => items.filter(isBlocking).map(({ disposition, ...item }) => item);
+	const advice = (items: Run["findings"]) => items.filter(item => !isBlocking(item));
+	const advisories = advice(run.findings);
+	const interruptedAdvisories = run.interruptedFindings && advice(run.interruptedFindings);
+	return {
+		...run, findings: defects(run.findings), interruptedFindings: run.interruptedFindings && defects(run.interruptedFindings),
+		...(interruptedAdvisories?.length && { interruptedAdvisories }),
+		...(advisories.length && {
+			advisories, scopeSummary: run.summary,
+			summary: [run.summary, ...advisories.map(f => `Advisory ${f.id} (${f.severity}): ${f.title}`)].join(" · "),
+		}),
+	};
 }
 
 export function save(dir: string, runs: Run[]) {

@@ -317,21 +317,26 @@ test("shared v1 history keeps strict finding records across fallback and legacy 
 	const result = await run(async ({ log, restart }) => {
 		log(advice);
 		restart("backup", "low", "unavailable");
-		log(issue);
 		log(advice);
+		log(issue);
 		return done;
 	});
 	const path = join(tree.dir, "history.json");
 	const saved = JSON.parse(readFileSync(path, "utf8"));
 	const [first] = saved.runs;
-	assert.deepEqual(first.advisoryIds, ["R1-F1", "R1-F3"]);
+	assert.deepEqual(first.findings.map((f: { id: string }) => f.id), ["R1-F3"]);
+	assert.deepEqual(first.interruptedFindings, []);
+	assert.match(first.summary, /Advisory R1-F2 \(high\): Broken/);
+	assert.doesNotMatch(first.summary, /R1-F1/);
 	for (const item of [...first.findings, ...first.interruptedFindings]) {
 		assert.ok(!("disposition" in item));
 	}
 	// An older parent keeps unknown run fields and appends unclassified findings.
-	saved.runs.push({ ...first, advisoryIds: undefined, interruptedFindings: undefined, findings: [first.findings[0]] });
+	const { advisories, interruptedAdvisories, scopeSummary, ...legacyRecord } = first;
+	saved.runs.push(legacyRecord);
 	writeFileSync(path, JSON.stringify(saved));
 	const [current, legacy] = history(tree.dir);
+	assert.equal(current.summary, done.summary);
 	assert.deepEqual(current.findings, result.findings);
 	assert.equal(current.interruptedFindings?.[0].disposition, "advisory");
 	assert.equal(legacy.findings[0].disposition, "blocking");
