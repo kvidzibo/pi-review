@@ -1,6 +1,6 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { sliceByColumn, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
-import { duration, findingRows, label, nextStep, panel, verdict, verdictLabel } from "./card.ts";
+import { duration, findingRows, label, panel, rereviewStatus, verdict, verdictLabel } from "./card.ts";
 import { disposition, findingCount, previewFindings } from "./findings.ts";
 import { plain, reviewAction } from "./history.ts";
 import type { Result, Run, Settings } from "./schema.ts";
@@ -149,8 +149,7 @@ function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof e
 			}
 			if (findings.length > 3) lines.push(muted(`… ${findings.length - 3} more`));
 		}
-		const action = reviewAction(last);
-		if (action) lines.push("", warning(action));
+		lines.push("", rereviewStatus(last, theme));
 		lines.push("", theme.fg("mdLink", "/review recap") + muted("  All rounds, findings and reviewer notes"));
 		return lines;
 	}
@@ -175,8 +174,7 @@ function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof e
 			}
 		}
 		if (limits.length) lines.push("", warning("Earlier coverage gaps · resolution unconfirmed (see limits above)"));
-		const action = reviewAction(last);
-		if (action) lines.push("", accent("Next") + "  " + warning(action));
+		lines.push("", (last.rereview || last.blocked ? accent("Next") + "  " : "") + rereviewStatus(last, theme));
 		return lines;
 	}
 
@@ -190,7 +188,7 @@ function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof e
 	lines.push("");
 	for (const group of groups) {
 		const { r: end } = group.rounds.at(-1)!;
-		lines.push(muted(timeline(group, groups.length > 1)) + (end === last ? nextStep(last, theme) : ""));
+		lines.push(muted(timeline(group, groups.length > 1)) + (end === last ? muted(" · ") + rereviewStatus(last, theme) : ""));
 		if (end !== last && (end.findings.length || end.status !== "completed")) {
 			lines.push(muted(preview(end.summary, width)), ...findingRows(previewFindings(end.findings, 3), theme, width));
 		}
@@ -259,7 +257,7 @@ export async function showRecap(ctx: ExtensionContext, groups: ReviewGroup[]) {
 				card ??= panel(theme, "summary", 1, inner => {
 					const lines = [label(theme, "review details") + muted(`  ${plain(cwd)} vs ${plain(target)}`),
 						muted(`Round ${r.round} · ${r.scope} · ${range(r)} · ${plain(r.model)} · ${duration(durationMs)}`),
-						"", theme.fg("text", plain(r.summary))];
+						rereviewStatus(r, theme), "", theme.fg("text", plain(r.summary))];
 					if (r.findings.length) lines.push("", ...findingRows(r.findings, theme, inner, "evidence"));
 					if (r.limits.length) lines.push("", theme.fg("warning", "Coverage limits"), ...r.limits.map(s => "• " + plain(s)));
 					return lines;

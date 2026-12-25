@@ -37,9 +37,10 @@ export function duration(ms: number, live = false) {
 	return (hours ? `${hours}h ` : "") + (minutes ? `${minutes % 60}m ` : "") + `${seconds % 60}s`;
 }
 
-export function nextStep(r: Result, theme: Theme) {
-	const next = reviewAction(r);
-	return next ? theme.fg("muted", " · ") + theme.fg("warning", next) : "";
+export function rereviewStatus(r: Result, theme: Theme) {
+	const action = reviewAction(r);
+	if (!action) return theme.fg("muted", "Re-review not required");
+	return theme.fg("warning", action) + (r.rereview ? "" : theme.fg("muted", " · No re-review requested"));
 }
 
 const cobalt = {
@@ -172,6 +173,7 @@ export function reviewCard(r: ReviewDisplay, theme: Theme, options: CardOptions)
 		fields(metadata, r.status !== "running" && r.outcome === "clean" && !r.findings.length ? muted("No findings") : "");
 		if (r.status === "running" && r.pace) lines.push(paceLine(r.pace, theme));
 		if (r.fallback) lines.push(theme.fg("warning", `Fallback from ${plain(r.fallback.from)}: ${plain(r.fallback.reason)}`));
+		if (options.saved && r.status !== "running") lines.push(rereviewStatus(r, theme));
 		if (cwd) lines.push(muted(plain(cwd)));
 		if (r.status === "running") {
 			if (expanded && r.findings?.length) lines.push("", ...findingRows(r.findings, theme, width, "evidence"));
@@ -185,7 +187,8 @@ export function reviewCard(r: ReviewDisplay, theme: Theme, options: CardOptions)
 		if (r.outcome !== "clean" || r.findings.length) {
 			lines.push("");
 			const hint = key ? muted(`${key} ${expanded ? "collapse" : "details"}`) : "";
-			row(theme.fg("text", findingCount(r.findings)) + nextStep(r, theme), hint);
+			const action = options.saved ? "" : reviewAction(r);
+			row(theme.fg("text", findingCount(r.findings)) + (action ? dot + theme.fg("warning", action) : ""), hint);
 		}
 		if (expanded) {
 			if (r.report) lines.push("", muted("Report  ") + theme.fg("text", plain(r.report)));

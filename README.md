@@ -55,7 +55,7 @@ The `review` card shows the reviewer model and effective thinking level. While r
 
 While the tool runs, the card shows the size of the pinned diff beside the model, for example **Diff: 8 files +342 −86**. This counts files and lines added and removed, not review progress. A fix-only round counts just the fixes. Git counts a detected rename once and binary changes as files without text lines. The totals wrap together on narrow cards. If Git can't compute them, the card shows **Diff size unavailable** and the review continues.
 
-When `rereview` is true, call `review` again after committing fixes or resolving blockers. Requirements are retained on the same branch. The reviewer independently reassesses previous findings, not earlier verdicts. Even with custom checks or a fix-only diff, the reviewer must log unresolved findings again; they do not carry over automatically.
+The after-task and saved review summaries show whether another review is required. When `rereview` is true, call `review` again after committing fixes or resolving blockers. When it is false, verify fixes locally without another review. Never retry while blocked. Requirements are retained on the same branch. The reviewer independently reassesses previous findings, not earlier verdicts. Even with custom checks or a fix-only diff, the reviewer must log unresolved findings again; they do not carry over automatically.
 
 ### Bash and Codemode
 
