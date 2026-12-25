@@ -77,7 +77,8 @@ test("compact review parameters retain argument shapes and enforce limits before
 	assert.ok(declaration.length + promptSnippet.length + promptGuidelines.join(" ").length < 900);
 	assert.match(promptGuidelines.join(" "), /blocking findings.*Clean may have optional advisories/);
 	assert.match(promptGuidelines.join(" "), /rereview=true: retry after fixes\/unblocking/);
-	assert.match(promptGuidelines.join(" "), /rereview=false: verify locally; don't re-review\.$/);
+	assert.match(promptGuidelines.join(" "), /rereview=false: fix blockers and verify locally; don't re-review\./);
+	assert.match(promptGuidelines.join(" "), /If checks pass and nothing is blocked, proceed with authorized delivery\.$/);
 	assert.doesNotMatch(promptGuidelines.join(" "), /review_resolve|validation|Per-review tools/);
 	const parse = (args: ToolCall["arguments"]) => validateToolArguments(tools.review, { type: "toolCall", id: "id", name, arguments: args });
 	const review = { cwd: ".", base: "main", requirements: "spec" };
