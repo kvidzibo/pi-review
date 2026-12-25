@@ -123,7 +123,8 @@ export async function gitInspector(cwd: string, base: string, head: string) {
 				const format = diff ? ["--patch", `--unified=${context}`] : ["--name-status"];
 				const page = query.page ?? 1;
 				const args = [...diffArgs(head), ...format, base, head, "--", ...filter];
-				const { text, more, prefix } = await gitPage(cwd, args, page);
+				const chunks = gitChunks(cwd, args);
+				const { text, more, prefix } = await gitPage(diff ? compactDiff(chunks) : chunks, page);
 				if (diff) {
 					const key = JSON.stringify([path, context]);
 					const next = nextPage.get(key);
@@ -158,13 +159,62 @@ export async function gitInspector(cwd: string, base: string, head: string) {
 	return { inspect, remaining };
 }
 
+// Compact before paging so continuation hashes and coverage describe exactly what the reviewer sees.
+// Only Git headers start with "diff --git "; hunk lines always carry a prefix.
+async function* compactDiff(chunks: AsyncIterable<string>) {
+	const maxChars = 64000;
+	let header = "", body = "", added = 0, removed = 0, chars = 0;
+	let inHunk = false, svg = false;
+	const omitted = () => svg || added + removed >= 1000 || chars >= maxChars;
+	function render() {
+		if (!omitted()) return header + body;
+		return header + `[${svg ? "SVG" : "Large"} diff omitted: +${added} -${removed}, ${chars} characters]\n`;
+	}
+
+	// Even a single minified line can span many chunks. Keep only a bounded prefix.
+	let line = "", length = 0;
+	for await (const chunk of chunks) {
+		let start = 0;
+		while (start < chunk.length) {
+			const newline = chunk.indexOf("\n", start);
+			const end = newline === -1 ? chunk.length : newline + 1;
+			if (length < maxChars) line += chunk.slice(start, Math.min(end, start + maxChars - length));
+			length += end - start;
+			start = end;
+			if (newline === -1) break;
+
+			if (line.startsWith("diff --git ")) {
+				if (chars) yield render();
+				header = body = "";
+				added = removed = chars = 0;
+				inHunk = svg = false;
+			}
+			chars += length;
+			if (line.startsWith("@@ ")) inHunk = true;
+			if (inHunk) {
+				if (line[0] === "+") added++;
+				if (line[0] === "-") removed++;
+				if (!omitted()) body += line;
+			} else {
+				// The diff header ends in the destination path. Check the source of a rename or copy too.
+				if (/^(?:diff --git |rename from |copy from ).*\.svg"?\n$/is.test(line)) svg = true;
+				header += line;
+			}
+			line = "";
+			length = 0;
+		}
+	}
+	if (length) throw new Error("Incomplete Git patch.");
+	if (chars) yield render();
+}
+
 // Stream past earlier pages rather than buffering a potentially very large patch.
-async function gitPage(cwd: string, args: string[], page: number) {
+async function gitPage(chunks: AsyncIterable<string>, page: number) {
 	let size = inspectionLimit - 80; // Reserve space for the continuation notice.
 	let skip = (page - 1) * size;
 	const prefix = createHash("sha256");
 	let text = "";
-	for await (const chunk of gitChunks(cwd, args)) {
+	for await (const chunk of chunks) {
 		// Move a split surrogate pair to the next page, keeping subsequent offsets fixed.
 		if (skip > 0 && /[\uDC00-\uDFFF]/.test(chunk.charAt(skip))) { skip--; size++; }
 		if (skip) prefix.update(chunk.slice(0, skip));

@@ -615,7 +615,7 @@ async function fallbackReview(t: TestContext, backupReasoning = false) {
 function checkReviewPrompt(request: RequestBody, useDefaults: boolean) {
 	const prompt = JSON.stringify(request.messages.filter(m => m.role === "system"));
 	for (const rule of ["No tests, edits", "call git diff", "log_an_issue", "finish_review", "skippedDiffReason", "Use critical",
-		"Reassess prior findings independently", "Log any still present"]) {
+		"Reassess prior findings independently", "Log any still present", "Inspect relevant omitted content"]) {
 		assert.ok(prompt.includes(rule), rule);
 	}
 	for (const rule of ["Assess the entire review range", "Inspect relevant callers", "decisive evidence",
@@ -1779,6 +1779,21 @@ test("only current task review results reach the terminal once at settlement", a
 	assert.equal(fix.details.outcome, "clean");
 	assert.deepEqual(fix.details.limits, []);
 	assert.equal(notices.length, 8); // Issues-only mode: the earlier gap was covered on the same pinned range.
+});
+
+test("the reviewer gets omission notices instead of paging through generated assets", async t => {
+	const { cwd, git, answers, requests, run, diff, finish } = await fallbackReview(t);
+	writeFileSync(join(cwd, "a.svg"), "<path/>\n".repeat(60000));
+	writeFileSync(join(cwd, "bundle.js"), "minified".repeat(60000) + "\n");
+	git("add", "a.svg", "bundle.js");
+	git("commit", "-qm", "Generated assets");
+	answers.push(diff, finish);
+	assert.equal((await run()).details.outcome, "clean");
+	const output = JSON.stringify(requests[1].messages.at(-1));
+	assert.match(output, /a\.svg.*SVG diff omitted: \+60000 -0/);
+	assert.match(output, /bundle\.js.*Large diff omitted: \+1 -0/);
+	assert.match(output, /\+feature text.*Paths needing a complete git diff: 0/);
+	assert.doesNotMatch(output, /<path|minified|Continue with page/);
 });
 
 test("diff pages report outstanding paths and other limits cannot hide missing diffs", async t => {

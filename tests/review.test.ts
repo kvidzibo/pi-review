@@ -464,10 +464,64 @@ test("ambiguous defaults and empty patches fail before calling reviewer", async 
 	await assert.rejects(run(async () => done, { base: "HEAD" }), /No committed/);
 });
 
+test("SVG notices cover only the requested paths and preserve rename metadata and pinned reads", async t => {
+	const { cwd, git, head } = await fixture(t);
+	const icon = "old icon.SVG";
+	writeFileSync(join(cwd, icon), "<svg>\n<path/>\n</svg>\n");
+	git("add", icon);
+	git("commit", "-qm", "Add icon");
+	const base = git("rev-parse", "HEAD");
+	const only = await gitInspector(cwd, head, base);
+	assert.match(await only.inspect({ operation: "diff" }), /SVG diff omitted: \+3 -0/);
+	assert.equal(only.remaining.size, 0);
+
+	git("mv", icon, "new.xml");
+	writeFileSync(join(cwd, "new.xml"), "<svg>\n<rect/>\n</svg>\n");
+	writeFileSync(join(cwd, "a\tb.svg"), "hidden\n");
+	writeFileSync(join(cwd, "icon.svg.ts"), "visible\n");
+	git("add", ".");
+	git("commit", "-qm", "Move icon and change source");
+	const tip = git("rev-parse", "HEAD");
+	const { inspect, remaining } = await gitInspector(cwd, base, tip);
+	assert.match(await inspect({ operation: "changes" }), /old icon.SVG\tnew.xml/);
+	assert.match(await inspect({ operation: "diff", path: icon }), /SVG diff omitted: \+0 -3/);
+	assert.ok(!remaining.has(icon) && remaining.has("new.xml"));
+	const diff = await inspect({ operation: "diff" });
+	assert.match(diff, /rename from old icon.SVG\nrename to new.xml/);
+	assert.equal(diff.match(/SVG diff omitted/g)?.length, 2);
+	assert.doesNotMatch(diff, /hidden|<rect|<path/);
+	assert.match(diff, /\+visible/);
+	assert.match(await readBlob(cwd, tip, "a\tb.svg", 1), /hidden/);
+	assert.equal(remaining.size, 0);
+});
+
+test("line cutoff counts additions plus removals, not context, headers or hunk content resembling headers", async t => {
+	const { cwd, change } = await fixture(t);
+	const base = change("old\n".repeat(500));
+	const tip = change("+++ new\n".repeat(499) + "diff --git a/foo.svg b/foo.svg\n");
+	const large = await gitInspector(cwd, base, tip);
+	assert.match(await large.inspect({ operation: "diff" }), /Large diff omitted: \+500 -500/);
+	const below = await gitInspector(cwd, base, change("+++ new\n".repeat(498) + "diff --git a/foo.svg b/foo.svg\n"));
+	assert.match(await below.inspect({ operation: "diff" }), /\+diff --git a\/foo.svg b\/foo.svg/);
+});
+
+test("character cutoff applies to the complete file patch before pagination", async t => {
+	const { cwd, git, head, change } = await fixture(t);
+	git("config", "core.abbrev", "40");
+	const probe = change("x");
+	const overhead = git("diff", head, probe).length; // trim removes the trailing newline, offsetting the one x.
+	const atSize = (size: number) => gitInspector(cwd, head, change("x".repeat(size - overhead)));
+	const below = await atSize(63999);
+	assert.match(await below.inspect({ operation: "diff" }), /Continue with page 2/);
+	const exact = await atSize(64000);
+	assert.match(await exact.inspect({ operation: "diff", path: "code" }), /Large diff omitted: \+1 -1, 64000 characters/);
+	assert.equal(exact.remaining.size, 0);
+});
+
 test("paged diffs reproduce the pinned patch even when Git order changes after page one", async t => {
 	const { cwd, git, head } = await fixture(t);
 	for (const name of ["first", "last"]) {
-		writeFileSync(join(cwd, name), Array.from({ length: 1500 }, (_, i) => `${name} distinct line ${i}\n`).join(""));
+		writeFileSync(join(cwd, name), Array.from({ length: 900 }, (_, i) => `${name} distinct line ${i}\n`).join(""));
 	}
 	git("add", "first", "last");
 	git("commit", "-qm", "Add two large files");
@@ -500,7 +554,7 @@ test("paged diffs reproduce the pinned patch even when Git order changes after p
 
 test("a changed diff prefix requires restarting coverage for that scope", async t => {
 	const { cwd, git, head, change } = await fixture(t);
-	const tip = change("line\n".repeat(4000));
+	const tip = change("longer line for pagination\n".repeat(800));
 	const { inspect, remaining } = await gitInspector(cwd, head, tip);
 	const diff = (page: number) => inspect({ operation: "diff", path: "code", page });
 	git("config", "diff.noprefix", "false");
@@ -514,13 +568,15 @@ test("a changed diff prefix requires restarting coverage for that scope", async 
 });
 
 test("large patches are requested in pages; skipping a page cannot complete a diff", async t => {
-	const { run, change } = await fixture(t);
-	change("x".repeat(400000) + "end");
+	const { run, cwd, git } = await fixture(t);
+	for (let i = 0; i < 8; i++) writeFileSync(join(cwd, `part-${i}`), "x".repeat(50000) + "end\n");
+	git("add", ".");
+	git("commit", "-qm", "Large aggregate patch");
 	const result = await run(async ({ inspection: { inspect, remaining } }) => {
 		const diff = (page: number) => inspect({ operation: "diff", page });
 		assert.match(await diff(1), /Continue with page 2/);
 		assert.match(await diff(26), /end\n$/);
-		assert.deepEqual([...remaining], ["code"]);
+		assert.equal(remaining.size, 9);
 		for (let page = 2; page <= 26; page++) await diff(page);
 		assert.equal(remaining.size, 0);
 		return done;
