@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { ProviderResponse } from "@earendil-works/pi-ai";
 import { atomic } from "./history.ts";
 import { modelName, type ModelRef } from "./models.ts";
+import { refreshUsage } from "./quota.ts";
 import type { Settings } from "./schema.ts";
 
 export const defaultSavingModel = "claude-bridge/claude-sonnet-5-6";
@@ -72,11 +73,7 @@ export class AdaptiveReviewer {
 		} catch { return local; }
 	}
 
-	decide(config: Settings["adaptive"], reviewer: ModelRef | undefined, time = now()) {
-		if (!config?.enabled || !canAdapt(reviewer, config.savingModel)) {
-			this.saving = false;
-			return;
-		}
+	private active(time: number) {
 		const active = [];
 		for (const [key, duration] of windows) {
 			const reading = this.reading(key, duration, time);
@@ -88,10 +85,32 @@ export class AdaptiveReviewer {
 			const ahead = Number(((used - elapsed) * 100).toFixed(6));
 			active.push({ key, used, ahead });
 		}
+		return active;
+	}
+
+	async select(config: Settings["adaptive"], reviewer: ModelRef | undefined, signal: AbortSignal) {
+		if (config?.enabled && canAdapt(reviewer, config.savingModel) && this.cacheDir && !this.active(now()).length) {
+			const event = await refreshUsage(this.cacheDir, signal).catch(() => undefined);
+			signal.throwIfAborted();
+			if (event) {
+				// Keep newer Bridge responses without dropping the other refreshed window.
+				for (const { key } of this.active(now())) delete event.headers[`anthropic-ratelimit-unified-${key}-utilization`];
+				this.observe(event);
+			}
+		}
+		return this.decide(config, reviewer);
+	}
+
+	decide(config: Settings["adaptive"], reviewer: ModelRef | undefined, time = now()) {
+		if (!config?.enabled || !canAdapt(reviewer, config.savingModel)) {
+			this.saving = false;
+			return;
+		}
+		const active = this.active(time);
 		const usage = active.map(w => `${w.key} ${Math.round(w.used * 100)}%`).join(" · ");
 		if (!active.length) {
-			this.saving = false;
-			return { usage, saving: false, reason: "Usage unavailable · Using the configured reviewer" };
+			this.saving = true;
+			return { usage, saving: true, reason: "Usage unavailable · Conserving quota" };
 		}
 		const worst = active.reduce((a, b) => a.ahead >= b.ahead ? a : b);
 		this.saving = this.saving ? worst.ahead > config.returnAt || active.length < windows.length : worst.ahead >= config.switchAt;

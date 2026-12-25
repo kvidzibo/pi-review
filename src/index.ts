@@ -83,12 +83,7 @@ export default function piReview(pi: ExtensionAPI) {
 		} finally { discovering.delete(controller); }
 		if (active.has(tree.dir)) throw new Error("Review already in progress in this worktree.");
 		let toolCalls = 0;
-		const { reviewer, model, thinking, pace } = createReviewer(pi.events, ctx, settings, tree.sessionCwd, message => {
-			pi.appendUsage({ kind: "review", model: message.model, provider: message.provider, usage: message.usage });
-		}, () => {
-			toolCalls++;
-			refresh();
-		}, exhausted, adaptive, tool?.bash, args.reviewer);
+		let pace: Progress["pace"];
 		// Terminal rounds match finding IDs. The model still sees the policy round.
 		let attempt: number;
 		let current: Run | undefined;
@@ -129,6 +124,15 @@ export default function piReview(pi: ExtensionAPI) {
 		};
 		const timer = ctx.mode === "tui" ? setInterval(refresh, 1000).unref() : undefined;
 		try {
+			const selected = await createReviewer(pi.events, ctx, settings, tree.sessionCwd, message => {
+				pi.appendUsage({ kind: "review", model: message.model, provider: message.provider, usage: message.usage });
+			}, () => {
+				toolCalls++;
+				refresh();
+			}, exhausted, adaptive, cancel, tool?.bash, args.reviewer);
+			cancel.throwIfAborted();
+			pace = selected.pace;
+			const { reviewer, thinking, model } = selected;
 			const r = await review(tree, args, { ...settings, thinking }, model, cancel, reviewer, (run, number) => {
 				current = run;
 				attempt = number;

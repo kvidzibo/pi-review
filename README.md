@@ -208,7 +208,9 @@ Pi Review compares the percentage used with the percentage of time elapsed in Cl
 
 The running card and live details show the readings used for that decision. With switching enabled, Pi Review shares Claude Bridge readings from chat and review responses across sessions using the same Pi agent directory. Even the first review in a new session can switch. The local `review-usage-5h.json` and `review-usage-7d.json` files contain only utilization, reset time and receipt time. Use separate Pi agent directories for different Claude accounts.
 
-Pi Review doesn't poll Claude. Readings can arrive late; each expires at its reset or 30 minutes after receipt, whichever comes first. With no fresh readings, or if the saving model isn't registered, Pi Review uses the primary. Each session applies the switch threshold independently. One fresh window can trigger a switch; returning to the primary in that session requires both windows.
+Readings expire at reset or after 30 minutes, whichever comes first. If neither window is fresh, Pi Review tries once to refresh Claude Code’s plan usage before choosing a reviewer. It uses the SDK bundled with Pi’s user-level npm installation of `pi-claude-bridge`, waits up to five seconds and sends no model prompt. There is no background polling.
+
+If usage is still unavailable (including when the SDK doesn’t support the check), Pi Review uses the quota-saving model, Sonnet 5.6 by default. If that model isn’t registered, it uses the primary. Each session applies the thresholds independently. One fresh window can trigger a switch; returning to the primary in that session requires both windows.
 
 Pacing never changes an in-progress review. Both models use the reviewer’s thinking setting and share Claude quota. Keep a separate [fallback reviewer](#fallback-reviewer) for actual quota or availability errors. If the saving model is also the configured fallback, conserving quota reverses the order: the saving model goes first, with the primary as backup. Thinking levels still follow the reviewer and fallback roles.
 

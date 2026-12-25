@@ -897,8 +897,8 @@ test("review responses select the next reviewer, not a mid-review switch or a fa
 	await chatUsage(.8);
 	headers.push(usage(.45));
 	answers.push(diff, finish);
-	assert.equal((await run()).details.model, opus);
-	assert.match(view(), /Usage unavailable/);
+	assert.equal((await run()).details.model, sonnet);
+	assert.match(view(), /Usage unavailable · Conserving quota/);
 	headers.push(usage(.23));
 	answers.push(diff, finish);
 	const result = await run();
@@ -907,7 +907,7 @@ test("review responses select the next reviewer, not a mid-review switch or a fa
 	assert.equal(result.details.fallback, undefined);
 	assert.ok(!("pace" in result.structuredContent));
 	assert.match(view(), /5h 45% · 7d 41% · Conserving quota · 5h usage is 25 points ahead/);
-	assert.deepEqual(requested(), [opus, opus, sonnet, sonnet]);
+	assert.deepEqual(requested(), [sonnet, sonnet, sonnet, sonnet]);
 	assert.equal(ctx.model.provider, "one");
 	answers.push(diff, finish);
 	await command.handler("", ctx);
@@ -926,8 +926,10 @@ test("review responses select the next reviewer, not a mid-review switch or a fa
 });
 
 test("a new Pi session can conserve quota on its first review using another session's worker response", async t => {
-	const { cwd, config, answers, run, diff, finish, ctx, headers, requested } = await fallbackReview(t);
+	const { cwd, config, answers, run, diff, finish, ctx, headers, requested, model, chatUsage } = await fallbackReview(t);
 	config({ adaptive: { ...adaptive, switchAt: 10 }, model: opus });
+	ctx.model = model("claude-bridge");
+	await chatUsage(.2);
 	headers.push(usage(.32)); // 12 points ahead: use the configured threshold, not the default.
 	answers.push(diff, finish, diff, finish);
 	assert.equal((await run()).details.model, opus);
