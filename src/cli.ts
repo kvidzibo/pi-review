@@ -101,7 +101,20 @@ export function registerCli(pi: ExtensionAPI, run: Run) {
 	const lifetime = new AbortController();
 	const saved = new Set<string>();
 	let path: string | undefined, sequence = 0;
-	const builtinBash = () => pi.getAllTools().some(t => t.name === "bash" && t.sourceInfo.source === "builtin");
+	const hasBash = (tools: readonly string[]) => tools.includes("bash") &&
+		pi.getAllTools().some(t => t.name === "bash" && t.sourceInfo.source === "builtin");
+	const instruction = (socket: string) => `Review: node '${client.replaceAll("'", "'\\''")}' '${socket}' [OPTIONS]. Run without options for defaults; --help for options.`;
+	pi.events.on("system-prompt:preview-v1", data => {
+		const { selectedTools, customPrompt, reply } = data as {
+			selectedTools: readonly string[];
+			customPrompt?: boolean;
+			reply(value: { path: string } & ({ promptGuidelines: string[] } | { section: string; content: string })): void;
+		};
+		if (!hasBash(selectedTools)) return;
+		const entry = fileURLToPath(new URL("./index.ts", import.meta.url));
+		const rule = instruction(path ?? "<session-dir>/cli");
+		reply(customPrompt ? { path: entry, section: "pi_review", content: rule } : { path: entry, promptGuidelines: [rule] });
+	});
 	pi.on("session_shutdown", () => {
 		for (const file of saved) {
 			try { unlinkSync(file); } catch { /* Already removed or inaccessible. */ }
@@ -109,13 +122,13 @@ export function registerCli(pi: ExtensionAPI, run: Run) {
 		lifetime.abort();
 	});
 	pi.on("before_agent_start", async ({ systemPromptOptions: options }, ctx) => {
-		if (!options.selectedTools.includes("bash") || !builtinBash()) return;
+		if (!hasBash(options.selectedTools)) return;
 		// Pi context getters track the current turn, model and thinking level across calls.
 		path ??= await listen(async (line, closed) => {
 			const request = JSON.parse(line);
 			const signal = ctx.signal;
 			if (!signal || signal.aborted || request.session !== ctx.sessionManager.getSessionId() ||
-				!pi.getActiveTools().includes("bash") || !builtinBash()) throw new Error("Use this Pi session’s active Bash tool.");
+				!hasBash(pi.getActiveTools())) throw new Error("Use this Pi session’s active Bash tool.");
 			if (!Array.isArray(request.args) || !request.args.every((v: unknown) => typeof v === "string") ||
 				typeof request.cwd !== "string" || !isAbsolute(request.cwd)) throw new Error("Invalid review request.");
 			if (request.args.length === 1 && request.args[0] === "--help") return { help };
@@ -139,7 +152,7 @@ export function registerCli(pi: ExtensionAPI, run: Run) {
 				}
 			}
 		}, lifetime.signal);
-		const rule = `Review: node '${client.replaceAll("'", "'\\''")}' '${path}' [OPTIONS]. Run without options for defaults; --help for options.`;
+		const rule = instruction(path);
 		if (options.forceSystemPrompt !== undefined) options.forceSystemPrompt += `\n\n${rule}`;
 		else if (options.customPrompt) options.sections.pi_review = rule;
 		else options.promptGuidelines.push(rule);
