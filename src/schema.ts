@@ -1,6 +1,5 @@
 import { StringEnum as enumSchema } from "@earendil-works/pi-ai";
-import { Type, type Static, type TSchema } from "typebox";
-import { Value } from "typebox/value";
+import { Type, type Static } from "typebox";
 
 const StringEnum = <T extends readonly string[]>(values: T) => Type.Unsafe<T[number]>(enumSchema(values));
 const strict = { additionalProperties: false };
@@ -18,21 +17,6 @@ export const input = Type.Object({
 	}, strict)),
 }, strict);
 export type Input = Static<typeof input>;
-
-// Advertise the call shape once; enforce repetitive string and size limits locally.
-function toolInput<T extends TSchema>(schema: T) {
-	const compact = JSON.stringify(schema, (key, value) =>
-		["pattern", "maxLength"].includes(key) ? undefined : value);
-	return {
-		parameters: Type.Unsafe<Static<T>>(JSON.parse(compact)),
-		validate(args: Static<T>) {
-			const [error] = Value.Errors(schema, args);
-			if (error) throw new Error(`${error.instancePath} ${error.message}`);
-		},
-	};
-}
-
-export const reviewArgs = toolInput(input);
 
 export const issue = Type.Object({
 	disposition: StringEnum(["blocking", "advisory"] as const),
@@ -61,13 +45,12 @@ const diffSize = Type.Optional(Type.Union([Type.Null(), Type.Object({
 	files: Type.Integer(), added: Type.Integer(), removed: Type.Integer(),
 }, strict)]));
 
-// Pi persists tool details separately from the model-facing review result.
 // Older sessions have no thinking level; don't infer one from current settings.
 export const cardResult = Type.Object({ ...result.properties, thinking: Type.Optional(Type.String()) }, strict);
 export type CardResult = Static<typeof cardResult>;
 export const sessionReview = Type.Object({
 	parentId: Type.String(), cwd: Type.String(), durationMs: Type.Number({ minimum: 0 }), result: cardResult,
-	attempt: Type.Optional(Type.Integer({ minimum: 1 })), diffSize,
+	attempt: Type.Optional(Type.Integer({ minimum: 1 })), diffSize, cli: Type.Optional(Type.Boolean()),
 });
 export const progress = Type.Object({
 	diffSize,

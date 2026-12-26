@@ -2,13 +2,15 @@
 
 ## Unreleased
 
+- **Breaking:** Replace the model-facing `review` tool with a session CLI. Pi now gets one runnable command; `--help` explains flags and JSON results carry next steps. The reviewer uses pinned reads, not live Bash. Use `/reload` to switch existing sessions. Manual commands are unchanged.
+
 - Show the re-review decision in review summaries. When no re-review is requested, direct the agent to fix blockers, verify locally and proceed with authorized delivery if checks pass and nothing is blocked.
 
 - Refresh missing or expired Claude quota readings before adaptive reviews. If usage is still unavailable, use the quota-saving model (Sonnet 5.6 by default) instead of the primary.
 
 - Reserve 12 cells for the review icon, time and round or run count in the short footer. Keep the clickable review region aligned when other extensions compact or divide the shared row.
 
-- Let users request an exact model and thinking level for one `review` call without changing settings or allowing automatic substitutions.
+- Let users request an exact model and thinking level for one review without changing settings or allowing automatic substitutions.
 
 - Distinguish advisory suggestions from blocking defects in review results, reports and terminal views. Advisories alone allow a clean review and never require another pass. Older findings remain blocking.
 

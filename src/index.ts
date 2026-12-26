@@ -1,15 +1,15 @@
 import { join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Container, Text } from "@earendil-works/pi-tui";
 import { Value } from "typebox/value";
 import { AdaptiveReviewer } from "./adaptive.ts";
-import { duration, label, reviewCard, toolCallCount } from "./card.ts";
+import { duration, reviewCard, toolCallCount } from "./card.ts";
+import { registerCli } from "./cli.ts";
 import { disposition, findingCount, findingStats } from "./findings.ts";
 import { diffSize, worktree } from "./git.ts";
 import { describe, history, plain } from "./history.ts";
 import { review } from "./review.ts";
-import { bashInspection, createReviewer } from "./reviewer.ts";
-import { cardResult, progress, result, reviewArgs, sessionReview, type CardResult, type Input, type Progress, type Result, type Run } from "./schema.ts";
+import { createReviewer } from "./reviewer.ts";
+import { sessionReview, type CardResult, type Input, type Progress, type Result, type Run } from "./schema.ts";
 import { openSettings, readSettings } from "./settings.ts";
 import { ReviewStatus } from "./status.ts";
 import { historyNotice, notice, reviewNotice, showRecap, taskSummary, type ReviewGroup } from "./summary.ts";
@@ -17,6 +17,15 @@ export { parseSettings } from "./settings.ts";
 
 export default function piReview(pi: ExtensionAPI) {
 	if (process.env.PI_REVIEW_WORKER || process.env.PI_DELEGATE_CHILD === "1" || process.env.PI_REVIEW_WRAPPER_ACTIVE === "1") return;
+	registerCli(pi, registerReviews(pi));
+	pi.registerEntryRenderer("pi-review", ({ data }, options, theme) => {
+		if (!Value.Check(sessionReview, data) || !data.cli) return;
+		return reviewCard(data.result, theme, { expanded: options.expanded, outputPad: 1,
+			key: options.keyText("app.tools.expand"), durationMs: data.durationMs, cwd: data.cwd });
+	});
+}
+
+export function registerReviews(pi: ExtensionAPI) {
 	const agentDir = getAgentDir();
 	const config = join(agentDir, "review.json");
 	const discovering = new Set<AbortController>();
@@ -69,7 +78,7 @@ export default function piReview(pi: ExtensionAPI) {
 	});
 
 	async function start(ctx: ExtensionContext, args: Input, signal: AbortSignal | undefined,
-		update: (line: string, details?: Progress) => void, tool?: { bash: ReturnType<typeof bashInspection> }) {
+		update: (line: string, details?: Progress) => void, cli = false) {
 		const settings = readSettings(config);
 		if (ctx.mode === "tui") status.configure(ctx, settings);
 		const started = performance.now();
@@ -99,7 +108,7 @@ export default function piReview(pi: ExtensionAPI) {
 		const saveAttempt = (result: CardResult, durationMs: number) => {
 			// Keep the child link and write the working session last for --continue.
 			pi.appendEntry("pi-review", { sessionId: result.sessionId, parentId: ctx.sessionManager.getSessionId(),
-				cwd: tree.cwd, durationMs, attempt, result, ...(display && { diffSize: size ?? null }) });
+				cwd: tree.cwd, durationMs, attempt, result, ...(cli && { cli }), ...(display && { diffSize: size ?? null }) });
 		};
 		active.set(tree.dir, { controller, checkpoint() {
 			if (!current) return;
@@ -129,7 +138,7 @@ export default function piReview(pi: ExtensionAPI) {
 			}, () => {
 				toolCalls++;
 				refresh();
-			}, exhausted, adaptive, cancel, tool?.bash, args.reviewer);
+			}, exhausted, adaptive, cancel, args.reviewer);
 			cancel.throwIfAborted();
 			pace = selected.pace;
 			const { reviewer, thinking, model } = selected;
@@ -144,7 +153,7 @@ export default function piReview(pi: ExtensionAPI) {
 				refresh();
 			});
 			shown = ctx.mode === "tui" ? { ...r, round: attempt! } : r;
-			return { r, shown, thinking: current!.thinking, durationMs: performance.now() - started };
+			return { result: r, details: { ...shown, thinking: current!.thinking }, durationMs: performance.now() - started };
 		} catch (error) {
 			// A persistence error after the first progress update still consumed a visible round.
 			failedDuration = performance.now() - started;
@@ -156,7 +165,7 @@ export default function piReview(pi: ExtensionAPI) {
 			active.delete(tree.dir);
 			if (current && shown && !lifetime.signal.aborted) {
 				const durationMs = failedDuration ?? current.durationMs;
-				if (tool && ctx.mode === "tui") {
+				if (cli && ctx.mode === "tui") {
 					const key = `${tree.cwd}:${current.cycle}`;
 					const group = pending.get(key) ?? { cwd: tree.cwd, target: current.target, rounds: [] };
 					group.rounds.push({ r: shown, durationMs });
@@ -170,49 +179,6 @@ export default function piReview(pi: ExtensionAPI) {
 		}
 	}
 
-	pi.registerTool<typeof reviewArgs.parameters, CardResult | Progress | undefined, { header?: Text }>({
-		name: "review", label: "Review", parameters: reviewArgs.parameters, outputSchema: result,
-		exposure: "model-only", executionMode: "sequential",
-		reachesTools: () => ["bash"],
-		description: "Review commits against base (previous target or default branch).",
-		promptSnippet: "Independent static Git review.",
-		promptGuidelines: [
-			"Set review.reviewer only if the user directly requests both model (provider/id) and thinking.",
-			"Give review criteria; don't seek approval. Fix even low blocking findings. Clean may have optional advisories. rereview=true: retry after fixes/unblocking. rereview=false: fix blockers and verify locally; don't re-review. If checks pass and nothing is blocked, proceed with authorized delivery.",
-		],
-		async execute(_id, args, signal, update, ctx) {
-			reviewArgs.validate(args);
-			const { r, shown, thinking } = await start(ctx, args, signal,
-				(line, details) => update?.({ content: [{ type: "text", text: line }], details }),
-				{ bash: bashInspection(ctx) });
-			return { content: [{ type: "text", text: JSON.stringify(r) }], details: { ...shown, thinking }, structuredContent: r, isError: r.status !== "completed" };
-		},
-		renderShell: "self",
-		renderCall(args, theme, context) {
-			if (!context.isPartial) return new Container();
-			const cwd = typeof args.cwd === "string" ? `  ${plain(args.cwd)}` : "";
-			const header = context.state.header ??= new Text("", 0, 0, line => theme.bg("toolPendingBg", line));
-			header.setPaddingX(context.outputPad);
-			header.setText(label(theme) + cwd);
-			return header;
-		},
-		renderResult(output, { expanded, isPartial }, theme, context) {
-			const cwd = typeof context.args?.cwd === "string" ? context.args.cwd : undefined;
-			if (Value.Check(isPartial ? progress : cardResult, output.details)) {
-				// Keep the call header during Git setup, until the card can replace it.
-				if (isPartial) context.state.header?.setText("");
-				return reviewCard(output.details, theme, {
-					expanded, cwd, outputPad: context.outputPad, key: context.keyText("app.tools.expand"), durationMs: context.durationMs,
-				});
-			}
-			const first = output.content[0];
-			const message = first?.type === "text" ? plain(first.text) : "";
-			const elapsed = context.durationMs === undefined ? "" : ` · ${duration(context.durationMs)}`;
-			const title = isPartial ? "" : `${label(theme)}${cwd ? `  ${plain(cwd)}` : ""}${elapsed}\n`;
-			return new Text(title + theme.fg(context.isError ? "error" : "toolOutput", message), context.outputPad, isPartial ? 0 : 1,
-				line => theme.bg(context.isError ? "toolErrorBg" : "toolPendingBg", line));
-		},
-	});
 	pi.registerCommand("pi-review", {
 		description: "View the latest review summary or change pi-review settings",
 		handler: (_args, ctx) => settingsMenu(ctx),
@@ -244,20 +210,23 @@ export default function piReview(pi: ExtensionAPI) {
 					const statusKey = ctx.mode === "tui" ? "pi-review-starting" : "pi-review";
 					let textStatus = false;
 					try {
-						const { shown, durationMs, thinking } = await start(ctx, { base: action || undefined }, undefined, (line, progress) => {
+						const { details, durationMs } = await start(ctx, { base: action || undefined }, undefined, (line, progress) => {
 							// Keep the text status for Git setup and non-TUI clients only.
 							if (!progress || textStatus) ctx.ui.setStatus(statusKey, progress ? undefined : ctx.mode === "tui" ? status.starting(line) : line);
 							textStatus = !progress;
 						});
 						const message = ctx.mode === "tui"
-							? notice(reviewCard({ ...shown, thinking }, ctx.ui.theme, { durationMs, expanded: true, outputPad: 1, key: "" }))
-							: reviewNotice(shown, durationMs);
+							? notice(reviewCard(details, ctx.ui.theme, { durationMs, expanded: true, outputPad: 1, key: "" }))
+							: reviewNotice(details, durationMs);
 						// Pi prefixes errors with "Error: "; start the full-width card on its own line.
-						const failed = shown.status !== "completed";
+						const failed = details.status !== "completed";
 						ctx.ui.notify(failed && ctx.mode === "tui" ? "\n" + message : message, failed ? "error" : "info");
 					} finally { if (textStatus) ctx.ui.setStatus(statusKey, undefined); }
 				}
 			} catch (error) { ctx.ui.notify(plain(error instanceof Error ? error.message : String(error)), "error"); }
 		},
 	});
+
+	return (ctx: ExtensionContext, args: Input, signal?: AbortSignal, update: (line: string, details?: Progress) => void = () => {}) =>
+		start(ctx, args, signal, update, true);
 }

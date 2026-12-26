@@ -1,0 +1,132 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { EventEmitter, once } from "node:events";
+import { existsSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { test, type TestContext } from "node:test";
+import { promisify } from "node:util";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { parseReviewArgs, registerCli } from "../src/cli.ts";
+import type { Input, Result } from "../src/schema.ts";
+
+const exec = promisify(execFile);
+const result: Result = { status: "completed", outcome: "clean", round: 1, scope: "full", model: "fake/test",
+	base: "a", head: "b", rereview: false, summary: "Reviewed CLI", findings: [], limits: [], report: "comment.md" };
+
+test("CLI validates review options before Git or provider access", () => {
+	assert.deepEqual({ ...parseReviewArgs([]) }, {});
+	assert.deepEqual(parseReviewArgs(["--cwd", ".", "--base=main", "--requirements", "check timeout", "--model", "local/team/id", "--thinking", "max"]),
+		{ cwd: ".", base: "main", requirements: "check timeout", reviewer: { model: "local/team/id", thinking: "max" } });
+	for (const args of [["--base"], ["--cwd", " "], ["--base", ""], ["--model", "provider/id"], ["--thinking", "low"],
+		["--model", "bare", "--thinking", "high"], ["--model", "provider/id", "--thinking", "auto"], ["--base", "a", "--base=b"],
+		["--requirements", "x".repeat(16001)], ["--tools", "bash"], ["--help", "--base", "main"], ["main"]]) {
+		assert.throws(() => parseReviewArgs(args));
+	}
+});
+
+function bridge(t: TestContext, run: Parameters<typeof registerCli>[1]) {
+	const handlers: Record<string, Function> = {};
+	const turn = new AbortController();
+	const ctx = { sessionManager: { getSessionId: () => "test" }, signal: turn.signal as AbortSignal | undefined, mode: "print" };
+	const bash = { name: "bash", sourceInfo: { source: "builtin" } };
+	let active = ["bash"];
+	registerCli({ on: (name: string, fn: Function) => { handlers[name] = fn; }, getAllTools: () => [bash],
+		getActiveTools: () => active } as unknown as ExtensionAPI, run);
+	const prompt = async (extra = {}) => {
+		const options = { selectedTools: active, promptGuidelines: [] as string[], sections: {} as Record<string, string>, forceSystemPrompt: undefined as string | undefined, ...extra };
+		await handlers.before_agent_start({ systemPromptOptions: options }, ctx);
+		return options;
+	};
+	const shutdown = () => handlers.session_shutdown();
+	t.after(shutdown);
+	return { prompt, ctx, turn, bash, shutdown, disable: () => { active = []; } };
+}
+
+async function command(prompt: ReturnType<typeof bridge>["prompt"]) {
+	const { promptGuidelines } = await prompt();
+	assert.equal(promptGuidelines.length, 1);
+	const rule = promptGuidelines[0];
+	assert.match(rule, /^Review: node .* \[OPTIONS\]\. Run without options for defaults; --help for options\.$/);
+	assert.doesNotMatch(rule, /reviewer|rereview|thinking|blocking/);
+	const match = rule.match(/^Review: node '(.+)' '(\/tmp\/pi-review-\w+\/cli)' /)!;
+	const client = match[1].replaceAll("'\\''", "'");
+	const path = match[2];
+	const invoke = (args: string[] = [], session = "test") => exec(process.execPath, [client, path, ...args],
+		{ env: { ...process.env, PI_SESSION_ID: session }, timeout: 5000 });
+	return { rule, path, invoke };
+}
+
+test("one private session command supports defaults, help and one-call overrides", async t => {
+	const calls: Input[] = [];
+	const { prompt, ctx, disable, bash, shutdown } = bridge(t, async (_, args) => {
+		calls.push(args);
+		return { result: calls.length < 2 ? result : { ...result, status: "failed", outcome: "failed", rereview: true } };
+	});
+	bash.sourceInfo.source = "sdk";
+	assert.deepEqual((await prompt()).promptGuidelines, []);
+	bash.sourceInfo.source = "builtin";
+	const { rule, invoke, path } = await command(prompt);
+	assert.deepEqual((await prompt()).promptGuidelines, [rule]);
+	assert.equal((await prompt({ customPrompt: "custom" })).sections.pi_review, rule);
+	assert.equal((await prompt({ forceSystemPrompt: "fixed" })).forceSystemPrompt, "fixed\n\n" + rule);
+	assert.match((await invoke(["--help"])).stdout, /--cwd.*--base.*--requirements.*--model.*--thinking.*user specifies both/s);
+	await assert.rejects(invoke(["--model", "only/id"]), /thinking/);
+	await assert.rejects(invoke([], "another"), /active Bash/);
+	const signal = ctx.signal;
+	ctx.signal = undefined;
+	await assert.rejects(invoke(), /active Bash/);
+	ctx.signal = signal;
+	assert.equal(calls.length, 0);
+	const { guidance, ...review } = JSON.parse((await invoke()).stdout);
+	assert.deepEqual(review, result);
+	assert.match(guidance, /even if low.*optional.*locally.*don't re-review.*authorized delivery/);
+	await assert.rejects(invoke(["--cwd", "repo's path", "--model", "test/alt", "--thinking", "high"]), (error: any) => {
+		assert.equal(error.code, 1);
+		assert.match(JSON.parse(error.stdout).guidance, /Re-review after fixes/);
+		return true;
+	});
+	assert.deepEqual(calls, [{ cwd: process.cwd() }, { cwd: resolve("repo's path"), reviewer: { model: "test/alt", thinking: "high" } }]);
+	disable();
+	assert.deepEqual((await prompt()).promptGuidelines, []);
+	await assert.rejects(invoke(), /active Bash/);
+	shutdown();
+	await assert.rejects(invoke(), /session unavailable/);
+	assert.equal(existsSync(dirname(path)), false);
+});
+
+test("live progress is removed even when the CLI review throws", async t => {
+	const widgets: unknown[] = [];
+	const { prompt, ctx } = bridge(t, async (_, _args, _signal, update) => {
+		update("Starting review");
+		update("Running", { status: "running", round: 1, scope: "full", head: "b", model: "fake/test",
+			thinking: "high", count: 0, toolCalls: 1, elapsed: "2s" });
+		throw new Error("Could not save review");
+	});
+	Object.assign(ctx, { mode: "tui", ui: { setWidget(_key: string, value: unknown) { widgets.push(value); } } });
+	const { invoke } = await command(prompt);
+	await assert.rejects(invoke(), /Could not save review/);
+	assert.deepEqual(widgets[0], ["Starting review"]);
+	assert.equal(typeof widgets[1], "function");
+	assert.equal(widgets[2], undefined);
+	assert.equal(widgets.length, 3);
+});
+
+for (const reason of ["disconnect", "turn", "shutdown"]) test(`review cancellation on ${reason}`, { timeout: 8000 }, async t => {
+	const events = new EventEmitter();
+	const stopped = once(events, "stopped");
+	const { prompt, turn, shutdown } = bridge(t, async (_, _args, signal) => {
+		events.emit("started");
+		signal.addEventListener("abort", () => events.emit("stopped"), { once: true });
+		await stopped;
+		return { result: { ...result, status: "cancelled", outcome: "failed", rereview: true } };
+	});
+	const { invoke } = await command(prompt);
+	const request = invoke();
+	const failure = assert.rejects(request);
+	await once(events, "started");
+	if (reason === "disconnect") request.child.kill();
+	else if (reason === "turn") turn.abort();
+	else shutdown();
+	await stopped;
+	await failure;
+});
