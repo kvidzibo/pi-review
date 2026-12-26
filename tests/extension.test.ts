@@ -6,16 +6,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
-import { createAgentSession, createCodemodeExtension, createEventBus, DefaultResourceLoader, FooterComponent, initTheme, isToolCallEventType, ModelRegistry, ModelRuntime, SessionManager, SettingsManager, Theme } from "@earendil-works/pi-coding-agent";
+import { createAgentSession, createCodemodeExtension, createEventBus, DefaultResourceLoader, FooterComponent, initTheme, type ExtensionContext, ModelRegistry, ModelRuntime, SessionManager, SettingsManager, Theme } from "@earendil-works/pi-coding-agent";
 import { backgroundAnsi, Container, getKeybindings, parseColor, stripTerminalSequences, visibleWidth, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
-import { duration, reviewCard } from "../src/card.ts";
+import { duration, reviewCard, type ReviewDisplay } from "../src/card.ts";
 import { history } from "../src/history.ts";
 import { overview, type Entry } from "../src/overview.ts";
-import type { Result } from "../src/schema.ts";
+import { result as resultSchema, type Progress, type Result } from "../src/schema.ts";
 import { reviewNotice, taskSummary } from "../src/summary.ts";
-import { getCurrentSystemPrompt, validateToolArguments, type ProviderResponse, type ToolCall } from "@earendil-works/pi-ai";
+import { getCurrentSystemPrompt, type ProviderResponse } from "@earendil-works/pi-ai";
 import { Value } from "typebox/value";
-import extension, { parseSettings } from "../src/index.ts";
+import extension, { parseSettings, registerReviews } from "../src/index.ts";
 
 // Node runs this file in its own process. Exercise the parent entrypoint even in a child CI shell.
 delete process.env.PI_DELEGATE_CHILD;
@@ -36,10 +36,10 @@ test("manifest loads in an isolated Pi instance", async t => {
 	assert.deepEqual(errors, []);
 	assert.equal(extensions.length, 1);
 	assert.deepEqual([...extensions[0].commands.keys()].sort(), ["pi-review", "review"]);
-	assert.deepEqual([...extensions[0].tools.keys()], ["review"]);
+	assert.deepEqual([...extensions[0].tools.keys()], []);
 });
 
-for (const mode of ["on", "only"] as const) test(`codemode ${mode}: review stays declared to the model but unavailable to scripts`, async t => {
+for (const mode of ["on", "only"] as const) test(`codemode ${mode}: review is unavailable to both the model and scripts`, async t => {
 	const cwd = mkdtempSync(join(tmpdir(), "pi-review-codemode-"));
 	t.after(() => rmSync(cwd, { recursive: true, force: true }));
 	const settingsManager = SettingsManager.inMemory({ packages: [] });
@@ -63,40 +63,8 @@ for (const mode of ["on", "only"] as const) test(`codemode ${mode}: review stays
 	assert.ok(message.role === "system");
 	const declared = new Set(message.toolsAdded?.map(tool => tool.name));
 	assert.ok(declared.has("codemode"));
-	assert.ok(declared.has("review"));
+	assert.ok(!declared.has("review"));
 	assert.equal(declared.has("read"), mode === "on");
-});
-
-test("compact review parameters retain argument shapes and enforce limits before accessing Git", async () => {
-	const tools: Record<string, any> = {};
-	extension({ registerTool(tool: any) { tools[tool.name] = tool; }, on() {}, registerCommand() {} } as any);
-	const { name, description, parameters, promptSnippet, promptGuidelines } = tools.review;
-	const declaration = JSON.stringify({ name, description, parameters });
-	assert.ok(declaration.length < 600);
-	// Bound the always-present parent context, not just the tool declaration.
-	assert.ok(declaration.length + promptSnippet.length + promptGuidelines.join(" ").length < 900);
-	assert.match(promptGuidelines.join(" "), /blocking findings.*Clean may have optional advisories/);
-	assert.match(promptGuidelines.join(" "), /rereview=true: retry after fixes\/unblocking/);
-	assert.match(promptGuidelines.join(" "), /rereview=false: fix blockers and verify locally; don't re-review\./);
-	assert.match(promptGuidelines.join(" "), /If checks pass and nothing is blocked, proceed with authorized delivery\.$/);
-	assert.doesNotMatch(promptGuidelines.join(" "), /review_resolve|validation|Per-review tools/);
-	const parse = (args: ToolCall["arguments"]) => validateToolArguments(tools.review, { type: "toolCall", id: "id", name, arguments: args });
-	const review = { cwd: ".", base: "main", requirements: "spec" };
-	assert.deepEqual(parse(review), review);
-	assert.match(promptGuidelines.join(" "), /review\.reviewer only if the user directly requests both/);
-	const reviewer = { model: "local/team/reviewer", thinking: "high" };
-	assert.deepEqual(parse({ ...review, reviewer }), { ...review, reviewer });
-	assert.throws(() => parse({ reviewer: { model: reviewer.model } }), /thinking/);
-	assert.throws(() => parse({ reviewer: { thinking: "high" } }), /model/);
-	assert.throws(() => parse({ reviewer: { ...reviewer, thinking: "auto" } }), /thinking/);
-	assert.throws(() => parse({ reviewer: { ...reviewer, fallback: true } }), /fallback/);
-	assert.throws(() => parse({ validation: [{ check: "test", result: "passed" }] }), /validation/);
-	const run = (args: ToolCall["arguments"]) => tools.review.execute("id", parse(args));
-	assert.throws(() => parse({ focus: ["API"] }), /focus/);
-	await assert.rejects(run({ requirements: "x".repeat(16001) }), /requirements.*16000/);
-	await assert.rejects(run({ reviewer: { ...reviewer, model: "bare" } }), /reviewer\/model/);
-	const tool = { name: "inspect_types", description: "Read installed types", command: "head types.d.ts" };
-	assert.throws(() => parse({ tools: [tool] }), /tools/);
 });
 
 test("/pi-review and /review settings retain the raw editor in RPC mode", async t => {
@@ -108,7 +76,7 @@ test("/pi-review and /review settings retain the raw editor in RPC mode", async 
 		rmSync(agentDir, { recursive: true, force: true });
 	});
 	const commands: Record<string, any> = {};
-	extension({ registerCommand(name: string, command: any) { commands[name] = command; }, on() {}, registerTool() {} } as any);
+	registerReviews({ registerCommand(name: string, command: any) { commands[name] = command; }, on() {} } as any);
 	const edits: string[] = [];
 	const notices: string[] = [];
 	const ctx = { mode: "rpc", ui: {
@@ -139,10 +107,7 @@ const testTheme = (appearance: "dark" | "light") => new Theme({
 	muted: 8, dim: 8, customMessageLabel: 8, thinkingXhigh: 5, toolDiffAdded: 2, toolDiffRemoved: 1,
 } as any, { selectedBg: 4, toolPendingBg: 0, toolSuccessBg: 2, toolErrorBg: 1, customMessageBg: 5 } as any, "truecolor", { appearance });
 const theme = testTheme("dark");
-const renderContext = {
-	args: {}, state: {}, outputPad: 1, isPartial: false, durationMs: undefined as number | undefined,
-	keyText: (id: string) => id === "app.tools.expand" ? "alt+o" : "",
-};
+const cardOptions = { expanded: false, outputPad: 1, key: "alt+o" };
 
 test("compact previews wrap to three rows without clearing the background at the ellipsis", () => {
 	const width = (process.stdout.columns || 80) - 4; // Pi notice and panel each reserve two columns.
@@ -352,12 +317,6 @@ test("review overview aligns live and finished stats and wraps within Pi Child�
 });
 
 test("review renderer adapts to terminal width, expansion and review policy", () => {
-	const tools: Record<string, any> = {};
-	extension({ registerTool(tool: any) { tools[tool.name] = tool; }, on() {}, registerCommand() {} } as any);
-	const tool = tools.review;
-	assert.equal(tool.renderShell, "self");
-	assert.deepEqual(tool.renderCall({}, theme, renderContext).render(80), []);
-
 	const result: Result = {
 		status: "completed", outcome: "changes_required", rereview: true, round: 3, scope: "fix",
 		base: "a".repeat(40), head: "b".repeat(40), model: "test/model", summary: "Summary", report: "comment.md", limits: [],
@@ -366,8 +325,8 @@ test("review renderer adapts to terminal width, expansion and review policy", ()
 			file: "src/auth.ts", line: 42,
 		})),
 	};
-	const card = (details: Result, expanded = false, context = renderContext): Component =>
-		tool.renderResult({ details, content: [] }, { expanded, isPartial: false }, theme, context);
+	const card = (details: Result, expanded = false): Component =>
+		reviewCard(details, theme, { ...cardOptions, expanded });
 	const view = (component: Component, width = 86) => component.render(width).map(stripTerminalSequences).join("\n");
 	const collapsed = card(result);
 	const groups = [{ cwd: "/tmp/sample", target: "main", rounds: [{ r: result, durationMs: 100 }] }];
@@ -388,21 +347,13 @@ test("review renderer adapts to terminal width, expansion and review policy", ()
 	assert.doesNotMatch(compact, /R3-F4|Evidence|comment.md|[╭╰│]/);
 	const wide = view(collapsed);
 	assert.doesNotMatch(wide, /test\/model ·|thinking:/);
-	const details = {
+	const details: Progress = {
 		status: "running", round: 3, scope: "fix", head: result.head, model: "local-review/gpt-6.3-astra",
 		thinking: "xhigh", count: 0, toolCalls: 12, elapsed: "1m 21s",
 	};
-	const startup = { ...renderContext, args: { cwd: "worktree" }, state: {}, isPartial: true, executionStarted: true };
-	const header = tool.renderCall(startup.args, theme, startup);
-	assert.equal(header.render(80).length, 1);
-	assert.match(view(header), /\[review\] +worktree/);
-	const pending = { content: [{ type: "text", text: "Starting review · 1s elapsed" }] };
-	assert.match(view(tool.renderResult(pending, startup, theme, startup)), /Starting review/);
-	assert.match(view(header), /\[review\] +worktree/);
-	const started = tool.renderResult({ details, content: [] }, startup, theme, startup);
-	assert.deepEqual(header.render(80), []);
+	const started = reviewCard(details, theme, { ...cardOptions, cwd: "worktree" });
 	assert.match(view(started), /worktree/);
-	const live: Component = tool.renderResult({ details, content: [] }, { isPartial: true }, theme, renderContext);
+	const live = reviewCard(details, theme, cardOptions);
 	const progress = view(live, 80);
 	for (const width of [80, 160]) {
 		assert.match(view(live, width), /\[review\] ● Running · Round 3 · fix · 1m 21s · 12 tool calls · 0 findings/);
@@ -417,8 +368,8 @@ test("review renderer adapts to terminal width, expansion and review policy", ()
 		for (const line of live.render(width)) assert.ok(visibleWidth(line) <= width);
 	}
 	assert.equal(view(live, 80), progress);
-	const withDiff = (diffSize: object | null, expanded = false): Component =>
-		tool.renderResult({ details: { ...details, diffSize }, content: [] }, { isPartial: true, expanded }, theme, renderContext);
+	const withDiff = (diffSize: Progress["diffSize"] | null, expanded = false): Component =>
+		reviewCard({ ...details, diffSize }, theme, { ...cardOptions, expanded });
 	const size = { files: 137, added: 12846, removed: 3992 };
 	const totals = "Diff: 137 files +12,846 −3,992";
 	const meta = "bbbbbbbbbb · local-review/gpt-6.3-astra · thinking: xhigh · " + totals;
@@ -434,7 +385,7 @@ test("review renderer adapts to terminal width, expansion and review policy", ()
 	assert.match(view(withDiff(null)), /Diff size unavailable/);
 	assert.doesNotMatch(progress + wide, /Diff/);
 	for (const [durationMs, expected] of [[372, "372ms"], [9500, "9s"], [81400, "1m 21s"], [3723000, "1h 2m 3s"]] as const) {
-		assert.ok(view(card(result, false, { ...renderContext, durationMs })).includes(`Round 3 · fix · ${expected}`));
+		assert.ok(view(reviewCard(result, theme, { ...cardOptions, durationMs })).includes(`Round 3 · fix · ${expected}`));
 	}
 	assert.match(wide, /\[review\] Changes required · Round 3 · fix/);
 	assert.match(wide, /R3-F1 +blocking +medium +Session 界 expired +src\/auth.ts:42/);
@@ -466,17 +417,13 @@ test("review renderer adapts to terminal width, expansion and review policy", ()
 		assert.match(text, /Re-review required/);
 		assert.match(text, /Summary/);
 	}
-	const long = card({ ...result, rereview: false, findings: [{ ...result.findings[0], evidence: "界".repeat(150), file: "dir/".repeat(50) }] },
-		true, { ...renderContext, args: { cwd: "test\npath\x1b[2J" }, outputPad: 3, keyText: () => "" });
+	const long = reviewCard({ ...result, rereview: false, findings: [{ ...result.findings[0], evidence: "界".repeat(150), file: "dir/".repeat(50) }] },
+		theme, { expanded: true, cwd: "test\npath\x1b[2J", outputPad: 3, key: "" });
 	assert.match(view(long), /test path \[2J/);
 	assert.doesNotMatch(view(long), /collapse|Re-review/);
 	for (const width of [1, 8, 22, 40, 55, 56, 80, 120]) {
 		for (const line of long.render(width)) assert.ok(visibleWidth(line) <= width, `overflow at ${width}: ${line}`);
 	}
-	const raw = { content: [{ type: "text", text: "Reviewing round 1" }] };
-	assert.match(view(tool.renderResult(raw, { isPartial: true }, theme, renderContext)), /Reviewing round 1/);
-	const failure = { content: [{ type: "text", text: "Empty patch" }] };
-	assert.match(view(tool.renderResult(failure, {}, theme, { ...renderContext, isError: true })), /\[review\]\s+Empty patch/);
 });
 
 let callId = 0;
@@ -602,6 +549,50 @@ function onLaunch(events: ReturnType<typeof createEventBus>, plan: (request: Lau
 
 const verifyPreset = `pi.events.on("pi-context:active-v1", ({ reply }) => reply(process.env.PI_CONTEXT_FINGERPRINT));`;
 
+for (const only of [false, true]) test(`Pi sends only the session command and runs it via ${only ? "Codemode" : "built-in Bash"}`, async t => {
+	const { cwd } = featureRepo(t);
+	const { model, requests, answers } = await mockProvider(t, cwd);
+	const settingsManager = SettingsManager.inMemory({ packages: [] });
+	const resourceLoader = new DefaultResourceLoader({
+		cwd, agentDir: cwd, settingsManager, noExtensions: true,
+		extensionFactories: only ? [extension, createCodemodeExtension({ mode: "only" })] : [extension],
+		noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
+	});
+	await resourceLoader.reload();
+	const sessionManager = SessionManager.inMemory(cwd);
+	const { session } = await createAgentSession({
+		cwd, agentDir: cwd, resourceLoader, settingsManager, sessionManager, model: model(), thinkingLevel: "high",
+		tools: only ? ["+codemode"] : undefined,
+	});
+	t.after(async () => {
+		await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+		session.dispose();
+	});
+	let command = "";
+	answers.push(() => {
+		const prompt = String(requests[0].messages[0].content);
+		command = prompt.match(/Review: (node '.+?\/src\/cli\.mjs' '\/tmp\/pi-review-\w+\/cli') \[OPTIONS\]\. Run without options for defaults; --help for options\./)?.[1] ?? "";
+		return [only ? call("codemode", { code: `return (await tools.bash({ command: ${JSON.stringify(command)} })).output` })
+			: call("bash", { command: command || "false" })];
+	}, reviewDiff, finishReview(), []);
+	await session.prompt("Check this commit");
+	const prompt = String(requests[0].messages[0].content);
+	assert.ok(command, prompt);
+	assert.equal(prompt.split(command).length, 2);
+	assert.doesNotMatch(prompt, /review\.reviewer|rereview|independent static Git review|After committing, get independent review/i);
+	assert.ok(!requests[0].tools.some(tool => tool.function.name === "review"));
+	const reply = requests.at(-1)!.messages.find(m => m.role === "tool")?.content;
+	assert.equal(requests.length, 4, JSON.stringify(reply));
+	if (only) assert.match(String(reply), /"outcome":"clean"/);
+	else assert.equal(JSON.parse(String(reply)).outcome, "clean");
+	assert.deepEqual(requests.slice(1, 3).map(r => r.reasoning_effort), ["high", "high"]);
+	const entry = sessionManager.getBranch().find(e => e.type === "custom" && e.customType === "pi-review");
+	assert.ok(entry?.type === "custom");
+	const renderer = session.extensionRunner.getEntryRenderer("pi-review")!;
+	const card = renderer(entry, { expanded: true, keyText: () => "" } as any, theme);
+	assert.match(card!.render(96).map(stripTerminalSequences).join("\n"), /fake\/test · thinking: high/);
+});
+
 async function fallbackReview(t: TestContext, backupReasoning = false) {
 	const { cwd, git } = featureRepo(t);
 	const { answers, headers, requests, modelRegistry, model } = await mockProvider(t, cwd, backupReasoning);
@@ -609,15 +600,15 @@ async function fallbackReview(t: TestContext, backupReasoning = false) {
 	config({ fallbackModel: "two/team/backup" });
 	let afterResponse: (response: ProviderResponse, context: unknown) => void;
 	const accounted: string[] = [], notices: string[] = [];
-	const updates: any[] = [];
-	let tool: any, command: any;
+	const updates: { line: string; details?: Progress }[] = [];
+	let command: any;
 	// The worker reads its own settings from the isolated agent directory.
 	const setRetryEnabled = (enabled: boolean) => writeFileSync(join(cwd, "settings.json"),
 		JSON.stringify({ retry: { baseDelayMs: 1, maxRetries: 1, enabled } }));
 	setRetryEnabled(true);
 
 	const events = createEventBus();
-	extension({ events, registerTool(value: any) { tool = value; }, on(event: string, handler: typeof afterResponse) {
+	const runReview = registerReviews({ events, on(event: string, handler: typeof afterResponse) {
 		if (event === "after_provider_response") afterResponse = handler;
 	},
 		registerCommand(name: string, value: any) { if (name === "review") command = value; },
@@ -625,8 +616,8 @@ async function fallbackReview(t: TestContext, backupReasoning = false) {
 	const ctx = { cwd, sessionManager: SessionManager.create(cwd, join(cwd, "sessions")), mode: "tui", thinkingLevel: "high",
 		ui: { theme, notify(text: string) { notices.push(stripTerminalSequences(text)); }, setStatus() {}, setWidget() {} },
 		model: model("one"), modelRegistry };
-	const run = (signal?: AbortSignal) => tool.execute("id", { requirements: "Check pinned changes" }, signal,
-		(update: any) => updates.push(update), ctx);
+	const run = (signal?: AbortSignal) => runReview(ctx as unknown as ExtensionContext, { requirements: "Check pinned changes" }, signal,
+		(line, details) => updates.push({ line, details }));
 	const diff = [call("git", { operation: "diff" })];
 	const finish = [call("finish_review", { summary: "Checked code", limits: [] })];
 	const chatUsage = async (five: number) => {
@@ -640,7 +631,7 @@ async function fallbackReview(t: TestContext, backupReasoning = false) {
 		requests.length = 0;
 	};
 	const requested = () => requests.map(r => `${r.provider}/${r.model}`);
-	return { cwd, git, events, config, answers, requests, accounted, run, updates, setRetryEnabled, diff, finish, tool, ctx, command, notices,
+	return { cwd, git, events, config, answers, requests, accounted, run, updates, setRetryEnabled, diff, finish, runReview, ctx, command, notices,
 		model, headers, requested, chatUsage };
 }
 
@@ -712,7 +703,7 @@ test("missing worker API key fails at startup or switches to the configured back
 	answers.push(diff, finish);
 	const result = (await run()).details;
 	assert.equal(result.outcome, "clean", result.summary);
-	assert.equal(result.fallback.reason, "model unavailable");
+	assert.equal(result.fallback?.reason, "model unavailable");
 	assert.deepEqual(requests.map(r => r.provider), ["two", "two"]);
 });
 
@@ -811,14 +802,14 @@ function usage(five: number) {
 }
 
 test("an exact reviewer bypasses pacing for one call without changing saved or session settings", async t => {
-	const { ctx, cwd, config, model, chatUsage, answers, requests, requested, run, diff, finish, tool } = await fallbackReview(t);
+	const { ctx, cwd, config, model, chatUsage, answers, requests, requested, run, diff, finish, runReview } = await fallbackReview(t);
 	const settings = { model: opus, thinking: "low", adaptive, fallbackModel: "two/team/backup" };
 	config(settings);
 	ctx.model = model("claude-bridge");
 	await chatUsage(.6);
-	const reviewer = { model: "claude-bridge/team/saver", thinking: "medium" };
+	const reviewer = { model: "claude-bridge/team/saver", thinking: "medium" } as const;
 	answers.push(diff, finish, diff, finish);
-	const { details } = await tool.execute("id", { reviewer }, undefined, undefined, ctx);
+	const { details } = await runReview(ctx as unknown as ExtensionContext, { reviewer });
 	assert.equal(details.outcome, "clean", details.summary);
 	assert.equal(details.model, reviewer.model);
 	assert.equal(details.thinking, reviewer.thinking);
@@ -831,8 +822,8 @@ test("an exact reviewer bypasses pacing for one call without changing saved or s
 });
 
 test("an exact reviewer fails instead of clamping or switching to a backup", async t => {
-	const { ctx, answers, requested, tool } = await fallbackReview(t);
-	const force = (model: string) => tool.execute("id", { reviewer: { model, thinking: "high" } }, undefined, undefined, ctx);
+	const { ctx, answers, requested, runReview } = await fallbackReview(t);
+	const force = (model: string) => runReview(ctx as unknown as ExtensionContext, { reviewer: { model, thinking: "high" } });
 	await assert.rejects(force("missing/model"), /unavailable: missing\/model/);
 	await assert.rejects(force("two/team/backup"), /does not support thinking level high/);
 	assert.deepEqual(requested(), []);
@@ -896,8 +887,8 @@ test("a slash in the session provider cannot activate Bridge pacing or exhaust a
 	answers.push("quota exceeded", diff, finish);
 	const result = (await run()).details;
 	assert.equal(result.outcome, "clean", result.summary);
-	assert.ok(updates.every(update => !update.details.pace));
-	assert.equal(result.fallback.reason, "quota exhausted");
+	assert.ok(updates.every(update => !update.details?.pace));
+	assert.equal(result.fallback?.reason, "quota exhausted");
 	const backup = ["claude-bridge", "claude-sonnet-5-6"];
 	assert.deepEqual(requests.splice(0).map(r => [r.provider, r.model]), [session, backup, backup]);
 
@@ -911,10 +902,10 @@ test("a slash in the session provider cannot activate Bridge pacing or exhaust a
 });
 
 test("review responses select the next reviewer, not a mid-review switch or a fallback", async t => {
-	const { config, answers, run, updates, diff, finish, tool, ctx, command, notices, cwd, headers, requested, chatUsage } = await fallbackReview(t);
+	const { config, answers, run, updates, diff, finish, ctx, command, notices, cwd, headers, requested, chatUsage } = await fallbackReview(t);
 	const pinned = { adaptive, model: opus, thinking: "low", fallbackModel: "two/team/backup" };
 	config(pinned);
-	const view = () => tool.renderResult(updates.at(-1), { isPartial: true }, theme, renderContext)
+	const view = () => reviewCard(updates.at(-1)!.details!, theme, cardOptions)
 		.render(100).map(stripTerminalSequences).join("\n");
 	// Unrelated chat providers can't supply Claude's quota, even with identical headers.
 	await chatUsage(.8);
@@ -928,7 +919,7 @@ test("review responses select the next reviewer, not a mid-review switch or a fa
 	assert.equal(result.details.model, sonnet);
 	assert.equal(result.details.thinking, "low");
 	assert.equal(result.details.fallback, undefined);
-	assert.ok(!("pace" in result.structuredContent));
+	assert.ok(!("pace" in result.result));
 	assert.match(view(), /5h 45% · 7d 41% · Conserving quota · 5h usage is 25 points ahead/);
 	assert.deepEqual(requested(), [sonnet, sonnet, sonnet, sonnet]);
 	assert.equal(ctx.model.provider, "one");
@@ -957,11 +948,10 @@ test("a new Pi session can conserve quota on its first review using another sess
 	answers.push(diff, finish, diff, finish);
 	assert.equal((await run()).details.model, opus);
 
-	let tool: any;
-	extension({ events: createEventBus(), registerTool(value: any) { tool = value; }, on() {},
+	const runReview = registerReviews({ events: createEventBus(), on() {},
 		registerCommand() {}, appendUsage() {}, appendEntry() {} } as any);
 	const sessionManager = SessionManager.create(cwd, join(cwd, "sessions"));
-	const result = await tool.execute("id", {}, undefined, () => {}, { ...ctx, sessionManager });
+	const result = await runReview({ ...ctx, sessionManager } as unknown as ExtensionContext, {});
 	assert.equal(result.details.model, sonnet);
 	assert.deepEqual(requested(), [opus, opus, sonnet, sonnet]);
 });
@@ -975,14 +965,14 @@ test("Bridge chat usage can pace the session reviewer; exhaustion still restarts
 	answers.push("Claude quota exceeded — rate limit (five_hour)", diff, finish);
 	const result = await run();
 	assert.equal(result.details.model, "two/team/backup");
-	assert.equal(result.details.fallback.from, sonnet);
-	assert.equal(result.details.fallback.reason, "quota exhausted");
+	assert.equal(result.details.fallback?.from, sonnet);
+	assert.equal(result.details.fallback?.reason, "quota exhausted");
 	assert.deepEqual(requested(), [sonnet, "two/team/backup", "two/team/backup"]);
-	assert.equal(updates.at(-1).details.pace, undefined);
+	assert.equal(updates.at(-1)!.details!.pace, undefined);
 	config({ ...settings, adaptive: { ...adaptive, enabled: false } });
 	answers.push(diff, finish);
 	assert.equal((await run()).details.model, opus);
-	assert.equal(updates.at(-1).details.pace, undefined);
+	assert.equal(updates.at(-1)!.details!.pace, undefined);
 });
 
 test("a custom Bridge pair switches on usage and reverses the promoted backup on retry exhaustion", async t => {
@@ -998,8 +988,8 @@ test("a custom Bridge pair switches on usage and reverses the promoted backup on
 	const result = (await run()).details;
 	assert.equal(result.outcome, "clean");
 	assert.equal(result.model, primary);
-	assert.equal(result.fallback.from, savingModel);
-	assert.equal(result.fallback.reason, "provider retries exhausted");
+	assert.equal(result.fallback?.from, savingModel);
+	assert.equal(result.fallback?.reason, "provider retries exhausted");
 	assert.deepEqual(launches, [savingModel, primary]);
 	assert.deepEqual(requested(), [savingModel, savingModel, primary, primary]);
 	assert.deepEqual(requests.map(r => r.reasoning_effort), ["low", "low", "medium", "medium"]);
@@ -1030,7 +1020,7 @@ test("named presets are verified in each worker and replacement is scoped to the
 });
 
 test("quota fallback starts fresh against the same commits, records both sessions and skips exhausted primaries", async t => {
-	const { cwd, git, config, events, answers, requests, accounted, run, updates, diff, finish, tool, ctx, command, notices } = await fallbackReview(t);
+	const { cwd, git, config, events, answers, requests, accounted, run, updates, diff, finish, ctx, command, notices } = await fallbackReview(t);
 	config({ contextPreset: "Focused", fallbackModel: "two/team/backup" });
 	const launches: string[] = [];
 	const preset = join(cwd, "primary-preset.ts");
@@ -1047,17 +1037,17 @@ test("quota fallback starts fresh against the same commits, records both session
 			return "429 insufficient_quota";
 		}, finish, diff, finish);
 	const result = await run();
-	const r = result.structuredContent;
+	const r = result.result;
 	assert.equal(r.outcome, "clean", r.summary);
 	assert.deepEqual(launches, ["one/main", "two/team/backup"]);
 	assert.equal(r.head, head);
 	assert.equal(r.round, 1);
 	assert.equal(r.model, "two/team/backup");
 	assert.deepEqual(r.findings, []);
-	assert.equal(r.fallback.from, "one/main");
-	assert.equal(r.fallback.reason, "quota exhausted");
+	assert.equal(r.fallback?.from, "one/main");
+	assert.equal(r.fallback?.reason, "quota exhausted");
 	assert.equal(result.details.thinking, "off");
-	assert.equal(Value.Check(tool.outputSchema, r), true);
+	assert.equal(Value.Check(resultSchema, r), true);
 	assert.deepEqual(accounted, ["one", "one", "two", "two", "two"]);
 	assert.deepEqual(requests.map(a => a.reasoning_effort), ["high", "high", undefined, undefined, undefined]);
 	checkReviewPrompt(requests[0], false);
@@ -1070,14 +1060,15 @@ test("quota fallback starts fresh against the same commits, records both session
 	assert.equal(runs[0].model, r.model);
 	assert.match(readFileSync(r.report, "utf8"), /two\/team\/backup · off.*Fallback from one\/main: quota exhausted/s);
 	const open = (id: string) => SessionManager.open(SessionManager.findById(cwd, id, ctx.sessionManager.getSessionDir())!);
+	assert.ok(r.fallback?.sessionId && r.sessionId);
 	assert.notEqual(r.fallback.sessionId, r.sessionId);
 	assert.match(JSON.stringify(open(r.fallback.sessionId).getEntries()), /insufficient_quota/);
 	assert.doesNotMatch(JSON.stringify(open(r.sessionId).getEntries()), /insufficient_quota|Interrupted/);
-	for (const output of [updates.at(-1), result]) {
-		const view = tool.renderResult(output, { expanded: false, isPartial: output !== result }, theme, renderContext)
+	for (const details of [updates.at(-1)!.details!, result.details]) {
+		const view = reviewCard(details, theme, cardOptions)
 			.render(85).map(stripTerminalSequences).join("\n");
 		assert.match(view, /Round 1.*two\/team\/backup · thinking: off.*Fallback from one\/main: quota exhausted/s);
-		assert.equal(view.includes("Diff: 1 file +1 −0"), output !== result);
+		assert.equal(view.includes("Diff: 1 file +1 −0"), details.status === "running");
 	}
 	answers.push(diff, finish);
 	await command.handler("", ctx);
@@ -1098,7 +1089,7 @@ test("fallback thinking is resolved independently for provider options and revie
 			const { details } = await run();
 			assert.equal(details.outcome, "clean", details.summary);
 			assert.deepEqual(requests.map(r => [r.provider, r.reasoning_effort]), [["one", primary], ["two", backup], ["two", backup]]);
-			assert.equal(updates.at(-1).details.thinking, backup);
+			assert.equal(updates.at(-1)!.details!.thinking, backup);
 			assert.equal(details.thinking, backup);
 		});
 	}
@@ -1134,11 +1125,11 @@ test("a smaller affordable request switches this review only, unlike exhausted c
 	answers.push("402 This request requires more credits, or fewer max_tokens. You requested up to 8192 tokens, but can only afford 1024", diff, finish);
 	const result = (await run()).details;
 	assert.equal(result.outcome, "clean", result.summary);
-	assert.equal(result.fallback.reason, "request exceeds available credits");
+	assert.equal(result.fallback?.reason, "request exceeds available credits");
 	answers.push(diff, finish);
 	assert.equal((await run()).details.model, "one/main");
 	answers.push("402 Payment required: out of credits, can only afford 0 tokens", diff, finish, diff, finish);
-	assert.equal((await run()).details.fallback.reason, "quota exhausted");
+	assert.equal((await run()).details.fallback?.reason, "quota exhausted");
 	assert.equal((await run()).details.model, "two/team/backup");
 	assert.deepEqual(requests.map(r => r.provider), ["one", "two", "two", "one", "one", "one", "two", "two", "two", "two"]);
 });
@@ -1162,7 +1153,7 @@ test("short-window quota wording takes priority over billing text and does not m
 	const second = "429 usage limit exceeded per minute";
 	answers.push(first, second, diff, finish);
 	const r = (await run()).details;
-	assert.equal(r.fallback.reason, "provider retries exhausted");
+	assert.equal(r.fallback?.reason, "provider retries exhausted");
 	answers.push(diff, finish);
 	assert.equal((await run()).details.model, "one/main");
 	assert.deepEqual(requests.map(r => r.provider), ["one", "one", "two", "two", "one", "one"]);
@@ -1175,7 +1166,7 @@ test("Anthropic not_found_error must identify the missing model, not just a miss
 	assert.equal((await run()).details.status, "failed");
 	answers.push(missing("model: retired-model"), diff, finish);
 	const r = (await run()).details;
-	assert.equal(r.fallback.reason, "model unavailable");
+	assert.equal(r.fallback?.reason, "model unavailable");
 	assert.deepEqual(requests.map(r => r.provider), ["one", "one", "two", "two"]);
 });
 
@@ -1187,7 +1178,7 @@ test("disabled retries switch without a wait and credit errors switch once", asy
 	answers.push("400 invalid_request_error: Your credit balance is too low", diff, finish);
 	const r = (await run()).details;
 	assert.equal(r.outcome, "clean", r.summary);
-	assert.equal(r.fallback.reason, "quota exhausted");
+	assert.equal(r.fallback?.reason, "quota exhausted");
 	assert.deepEqual(requests.map(r => r.provider), ["one", "two", "two", "one", "two", "two"]);
 });
 
@@ -1243,8 +1234,8 @@ test("an unwritable initial report consumes no attempt and never starts a review
 	answers.push(diff, finish);
 	const retry = await run();
 	assert.equal(retry.details.round, 1);
-	assert.equal(retry.structuredContent.round, 1);
-	assert.equal(retry.structuredContent.outcome, "clean");
+	assert.equal(retry.result.round, 1);
+	assert.equal(retry.result.outcome, "clean");
 });
 
 test("unavailable pins switch once; no switch on cancellation, protocol errors, overflow or when disabled", async t => {
@@ -1264,155 +1255,107 @@ test("unavailable pins switch once; no switch on cancellation, protocol errors, 
 	assert.deepEqual(requests.map(r => r.provider), Array(6).fill("one"));
 	config({ model: "missing/model", fallbackModel: "two/team/backup" });
 	answers.push(diff, finish);
-	assert.equal((await run()).details.fallback.from, "missing/model");
+	assert.equal((await run()).details.fallback?.from, "missing/model");
 	config({ fallbackModel: "missing/backup" });
 	answers.push("model_not_found");
 	assert.match((await run()).details.summary, /model_not_found.*missing\/backup.*No fallback model/);
 	assert.deepEqual(requests.slice(6).map(r => r.provider), ["two", "two", "one"]);
 });
 
-async function bashSession(t: TestContext) {
-	const { cwd, git } = featureRepo(t);
-	const { answers, requests: transcripts, model } = await mockProvider(t, cwd);
-	const tree = join(cwd, "reviewer's worktree $HOME");
-	git("worktree", "add", "--detach", "-q", tree);
-	writeFileSync(join(tree, "types.d.ts"), "live dependency");
-	const commands: { command: string; timeout?: number }[] = [];
-	const settingsManager = SettingsManager.inMemory({ packages: [] });
-	const resourceLoader = new DefaultResourceLoader({
-		cwd, agentDir: cwd, settingsManager, noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
-		additionalExtensionPaths: [fileURLToPath(new URL("../src/index.ts", import.meta.url))],
-		extensionFactories: [pi => {
-			pi.on("tool_call", async event => {
-				if (!isToolCallEventType("bash", event)) return;
-				commands.push(event.input);
-				if (event.input.command.includes("forbidden")) return { block: true, reason: "Blocked by hook" };
-			});
-		}],
-	});
-	await resourceLoader.reload();
-	const sessionDir = join(cwd, "sessions");
-	const { session } = await createAgentSession({ cwd, agentDir: cwd, resourceLoader, settingsManager,
-		sessionManager: SessionManager.create(cwd, sessionDir) });
-	t.after(() => session.dispose());
-	await session.bindExtensions({});
-	const reviewerModel = model();
-	session.agent.state.model = reviewerModel;
-	const review = session.agent.state.tools.find(tool => tool.name === "review")!;
-	const message = { role: "assistant", api: reviewerModel.api, provider: reviewerModel.provider, model: reviewerModel.id, stopReason: "toolUse", timestamp: Date.now(),
-		usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, totalTokens: 2, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } };
-	const run = () => {
-		const input = { cwd: tree, base: "main" };
-		session.agent.state.messages.push({ ...message, content: [call("review", input)] } as any);
-		return review.execute("call-review", input);
-	};
-	const reaches = session.getAllTools().find(tool => tool.name === "review")!.reachesTools!;
-	const savedReplies = (id: string) => {
-		const path = SessionManager.findById(tree, id, sessionDir);
-		assert.ok(path);
-		return SessionManager.open(path).buildSessionContext().messages.filter(m => m.role === "toolResult");
-	};
-	return { cwd, tree, git, session, commands, answers, transcripts, run, reaches, savedReplies };
+function savedReplies(cwd: string, parent: SessionManager, id?: string) {
+	assert.ok(id);
+	const path = SessionManager.findById(cwd, id, parent.getSessionDir());
+	assert.ok(path);
+	return SessionManager.open(path).buildSessionContext().messages.filter(m => m.role === "toolResult");
 }
 
 const finishReview = () => [call("finish_review", { summary: "Checked code", limits: [] })];
 const reviewDiff = [call("git", { operation: "diff" })];
 
-test("fallback retains Bash but must inspect the pinned diff again", async t => {
-	const { cwd, commands, answers, transcripts, run } = await bashSession(t);
-	const fallbackModel = "two/team/backup";
-	writeFileSync(join(cwd, "review.json"), JSON.stringify({ bashOnly: true, fallbackModel }));
-	const inspect = [call("bash", { command: "git log -1" })];
-	answers.push([...inspect, ...reviewDiff], "You have hit your ChatGPT usage limit", inspect, finishReview(), reviewDiff, finishReview());
-	const result = await run();
-	assert.equal(result.details.outcome, "clean", result.details.summary);
-	assert.equal(result.details.model, fallbackModel);
-	assert.equal(commands.length, 2);
-	assert.deepEqual(transcripts[2].messages.map(m => m.role), ["system", "user"]);
-	assert.match(JSON.stringify(transcripts[4].messages.at(-1)), /Missing complete git diff/);
+test("fallback reads the same pinned commit but must inspect its diff again", async t => {
+	const { cwd, git, answers, requests, run, diff, finish } = await fallbackReview(t);
+	const inspect = () => call("read_file", { path: "code" });
+	answers.push([inspect(), ...diff], () => {
+		writeFileSync(join(cwd, "code"), "later commit");
+		git("commit", "-qam", "advance branch");
+		return "You have hit your ChatGPT usage limit";
+	}, [inspect()], finish, diff, finish);
+	const { result } = await run();
+	assert.equal(result.outcome, "clean", result.summary);
+	assert.equal(result.model, "two/team/backup");
+	assert.deepEqual(requests[2].messages.map(m => m.role), ["system", "user"]);
+	for (const index of [1, 3, 5]) {
+		const replies = JSON.stringify(requests[index].messages.filter(m => m.role === "tool"));
+		assert.match(replies, /feature text/);
+		assert.doesNotMatch(replies, /later commit/);
+	}
+	assert.match(JSON.stringify(requests[4].messages.at(-1)), /Missing complete git diff/);
 });
 
-test("default Bash retains Pi hooks and cannot replace pinned diff pages", async t => {
-	const { tree, git, commands, answers, transcripts, run, reaches, savedReplies } = await bashSession(t);
-	assert.deepEqual(reaches({}), ["bash"]);
-	writeFileSync(join(tree, "code"), "x".repeat(18000) + "last page\n");
-	git("-C", tree, "commit", "-qam", "long patch");
-	writeFileSync(join(tree, "code"), "uncommitted");
+test("pinned file chunks cannot replace outstanding diff pages", async t => {
+	const { cwd, git, answers, requests, ctx, run, diff, finish } = await fallbackReview(t);
+	writeFileSync(join(cwd, "code"), "x".repeat(18000) + "\nlast page\n");
+	git("commit", "-qam", "long patch");
+	writeFileSync(join(cwd, "code"), "uncommitted");
 	const finding = { disposition: "blocking", severity: "high", title: "Broken", evidence: "Missing type", file: "code", line: 1 };
-	answers.push([call("bash", { command: "git diff main HEAD -- code | tail -c 100" }),
-		call("bash", { command: "echo forbidden" }), call("bash", { command: "head types.d.ts" }),
-		call("bash", { command: "printf '%20000s' x; exit 7" }), ...reviewDiff],
-		finishReview(), [call("git", { operation: "diff", page: 2 }), call("log_an_issue", finding)], finishReview());
-	const bash = await run();
-	assert.equal(bash.details.outcome, "changes_required", bash.details.summary);
-	assert.deepEqual(bash.details.findings, [{ ...finding, id: "R1-F1" }]);
-	assert.deepEqual(commands.map(c => c.timeout), [15, 15, 15, 15]);
-	const context = transcripts.at(-1)!;
-	assert.deepEqual(context.tools.map(tool => tool.function.name).sort(), ["bash", "codemode", "find", "finish_review", "git", "grep", "log_an_issue", "ls", "read_file"]);
-	assert.match(JSON.stringify(context.messages.find(m => m.role === "system")), /Bash starts in the live worktree/);
-	assert.doesNotMatch(JSON.stringify(context.messages), /uncommitted/);
-	const results = context.messages.filter(m => m.role === "tool");
-	assert.equal(results.length, 8);
-	assert.deepEqual(savedReplies(bash.details.sessionId).map(m => m.isError), [false, true, false, true, false, true, false, false, false]);
-	assert.match(JSON.stringify(results[0]), /last page/);
-	assert.match(JSON.stringify(results[1]), /Blocked by hook/);
-	assert.match(JSON.stringify(results[2]), /live dependency/);
-	assert.match(JSON.stringify(results[3]), /Truncated.*code 7/);
-	assert.ok(JSON.stringify(results[3]).length < 17000);
-	assert.match(JSON.stringify(results[5]), /Missing complete git diff/);
-	assert.match(JSON.stringify(results[6]), /last page/);
+	answers.push([call("read_file", { path: "code" }), call("read_file", { path: "code", start: 2 }), ...diff],
+		finish, [call("git", { operation: "diff", page: 2 }), call("log_an_issue", finding)], finish);
+	const { result } = await run();
+	assert.equal(result.outcome, "changes_required", result.summary);
+	assert.deepEqual(result.findings, [{ ...finding, id: "R1-F1" }]);
+	const context = requests.at(-1)!;
+	assert.deepEqual(context.tools.map(tool => tool.function.name).sort(), ["codemode", "find", "finish_review", "git", "grep", "log_an_issue", "ls", "read_file"]);
+	assert.doesNotMatch(JSON.stringify(context.messages), /uncommitted|Bash starts in the live worktree/);
+	const replies = context.messages.filter(m => m.role === "tool");
+	assert.equal(replies.length, 6);
+	assert.deepEqual(savedReplies(cwd, ctx.sessionManager, result.sessionId).map(m => m.isError), [false, false, false, true, false, false, false]);
+	assert.match(JSON.stringify(replies[0]), /Truncated/);
+	assert.ok(JSON.stringify(replies[0]).length < 17000);
+	assert.match(JSON.stringify(replies[1]), /2: last page/);
+	assert.doesNotMatch(JSON.stringify(replies[2]), /last page/);
+	assert.match(JSON.stringify(replies[3]), /Missing complete git diff/);
+	assert.match(JSON.stringify(replies[4]), /last page/);
 });
 
-test("Codemode batches pinned reads and hooked Bash but cannot consume diffs or submit reports", async t => {
-	const { tree, commands, answers, transcripts, run, savedReplies } = await bashSession(t);
-	writeFileSync(join(tree, "code"), "uncommitted");
+test("Codemode batches pinned reads without Bash, diff access or report submission", async t => {
+	const { cwd, answers, requests, ctx, run, diff, finish } = await fallbackReview(t);
+	writeFileSync(join(cwd, "code"), "uncommitted");
 	const script = (code: string) => call("codemode", { code });
-	answers.push([script(`const [file, dep] = await Promise.all([tools.read_file({path:"code"}), tools.bash({command:"head types.d.ts"})]);
-			text(file); return dep;`),
-		script('return tools.bash({command:"echo forbidden"})'),
+	answers.push([script(`const [file, matches] = await Promise.all([tools.read_file({path:"code"}), tools.grep({pattern:"feature"})]);
+			text(file); return matches;`),
+		script('return "bash" in tools'),
 		script('return tools.read_file({path:"code",start:0})'),
 		script('return ALL_TOOLS.map(t => t.name)'),
 		script('return "x".repeat(20000)'),
 		script('for (let i = 0; i < 17; i++) await tools.ls({});'),
-		script(`return tools.bash({command:"printf '%20000s' x; exit 7"})`)],
-		finishReview(), reviewDiff, finishReview());
-	const result = await run();
-	assert.equal(result.details.outcome, "clean", result.details.summary);
-	const results = transcripts.at(-1)!.messages.filter(m => m.role === "tool");
-	assert.match(JSON.stringify(results[0]), /lines.*live dependency/);
+		script('text("x".repeat(20000)); throw new Error("final diagnostic")')],
+		finish, diff, finish);
+	const { result } = await run();
+	assert.equal(result.outcome, "clean", result.summary);
+	assert.ok(!requests[0].tools.some(t => t.function.name === "bash"));
+	const results = requests.at(-1)!.messages.filter(m => m.role === "tool");
+	assert.match(JSON.stringify(results[0]), /lines.*feature text.*code:1:feature text/);
 	assert.doesNotMatch(JSON.stringify(results[0]), /uncommitted/);
-	assert.match(JSON.stringify(results[1]), /Blocked by hook/);
-	assert.equal(commands.length, 3);
-	const saved = savedReplies(result.details.sessionId);
+	assert.match(JSON.stringify(results[1]), /false/);
+	const saved = savedReplies(cwd, ctx.sessionManager, result.sessionId);
 	assert.equal(saved[2].isError, true);
 	assert.match(JSON.stringify(results[2]), /start/);
-	assert.match(JSON.stringify(results[3]), /read_file.*grep.*find.*ls.*bash/);
-	assert.doesNotMatch(JSON.stringify(results[3]), /git|finish_review|log_an_issue/);
+	assert.match(JSON.stringify(results[3]), /read_file.*grep.*find.*ls/);
+	assert.doesNotMatch(JSON.stringify(results[3]), /bash|git|finish_review|log_an_issue/);
 	assert.match(JSON.stringify(results[4]), /Truncated/);
 	assert.ok(JSON.stringify(results[4]).length < 17000);
 	assert.match(JSON.stringify(results[5]), /at most 16/);
 	assert.equal(saved[6].isError, true);
-	assert.match(JSON.stringify(results[6]), /Truncated.*code 7/);
+	assert.match(JSON.stringify(results[6]), /Truncated.*final diagnostic/);
 	assert.ok(JSON.stringify(results[6]).length < 17000);
 	assert.match(JSON.stringify(results[7]), /Missing complete git diff/);
 });
 
-test("without Pi Bash, reviewer and scripts retain pinned reads but cannot call Bash", async t => {
-	const { session, answers, transcripts, commands, run } = await bashSession(t);
-	session.setActiveToolsByName(["review"]);
-	answers.push([call("codemode", { code: 'return "bash" in tools' }), ...reviewDiff], finishReview());
-	const result = await run();
-	assert.equal(result.details.outcome, "clean", result.details.summary);
-	assert.ok(!transcripts[0].tools.some(t => t.function.name === "bash"));
-	assert.match(JSON.stringify(transcripts[1].messages.find(m => m.role === "tool")), /false/);
-	assert.equal(commands.length, 0);
-});
-
 test("clickable footer keeps session totals across tasks, worktrees, manual reviews, reload and resume", async t => {
 	const { cwd, git } = featureRepo(t);
-	let tool: any, command: any;
+	let command: any;
 	const events: Record<string, any> = {};
-	const load = () => extension({ registerTool(value: any) { tool = value; }, registerCommand(name: string, value: any) {
+	const load = () => registerReviews({ registerCommand(name: string, value: any) {
 		if (name === "review") command = value;
 	}, on(event: string, handler: any) { events[event] = handler; }, appendUsage() {},
 	appendEntry(type: string, data: unknown) { ctx.sessionManager.appendCustomEntry(type, data); } } as any);
@@ -1471,10 +1414,10 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	const { answers, modelRegistry, model } = await mockProvider(t, cwd);
 	answers.push([diff], [call("log_an_issue", { disposition: "blocking", title: "Missing timeout", severity: "high", file: "code", line: 1, evidence: "Never expires" })], [finish()]);
 	const ctx = { cwd, ui, mode: "tui", sessionManager: parent, model: model(), modelRegistry };
-	load();
+	let runReview = load();
 	await events.session_start({ type: "session_start", reason: "startup" }, ctx);
 	const live: string[] = [];
-	await tool.execute("id", { cwd }, undefined, () => {
+	await runReview({ ...ctx, cwd: tmpdir() } as unknown as ExtensionContext, { cwd }, undefined, () => {
 		if (!live.length) {
 			const running = line();
 			assert.match(running, /^界 cache \uf4af  .+ Round 1 Tasks 2$/);
@@ -1490,7 +1433,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 			assert.ok(click(visibleWidth(running) - " Tasks 2".length - 1)?.handled); // Last visible field.
 		}
 		live.push(screen());
-	}, { ...ctx, cwd: tmpdir() });
+	});
 	assert.match(live[0], liveHeader);
 	assert.match(live[0], /R1 +● Running.*0 findings.*0 tool calls/);
 	assert.doesNotMatch(live[0], /Diff/);
@@ -1543,12 +1486,12 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	writeFileSync(join(cwd, "review.json"), "{}");
 	answers.push([diff], [call("finish_review", { summary: "Checked second worktree", limits: [] })]);
 	let sawRunning = false;
-	const result = await tool.execute("id", { cwd: other }, undefined, () => {
+	const result = await runReview(ctx as unknown as ExtensionContext, { cwd: other }, undefined, () => {
 		const list = screen();
 		assert.match(list, /Reviews +6 +1 running · 5 finished\b.*R1 +● Running.*R5 +✓ Clean.*high\s+Missing timeout/s);
 		assert.deepEqual(reviewRows(list)[0], ["R1", other]);
 		sawRunning = true;
-	}, ctx);
+	});
 	assert.ok(sawRunning);
 	assert.equal(result.details.round, 1);
 	assert.equal(result.details.outcome, "clean");
@@ -1589,7 +1532,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 		original = new FooterComponent(session as any, data);
 		dock.clear();
 		dock.addChild(original);
-		load();
+		runReview = load();
 		await events.session_start({ type: "session_start", reason, ...(reason !== "reload" && { previousSessionFile }) }, ctx);
 	};
 	// Reviews on another conversation branch still belong to this session.
@@ -1609,13 +1552,13 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	checkRestoredFooter();
 	writeFileSync(join(cwd, "review.json"), "{}");
 	answers.push([diff], [finish()]);
-	await tool.execute("id", {}, undefined, undefined, ctx);
+	await runReview(ctx as unknown as ExtensionContext, {});
 	assert.match(line(), / 7 runs Clean Tasks 2$/);
 
 	let reload: Promise<void> | undefined;
-	await tool.execute("id", {}, undefined, (update: any) => {
-		if (update.details?.status === "running") reload ??= restart("reload", ctx.sessionManager);
-	}, ctx);
+	await runReview(ctx as unknown as ExtensionContext, {}, undefined, (_line, details) => {
+		if (details?.status === "running") reload ??= restart("reload", ctx.sessionManager);
+	});
 	assert.ok(reload);
 	await reload;
 	assert.match(line(), / 8 runs Cancelled Tasks 2$/);
@@ -1630,9 +1573,8 @@ test("worktree rounds count attempts across tasks and bases independently of rev
 	git("commit", "-qam", "change");
 	const events: Record<string, any> = {};
 	const entries: Result[] = [];
-	let tool: any, command: any;
-	extension({
-		registerTool(value: any) { tool = value; },
+	let command: any;
+	const runReview = registerReviews({
 		registerCommand(name: string, value: any) { if (name === "review") command = value; },
 		on(event: string, handler: any) { events[event] = handler; }, appendUsage() {},
 		appendEntry(_kind: string, entry: { result: Result }) { entries.push(entry.result); },
@@ -1651,15 +1593,15 @@ test("worktree rounds count attempts across tasks and bases independently of rev
 		answers.push([call("git", { operation: "diff" })], [call("finish_review", {
 			summary: `Pass ${round}`, limits: partial ? ["Missing file"] : [], blocked: partial })]);
 		const updates: number[] = [];
-		const result = await tool.execute("id", { base, cwd: tree }, undefined, (update: any) => {
-			if (!update.details) return;
-			updates.push(update.details.round);
+		const result = await runReview(ctx as unknown as ExtensionContext, { base, cwd: tree }, undefined, (_line, details) => {
+			if (!details) return;
+			updates.push(details.round);
 			assert.ok(status.endsWith(`Round ${round}`), status);
-		}, ctx);
+		});
 		assert.deepEqual([...new Set(updates)], [round]);
 		assert.equal(result.details.round, round);
 		assert.equal(result.details.outcome, partial ? "incomplete" : "clean");
-		return result.structuredContent.round;
+		return result.result.round;
 	};
 	const policy = [];
 	const other = join(cwd, "other");
@@ -1702,11 +1644,9 @@ test("worktree rounds count attempts across tasks and bases independently of rev
 		mkdirSync(report);
 		return finishReview();
 	});
-	const failure = await tool.execute("id", { base: first }, undefined, undefined, ctx);
-	const result: Result = failure.structuredContent;
-	assert.ok(failure.isError);
-	assert.equal(Value.Check(tool.outputSchema, result), true);
-	assert.deepEqual(JSON.parse(failure.content[0].text), result);
+	const failure = await runReview(ctx as unknown as ExtensionContext, { base: first });
+	const result: Result = failure.result;
+	assert.equal(Value.Check(resultSchema, result), true);
 	assert.equal(result.round, 3);
 	assert.equal(result.status, "failed");
 	assert.equal(result.outcome, "failed");
@@ -1731,9 +1671,8 @@ test("worktree rounds count attempts across tasks and bases independently of rev
 
 test("only current task review results reach the terminal once at settlement", async t => {
 	const { cwd, git } = featureRepo(t);
-	const tools: Record<string, any> = {}, commands: Record<string, any> = {}, events: Record<string, any> = {};
-	extension({
-		registerTool(tool: any) { tools[tool.name] = tool; },
+	const commands: Record<string, any> = {}, events: Record<string, any> = {};
+	const runReview = registerReviews({
 		registerCommand(name: string, command: any) { commands[name] = command; },
 		on(event: string, handler: any) { events[event] = handler; },
 		appendUsage() {}, appendEntry() {},
@@ -1759,7 +1698,7 @@ test("only current task review results reach the terminal once at settlement", a
 	const run = async (...calls: ReturnType<typeof call>[]) => {
 		if (calls.length) answers.push(reviewDiff, ...calls.map(action => [action]));
 		else answers.push([]);
-		return tools.review.execute("id", {}, undefined, undefined, ctx);
+		return runReview(ctx as unknown as ExtensionContext, {});
 	};
 	const mode = (taskSummary: string) => writeFileSync(join(cwd, "review.json"), JSON.stringify({ taskSummary }));
 	const settle = () => events.agent_settled({}, ctx);
@@ -1787,7 +1726,7 @@ test("only current task review results reach the terminal once at settlement", a
 
 	mode("issues");
 	const previous = await run(issue, finish("Old cycle"));
-	assert.equal(previous.structuredContent.round, 2);
+	assert.equal(previous.result.round, 2);
 	assert.equal(previous.details.round, 6);
 	assert.equal(previous.details.findings[0].id, "R6-F1");
 	let historyText = "";
@@ -1873,15 +1812,14 @@ test("diff pages report outstanding paths and other limits cannot hide missing d
 	const { cwd, git } = featureRepo(t);
 	writeFileSync(join(cwd, "large"), "x".repeat(18000) + "end\n");
 	git("add", "large"); git("commit", "-qm", "add large");
-	const tools: Record<string, any> = {};
-	extension({ registerTool(tool: any) { tools[tool.name] = tool; }, registerCommand() {}, on() {}, appendUsage() {}, appendEntry() {} } as any);
+	const runReview = registerReviews({ registerCommand() {}, on() {}, appendUsage() {}, appendEntry() {} } as any);
 	const { answers, requests, modelRegistry, model } = await mockProvider(t, cwd);
 	const replies = () => requests.flatMap(({ messages }) => {
 		const last = messages.at(-1);
 		return last?.role === "tool" && typeof last.content === "string" ? [last.content] : [];
 	});
 	const ctx = { cwd, sessionManager: SessionManager.inMemory(cwd), model: model(), modelRegistry };
-	const execute = () => tools.review.execute("id", {}, undefined, undefined, ctx);
+	const execute = () => runReview(ctx as unknown as ExtensionContext, {});
 	const page = (page: number) => call("git", { operation: "diff", path: "large", page });
 	const other = "Dependency sources unavailable";
 	const partial = { summary: "Checked large file", limits: [other] };
@@ -1924,20 +1862,20 @@ test("diff pages report outstanding paths and other limits cannot hide missing d
 });
 
 test("advisories survive worker logging, structured results, cards and summaries without requiring changes", async t => {
-	const { answers, run, requests, diff, finish, tool, updates } = await fallbackReview(t);
+	const { answers, run, requests, diff, finish, updates } = await fallbackReview(t);
 	const suggestion = { title: "Redundant test", evidence: "Same assertion twice", severity: "low", disposition: "advisory" };
 	answers.push([...diff, call("log_an_issue", suggestion)], finish);
 	const output = await run();
-	const r: Result = output.structuredContent;
+	const r: Result = output.result;
 	assert.equal(r.outcome, "clean", r.summary);
 	assert.equal(r.rereview, false);
-	assert.ok(Value.Check(tool.outputSchema, r));
+	assert.ok(Value.Check(resultSchema, r));
 	assert.deepEqual(r.findings, [{ ...suggestion, id: "R1-F1" }]);
-	assert.deepEqual(JSON.parse(output.content[0].text), r);
+	assert.deepEqual(output.details.findings, r.findings);
 	const schema = requests[0].tools.find(t => t.function.name === "log_an_issue")!.function.parameters;
 	assert.ok(schema.required?.includes("disposition"));
 	assert.match(JSON.stringify(requests[1].messages.at(-1)), /Logged advisory finding/);
-	assert.match(updates.at(-1)!.content[0].text, /1 advisory/);
+	assert.match(updates.at(-1)!.line, /1 advisory/);
 	assert.match(reviewNotice(r, 500), /clean · 1 advisory.*R1-F1 advisory LOW.*Same assertion twice/s);
 	const view = (result: Result) => reviewCard(result, theme, { expanded: false, key: "alt+o", outputPad: 1 })
 		.render(96).map(stripTerminalSequences).join("\n");
@@ -1952,7 +1890,7 @@ test("advisories survive worker logging, structured results, cards and summaries
 	// A different disposition must not be suppressed as a duplicate of the first call.
 	const blocking = { ...suggestion, disposition: "blocking" };
 	answers.push([...diff, call("log_an_issue", suggestion), call("log_an_issue", blocking)], finish);
-	const mixed = (await run()).structuredContent;
+	const mixed = (await run()).result;
 	assert.equal(mixed.outcome, "changes_required");
 	assert.equal(mixed.rereview, false);
 	assert.match(view(mixed), /Changes required.*R2-F2 +blocking +low.*R2-F1 +advisory +low.*1 blocking · 1 advisory/s);
@@ -1964,7 +1902,7 @@ test("a missing-file correction without a retry ID counts once at the medium lim
 	const issue = { disposition: "blocking", title: "Missing guard", evidence: "Observed", severity: "medium", line: 1 };
 	const corrected = { ...issue, file: "code" };
 	answers.push([...diff, call("log_an_issue", issue)], [call("log_an_issue", corrected)], finish);
-	const result = (await run()).structuredContent;
+	const result = (await run()).result;
 	assert.equal(result.status, "completed", result.summary);
 	assert.equal(result.outcome, "changes_required");
 	assert.equal(result.rereview, false);
@@ -1985,7 +1923,7 @@ test("corrections resolve only the matching rejection, even when an explicit ret
 	const result = (await run()).details;
 	assert.equal(result.status, "completed", result.summary);
 	assert.match(JSON.stringify(requests[3].messages.at(-1)), /pending retryId before finishing: 1(?!,)/);
-	assert.deepEqual(result.findings.map((f: { line: number }) => f.line), [3, 2, 1]);
+	assert.deepEqual(result.findings.map(f => f.line), [3, 2, 1]);
 });
 
 test("review limits stop provider requests even before the parent receives the failure", async t => {
@@ -2016,17 +1954,16 @@ test("review limits stop provider requests even before the parent receives the f
 	assert.equal((await run()).details.outcome, "clean");
 });
 
-test("registered review tool runs a separate Pi CLI with an isolated transcript and rejects false completion", async t => {
+test("agent review runs a separate Pi CLI with an isolated transcript and rejects false completion", async t => {
 	const { cwd } = featureRepo(t);
 	let accounted = 0;
-	const tools: Record<string, any> = {};
 	const commands: Record<string, any> = {};
 	const events = createEventBus();
-	extension({ events, registerTool(tool: any) { tools[tool.name] = tool; }, on() {},
+	const runReview = registerReviews({ events, on() {},
 		registerCommand(name: string, command: any) { commands[name] = command; }, appendUsage() { accounted++; },
 		appendEntry(type: string, data: unknown) { ctx.sessionManager.appendCustomEntry(type, data); } } as any);
 	const { answers, requests: transcripts, modelRegistry, model } = await mockProvider(t, cwd);
-	const updates: { content: { text: string }[]; details: unknown }[] = [];
+	const updates: { line: string; details?: Progress }[] = [];
 	t.mock.timers.enable({ apis: ["setInterval"] });
 	const probe = join(cwd, "probe.ts"), witness = join(cwd, "reviewer-pid.json");
 	writeFileSync(probe, `import { writeFileSync } from "node:fs";
@@ -2051,28 +1988,28 @@ test("registered review tool runs a separate Pi CLI with an isolated transcript 
 	parent.appendMessage({ role: "user", content: "Private parent context", timestamp: Date.now() });
 	const ctx = { cwd: parent.getCwd(), sessionManager: parent, mode: "tui", thinkingLevel: "high", ui: { theme, setStatus() {}, setWidget() {} },
 		model: model(), modelRegistry };
-	const execute = (signal?: AbortSignal) => tools.review.execute("id", { cwd }, signal,
-		(update: typeof updates[number]) => updates.push(update), ctx);
+	const execute = (signal?: AbortSignal) => runReview(ctx as unknown as ExtensionContext, { cwd }, signal,
+		(line, details) => updates.push({ line, details }));
 	const res = await execute();
 	removeProbe();
 	// The timer and finding refresh don't count as calls. A batch counts per call.
-	assert.deepEqual(updates.map(u => u.content[0].text.match(/\d+ tool calls?/)?.[0]), [
+	assert.deepEqual(updates.map(u => u.line.match(/\d+ tool calls?/)?.[0]), [
 		"0 tool calls", "0 tool calls", "1 tool call", "2 tool calls", "3 tool calls", "3 tool calls", "4 tool calls",
 	]);
-	assert.match(updates[1].content[0].text, /0 findings · .*s elapsed/);
-	assert.match(updates[5].content[0].text, /1 blocking · .*s elapsed/);
-	const view = (output: unknown, isPartial = false) => tools.review.renderResult(output, { expanded: false, isPartial }, theme, renderContext)
+	assert.match(updates[1].line, /0 findings · .*s elapsed/);
+	assert.match(updates[5].line, /1 blocking · .*s elapsed/);
+	const view = (details: ReviewDisplay) => reviewCard(details, theme, cardOptions)
 		.render(80).map(stripTerminalSequences).join("\n");
-	assert.match(view(updates[1], true), /Running .*s · 0 tool calls · 0 findings/);
-	assert.match(view(updates[2], true), /Running .*s · 1 tool call · 0 findings/);
-	assert.match(view(updates[5], true), /Running .*s · 3 tool calls · 1 blocking /);
-	assert.match(view(updates[5], true), /Diff: 1 file \+1 −0/);
-	assert.doesNotMatch(view(res), /tool call|Diff:/);
+	assert.match(view(updates[1].details!), /Running .*s · 0 tool calls · 0 findings/);
+	assert.match(view(updates[2].details!), /Running .*s · 1 tool call · 0 findings/);
+	assert.match(view(updates[5].details!), /Running .*s · 3 tool calls · 1 blocking /);
+	assert.match(view(updates[5].details!), /Diff: 1 file \+1 −0/);
+	assert.doesNotMatch(view(res.details), /tool call|Diff:/);
 	assert.ok(!("diffSize" in res.details));
-	assert.match(view(res), /fake\/test · thinking: high/);
+	assert.match(view(res.details), /fake\/test · thinking: high/);
 	t.mock.timers.tick(2000);
 	assert.equal(updates.length, 7);
-	assert.equal(res.isError, false, res.details.summary);
+	assert.equal(res.result.status, "completed", res.details.summary);
 	assert.equal(accounted, 3);
 	assert.deepEqual(transcripts.map(r => r.reasoning_effort), ["high", "high", "high"]);
 	const worker = JSON.parse(readFileSync(witness, "utf8"));
@@ -2080,14 +2017,16 @@ test("registered review tool runs a separate Pi CLI with an isolated transcript 
 	assert.notEqual(worker.pid, process.pid);
 	assert.equal(worker.cwd, cwd);
 	assert.match(readFileSync(res.details.report, "utf8"), /fake\/test · high/);
-	assert.ok(Value.Check(tools.review.outputSchema, res.structuredContent));
+	assert.ok(Value.Check(resultSchema, res.result));
 	assert.equal(res.details.findings[0].id, "R1-F1");
-	function open(id: string) {
+	function open(id?: string) {
+		assert.ok(id);
 		const path = SessionManager.findById(cwd, id, parent.getSessionDir());
 		assert.ok(path);
 		return SessionManager.open(path);
 	}
-	const id = res.structuredContent.sessionId;
+	const id = res.result.sessionId;
+	assert.ok(id);
 	const child = open(id);
 	assert.equal(child.getHeader()?.parentSession, parent.getSessionFile());
 	assert.equal(child.getCwd(), cwd);
@@ -2125,7 +2064,7 @@ test("registered review tool runs a separate Pi CLI with an isolated transcript 
 	await commands.review.handler("history", { cwd, mode: "tui", ui: { theme, notify: (s: string) => notices.push(s) } });
 	assert.ok(notices[1].includes(theme.getBgAnsi("customMessageBg")));
 	assert.match(stripTerminalSequences(notices[1]), /\[review history\].*R1-F1.*pi --session/s);
-	const expanded = tools.review.renderResult(res, { expanded: true }, theme, renderContext);
+	const expanded = reviewCard(res.details, theme, { ...cardOptions, expanded: true, durationMs: res.durationMs });
 	assert.ok(expanded.render(100).join("").includes(`pi --session ${id}`));
 	assert.deepEqual(transcripts[0].tools.map(t => t.function.name).sort(), ["codemode", "find", "finish_review", "git", "grep", "log_an_issue", "ls", "read_file"]);
 	const schema = transcripts[0].tools.find(t => t.function.name === "finish_review")!.function.parameters;
@@ -2133,7 +2072,7 @@ test("registered review tool runs a separate Pi CLI with an isolated transcript 
 	assert.ok(!schema.required?.includes("count"));
 	assert.deepEqual(res.details.limits, []);
 	assert.match(JSON.stringify(transcripts[1].messages.at(-1)), /code:1:feature text/);
-	const component = tools.review.renderResult(res, { expanded: false }, theme, renderContext);
+	const component = reviewCard(res.details, theme, cardOptions);
 	for (const width of [22, 80]) assert.ok(component.render(width).every((s: string) => visibleWidth(s) <= width));
 	writeFileSync(join(cwd, "review.json"), '{"thinking":"off"}');
 	const finish = call("finish_review", { summary: "Corrected", limits: [] });
@@ -2142,16 +2081,16 @@ test("registered review tool runs a separate Pi CLI with an isolated transcript 
 		[call("log_an_issue", { ...valid, title: "x".repeat(181) })],
 		[call("log_an_issue", { ...valid, line: 1, retryId: "1" })], [call("git", { operation: "diff" }), call("log_an_issue", { ...valid, retryId: "1" })], [finish]);
 	const recovered = await execute();
-	assert.equal(recovered.isError, false, recovered.details.summary);
-	assert.match(view(updates.at(-1), true), /fake\/test · thinking: off/);
-	assert.match(view(updates.at(-1), true), /7 tool calls/);
-	assert.match(view(recovered), /fake\/test · thinking: off/);
+	assert.equal(recovered.result.status, "completed", recovered.details.summary);
+	assert.match(view(updates.at(-1)!.details!), /fake\/test · thinking: off/);
+	assert.match(view(updates.at(-1)!.details!), /7 tool calls/);
+	assert.match(view(recovered.details), /fake\/test · thinking: off/);
 	assert.equal(recovered.details.findings.length, 1);
 	assert.notEqual(recovered.details.sessionId, id);
 	assert.match(JSON.stringify(open(recovered.details.sessionId).getEntries()), /Resubmit this finding with retryId: 1/);
 	assert.match(JSON.stringify(transcripts[7].messages.at(-1)), /Resubmit this finding with retryId: 1\./);
 	assert.equal(transcripts.at(-1)?.reasoning_effort, undefined);
-	const reviewReplies = (id: string) => open(id).buildSessionContext().messages.filter(m => m.role === "toolResult");
+	const reviewReplies = (id?: string) => open(id).buildSessionContext().messages.filter(m => m.role === "toolResult");
 	assert.deepEqual(reviewReplies(recovered.details.sessionId).slice(0, 4).map(m => m.isError), [true, true, true, true]);
 	// Neither another valid finding nor a correction of only one rejection clears the others.
 	const critical = { ...valid, severity: "critical", title: "Critical A", line: 1 };
@@ -2164,15 +2103,15 @@ test("registered review tool runs a separate Pi CLI with an isolated transcript 
 		[call("finish_review", { summary: "all recorded", limits: [] })]);
 	const retried = await execute();
 	assert.equal(retried.details.summary, "all recorded");
-	assert.deepEqual(retried.details.findings.map((f: any) => f.severity), ["low", "critical", "high"]);
+	assert.deepEqual(retried.details.findings.map(f => f.severity), ["low", "critical", "high"]);
 	assert.match(JSON.stringify(transcripts.at(-5)?.messages.at(-1)), /pending retryId before finishing: 1/);
 	assert.match(JSON.stringify(transcripts.at(-2)?.messages.at(-1)), /pending retryId before finishing: 2/);
-	assert.ok(Value.Check(tools.review.outputSchema, retried.structuredContent));
+	assert.ok(Value.Check(resultSchema, retried.result));
 	answers.push([call("git", { operation: "diff" }), call("ls", { side: "base" }), call("find", { pattern: "co?e" }),
 		call("grep", { pattern: "^FEATURE", path: "code", ignoreCase: true }), call("grep", { pattern: "[" })],
 		[call("finish_review", { summary: "Inspected files", limits: [] })]);
 	const discovered = await execute();
-	assert.equal(discovered.isError, false);
+	assert.equal(discovered.result.status, "completed");
 	const discovery = reviewReplies(discovered.details.sessionId).slice(-5, -1);
 	assert.deepEqual(discovery.map(m => m.role === "toolResult" && m.isError), [false, false, false, true]);
 	assert.deepEqual(discovery.slice(0, 3).map(m => m.role === "toolResult" && m.content[0].type === "text" && m.content[0].text),
@@ -2184,7 +2123,7 @@ test("registered review tool runs a separate Pi CLI with an isolated transcript 
 			call("git", { operation: "diff", path: "code", context: 201 })],
 		[call("finish_review", { summary: "Inspected history", limits: [] })]);
 	const inspectedRun = await execute();
-	assert.equal(inspectedRun.isError, false);
+	assert.equal(inspectedRun.result.status, "completed");
 	const replies = reviewReplies(inspectedRun.details.sessionId);
 	const inspected = replies.slice(0, 3);
 	assert.deepEqual(inspected.map(m => m.role === "toolResult" && m.isError), [false, false, false]);
@@ -2202,7 +2141,7 @@ test("registered review tool runs a separate Pi CLI with an isolated transcript 
 		const billed: number = accounted;
 		answers.push(...Array.from({ length: bad.length ? 6 : 1 }, () => bad));
 		const failure = await execute();
-		assert.equal(failure.isError, true);
+		assert.equal(failure.result.status, "failed");
 		assert.equal(failure.details.rereview, true);
 		assert.equal(failure.details.outcome, "failed");
 		const last = open(failure.details.sessionId).getLeafEntry();
@@ -2231,6 +2170,7 @@ test("registered review tool runs a separate Pi CLI with an isolated transcript 
 	ctx.sessionManager = SessionManager.create(ctx.cwd);
 	const failed = await execute();
 	assert.match(failed.details.summary, /offline/);
+	assert.ok(failed.details.sessionId);
 	assert.ok(SessionManager.findById(cwd, failed.details.sessionId));
 	const sessions = await SessionManager.list(cwd);
 	assert.equal(sessions.length, 1);

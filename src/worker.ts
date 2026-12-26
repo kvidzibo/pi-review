@@ -128,8 +128,7 @@ export default async function worker(pi: ExtensionAPI) {
 	let calls: ToolCall[] = [];
 	let report: Awaited<ReturnType<Reviewer>> | undefined;
 
-	// Only Bash crosses the process boundary for execution, including parallel
-	// calls from Codemode. The parent retains its original Pi permission hooks.
+	// Only a pre-CLI parent still running during an update supplies hooked Bash.
 	const jobs = new Map<number, (value: string | PromiseLike<string>) => void>();
 	process.on("message", ({ id, output, isError }) => {
 		const callback = jobs.get(id);
