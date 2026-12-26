@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { EventEmitter, once } from "node:events";
 import { existsSync, readFileSync, statSync } from "node:fs";
+import { Server } from "node:net";
 import { dirname, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { createEventBus, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { parseReviewArgs, registerCli } from "../src/cli.ts";
 import type { Input, Result } from "../src/schema.ts";
 
@@ -30,7 +31,13 @@ function bridge(t: TestContext, run: Parameters<typeof registerCli>[1]) {
 	const ctx = { sessionManager: { getSessionId: () => "test" }, signal: turn.signal as AbortSignal | undefined, mode: "print" };
 	const bash = { name: "bash", sourceInfo: { source: "builtin" } };
 	let active = ["bash"];
-	registerCli({ on: (name: string, fn: Function) => { handlers[name] = fn; }, getAllTools: () => [bash],
+	const events = createEventBus();
+	const preview = (customPrompt = false, selectedTools = active) => {
+		const replies: unknown[] = [];
+		events.emit("system-prompt:preview-v1", { selectedTools, customPrompt, reply: (value: unknown) => replies.push(value) });
+		return replies;
+	};
+	registerCli({ events, on: (name: string, fn: Function) => { handlers[name] = fn; }, getAllTools: () => [bash],
 		getActiveTools: () => active } as unknown as ExtensionAPI, run);
 	const prompt = async (extra = {}) => {
 		const options = { selectedTools: active, promptGuidelines: [] as string[], sections: {} as Record<string, string>, forceSystemPrompt: undefined as string | undefined, ...extra };
@@ -39,7 +46,7 @@ function bridge(t: TestContext, run: Parameters<typeof registerCli>[1]) {
 	};
 	const shutdown = () => handlers.session_shutdown();
 	t.after(shutdown);
-	return { prompt, ctx, turn, bash, shutdown, disable: () => { active = []; } };
+	return { preview, prompt, ctx, turn, bash, shutdown, disable: () => { active = []; } };
 }
 
 async function command(prompt: ReturnType<typeof bridge>["prompt"]) {
@@ -55,6 +62,27 @@ async function command(prompt: ReturnType<typeof bridge>["prompt"]) {
 		{ env: { ...process.env, PI_SESSION_ID: session }, timeout: 5000 });
 	return { rule, path, invoke };
 }
+
+test("Startup previews the same Bash command without opening the session socket", async t => {
+	const listen = t.mock.method(Server.prototype, "listen");
+	const { preview, prompt, bash } = bridge(t, async () => ({ result }));
+	assert.deepEqual(preview(false, ["read"]), []);
+	bash.sourceInfo.source = "sdk";
+	assert.deepEqual(preview(true), []);
+	bash.sourceInfo.source = "builtin";
+	const normal = preview();
+	const custom = preview(true);
+	assert.equal(listen.mock.callCount(), 0);
+
+	const { rule, path } = await command(prompt);
+	const entry = resolve("src/index.ts");
+	const placeholder = rule.replace(path, "<session-dir>/cli");
+	assert.deepEqual(normal, [{ path: entry, promptGuidelines: [placeholder] }]);
+	assert.deepEqual(custom, [{ path: entry, section: "pi_review", content: placeholder }]);
+	assert.deepEqual(preview(), [{ path: entry, promptGuidelines: [rule] }]);
+	assert.deepEqual(preview(true), [{ path: entry, section: "pi_review", content: rule }]);
+	assert.equal(listen.mock.callCount(), 1);
+});
 
 test("one private session command supports defaults, help and one-call overrides", async t => {
 	const calls: Input[] = [];

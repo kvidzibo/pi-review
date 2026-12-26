@@ -38,6 +38,8 @@ node '<extension>/src/cli.mjs' '<socket>' --help
 node '<extension>/src/cli.mjs' '<socket>' --cwd /tmp/feature --base main --requirements 'Cancelling a job retains confirmed findings.'
 ```
 
+Pi Context 0.50.0+ previews this instruction in Startup when built-in Bash is selected. The preview uses `<session-dir>/cli` until the first request opens the private socket.
+
 The CLI requires a live Pi turn and local built-in Bash on Unix. It is not a standalone shell command. If unavailable, use `/review` in Pi. Don't reuse a command from another session or before a reload. The CLI returns JSON including next steps in `guidance`. Failed and cancelled reviews exit nonzero; a completed review can still require changes. Check `/review history` before retrying a lost reply.
 
 Only pass `--model provider/model-id --thinking high` when the user specifies both. An unavailable model or unsupported level fails the review. Adaptive switching and fallback are disabled for that call. Saved settings, later calls and manual `/review` are unchanged.
