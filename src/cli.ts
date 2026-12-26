@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { mkdtempSync, rmdirSync } from "node:fs";
+import { mkdtempSync, rmdirSync, unlinkSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,7 +7,8 @@ import { parseArgs } from "node:util";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Value } from "typebox/value";
 import { reviewCard } from "./card.ts";
-import { plain } from "./history.ts";
+import { findingStats } from "./findings.ts";
+import { atomic, plain } from "./history.ts";
 import { input, thinkingLevels, type Input, type Progress, type Result } from "./schema.ts";
 
 const help = `Review committed changes. Run the session command without options for defaults.
@@ -16,7 +17,8 @@ const help = `Review committed changes. Run the session command without options 
   --requirements TEXT  Review criteria, not a request for approval (max 16000 characters)
   --model PROVIDER/ID --thinking LEVEL  Only when the user specifies both; no fallback.
                        Levels: ${thinkingLevels.join(", ")}
-Returns JSON. Check status, findings, limits, blocked and rereview. Failed or cancelled reviews exit nonzero.`;
+Returns JSON. If fullResult is present, read that file before acting. Check status, findings, limits, blocked and rereview.
+Failed or cancelled reviews exit nonzero.`;
 
 export function parseReviewArgs(args: string[]): Input {
 	const string = { type: "string" } as const;
@@ -38,6 +40,18 @@ function guidance(result: Result) {
 	return "Fix blocking findings even if low. Advisories are optional. " + (result.rereview
 		? "Re-review after fixes or unblocking. Never retry while blocked."
 		: "Verify locally; don't re-review. If checks pass and nothing is blocked, proceed with authorized delivery.");
+}
+
+// Leave room below both Bash's 50 KiB tail and Codemode's default output budget.
+// Never send a partial findings array that could be mistaken for a complete review.
+function reply(result: Result, file: string, saved: Set<string>) {
+	const full = { ...result, guidance: guidance(result) };
+	if (Buffer.byteLength(JSON.stringify(full)) <= 32 * 1024) return full;
+	atomic(file, JSON.stringify(full, null, 2) + "\n");
+	saved.add(file);
+	const { status, outcome, rereview, blocked, base, head } = result;
+	return { status, outcome, rereview, blocked, base, head, ...findingStats(result.findings), limitCount: result.limits.length,
+		fullResult: file, guidance: "Read fullResult in full before acting. " + full.guidance };
 }
 
 async function listen(handle: (line: string, signal: AbortSignal) => Promise<unknown>, lifetime: AbortSignal) {
@@ -85,9 +99,15 @@ export function registerCli(pi: ExtensionAPI, run: Run) {
 	const client = fileURLToPath(new URL("./cli.mjs", import.meta.url));
 	if (process.platform === "win32" || /[\x00-\x1f\x7f]/.test(client)) return;
 	const lifetime = new AbortController();
+	const saved = new Set<string>();
 	let path: string | undefined, sequence = 0;
 	const builtinBash = () => pi.getAllTools().some(t => t.name === "bash" && t.sourceInfo.source === "builtin");
-	pi.on("session_shutdown", () => lifetime.abort());
+	pi.on("session_shutdown", () => {
+		for (const file of saved) {
+			try { unlinkSync(file); } catch { /* Already removed or inaccessible. */ }
+		}
+		lifetime.abort();
+	});
 	pi.on("before_agent_start", async ({ systemPromptOptions: options }, ctx) => {
 		if (!options.selectedTools.includes("bash") || !builtinBash()) return;
 		// Pi context getters track the current turn, model and thinking level across calls.
@@ -110,7 +130,8 @@ export function registerCli(pi: ExtensionAPI, run: Run) {
 					else if (tui) ctx.ui.setWidget(key, [line]);
 					else if (ctx.hasUI) ctx.ui.setStatus(key, line);
 				});
-				return { result: { ...result, guidance: guidance(result) } };
+				lifetime.signal.throwIfAborted();
+				return { result: reply(result, `${path}.${key}.json`, saved) };
 			} finally {
 				if (!lifetime.signal.aborted) {
 					if (tui) ctx.ui.setWidget(key, undefined);

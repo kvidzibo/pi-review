@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { EventEmitter, once } from "node:events";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
@@ -92,6 +92,30 @@ test("one private session command supports defaults, help and one-call overrides
 	shutdown();
 	await assert.rejects(invoke(), /session unavailable/);
 	assert.equal(existsSync(dirname(path)), false);
+});
+
+test("oversized UTF-8 results keep the verdict inline and every finding readable until shutdown", async t => {
+	const findings: Result["findings"] = Array.from({ length: 4 }, (_, i) => ({
+		id: `R1-F${i + 1}`, title: `Defect ${i}`, evidence: "界".repeat(5500), severity: "high", disposition: "blocking",
+	}));
+	const large: Result = { ...result, outcome: "changes_required", rereview: true, findings, limits: ["Cannot inspect dependency"], blocked: true };
+	assert.ok(JSON.stringify(large).length < 32 * 1024 && Buffer.byteLength(JSON.stringify(large)) > 50 * 1024);
+	const { prompt, shutdown } = bridge(t, async () => ({ result: large }));
+	const { invoke, path } = await command(prompt);
+	const { stdout } = await invoke();
+	assert.ok(Buffer.byteLength(stdout) < 1024);
+	const { fullResult, guidance, ...verdict } = JSON.parse(stdout);
+	assert.match(guidance, /Read fullResult in full before acting/);
+	assert.deepEqual(verdict, { base: "a", head: "b", status: "completed", outcome: "changes_required",
+		rereview: true, blocked: true, count: 4, advisoryCount: 0, limitCount: 1 });
+	assert.equal(dirname(fullResult), dirname(path));
+	assert.equal(statSync(fullResult).mode & 0o777, 0o600);
+	const full = readFileSync(fullResult, "utf8");
+	assert.ok(full.split("\n").every(line => Buffer.byteLength(line) < 50 * 1024));
+	assert.deepEqual(JSON.parse(full), { ...large, guidance: guidance.slice("Read fullResult in full before acting. ".length) });
+	assert.notEqual(JSON.parse((await invoke()).stdout).fullResult, fullResult);
+	shutdown();
+	assert.equal(existsSync(fullResult), false);
 });
 
 test("live progress is removed even when the CLI review throws", async t => {
