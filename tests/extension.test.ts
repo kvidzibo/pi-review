@@ -553,8 +553,9 @@ for (const only of [false, true]) test(`Pi sends only the session command and ru
 	const { cwd } = featureRepo(t);
 	const { model, requests, answers } = await mockProvider(t, cwd);
 	const settingsManager = SettingsManager.inMemory({ packages: [] });
+	const eventBus = createEventBus();
 	const resourceLoader = new DefaultResourceLoader({
-		cwd, agentDir: cwd, settingsManager, noExtensions: true,
+		cwd, agentDir: cwd, settingsManager, noExtensions: true, eventBus,
 		extensionFactories: only ? [extension, createCodemodeExtension({ mode: "only" })] : [extension],
 		noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true,
 	});
@@ -568,6 +569,15 @@ for (const only of [false, true]) test(`Pi sends only the session command and ru
 		await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
 		session.dispose();
 	});
+	const preview = () => {
+		const replies: string[] = [];
+		eventBus.emit("system-prompt:preview-v1", { selectedTools: session.getActiveToolNames(),
+			reply: ({ promptGuidelines }: { promptGuidelines: string[] }) => replies.push(...promptGuidelines) });
+		assert.equal(replies.length, 1);
+		return replies[0];
+	};
+	const startup = preview();
+	assert.match(startup, /<session-dir>\/cli/);
 	let command = "";
 	answers.push(() => {
 		const prompt = String(requests[0].messages[0].content);
@@ -591,6 +601,9 @@ for (const only of [false, true]) test(`Pi sends only the session command and ru
 	const renderer = session.extensionRunner.getEntryRenderer("pi-review")!;
 	const card = renderer(entry, { expanded: true, keyText: () => "" } as any, theme);
 	assert.match(card!.render(96).map(stripTerminalSequences).join("\n"), /fake\/test · thinking: high/);
+	assert.ok(prompt.includes(preview()));
+	await session.reload();
+	assert.equal(preview(), startup);
 });
 
 async function fallbackReview(t: TestContext, backupReasoning = false) {
