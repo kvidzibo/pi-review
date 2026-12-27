@@ -1,6 +1,7 @@
 import { StringEnum, type validateToolArguments, type AssistantMessage, type Tool, type ToolCall } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import { Value } from "typebox/value";
 import { modelName, sameModel } from "./models.ts";
 import { shortThrottle } from "./fallback.ts";
 import { runCode } from "./codemode.ts";
@@ -22,6 +23,14 @@ function repairsLocation(old: ToolCall["arguments"] | undefined, finding: Issue)
 	return typeof old?.line === "number" && old.file === undefined &&
 		old.disposition === finding.disposition && old.severity === finding.severity && old.title === finding.title && old.evidence === finding.evidence &&
 		(old.line === finding.line || (!finding.file && !finding.line));
+}
+
+// An explicit ID can also confirm a schema repair logged while this ID was pending.
+// Invalid fields may have changed, but not the valid identifying details.
+function confirmsEdit(old: ToolCall["arguments"] | undefined, finding: Issue) {
+	return old && (["disposition", "severity", "title", "evidence", "file", "line"] as const).every(field =>
+		old[field] === finding[field] || !Value.Check(issue.properties[field], old[field]) ||
+		(field === "file" && typeof old.file === "string" && invalidLocation({ file: old.file })));
 }
 
 const reads: Tool[] = [
@@ -120,7 +129,7 @@ export default async function worker(pi: ExtensionAPI) {
 	const { inspect, remaining } = inspection;
 	const { inspections, tools } = reviewTools(bash, dispositions);
 	const pending = new Map<number, ToolCall["arguments"] | undefined>();
-	const logged = new Set<string>();
+	const logged = new Map<string, number>(); // Next retry ID at first log.
 	const resolved = new Map<number, string>();
 	let nextRetry = 1, corrections = 0, turns = 0, sequence = 0;
 	let calls: ToolCall[] = [];
@@ -169,22 +178,23 @@ export default async function worker(pi: ExtensionAPI) {
 					if (invalidLocation(finding)) throw new Error("Use a repository-relative file with line, or omit both.");
 					const { disposition, severity, title, evidence, file, line } = finding;
 					const key = JSON.stringify([disposition, severity, title, evidence, file, line]);
-					const duplicate = logged.has(key);
+					const firstLog = logged.get(key);
 					let correction = retryId;
 					if (retryId !== undefined && resolved.get(retryId) !== key) {
 						if (!pending.has(retryId)) throw new Error("Unknown retryId.");
-						// A new submission can edit any field. A duplicate needs evidence it repairs this rejection.
-						if (duplicate && !repairsLocation(pending.get(retryId), finding)) {
+						const old = pending.get(retryId);
+						if (firstLog !== undefined && !repairsLocation(old, finding) &&
+							(firstLog <= retryId || !confirmsEdit(old, finding))) {
 							return result(`Already logged. Resubmit the rejected finding; retryId ${retryId} is still pending.`);
 						}
-					} else if (!duplicate) {
+					} else if (firstLog === undefined) {
 						const matches = [...pending].filter(([, old]) => repairsLocation(old, finding));
 						if (matches.length === 1) correction = matches[0][0];
 					}
-					if (!duplicate) {
+					if (firstLog === undefined) {
 						if (checkpoint) await request({ type: "finding", finding }, signal);
 						else send({ type: "finding", finding }); // An open pre-checkpoint parent never replies.
-						logged.add(key);
+						logged.set(key, nextRetry);
 					}
 					if (correction !== undefined) {
 						pending.delete(correction);

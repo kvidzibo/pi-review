@@ -2063,6 +2063,19 @@ test("corrections resolve only the matching rejection, even when an explicit ret
 	assert.deepEqual(result.findings.map(f => f.line), [3, 2, 1]);
 });
 
+test("a title correction logged without an ID can be confirmed after finish reports the pending retry", async t => {
+	const { answers, run, requests, diff, finish } = await fallbackReview(t);
+	const issue = { disposition: "blocking", severity: "medium", title: "Missing guard", evidence: "Unprotected write" };
+	const log = (args: object) => call("log_an_issue", { ...issue, ...args });
+	const unrelated = { title: "Other issue", evidence: "Different trigger" };
+	answers.push([...diff, log({ title: "x".repeat(181) })], [log(unrelated), log({})],
+		[log({ ...unrelated, retryId: 1 })], finish, [log({ retryId: 1 })], finish);
+	const result = (await run()).details;
+	assert.equal(result.status, "completed", result.summary);
+	assert.match(JSON.stringify(requests[4].messages.at(-1)), /pending retryId before finishing: 1/);
+	assert.deepEqual(result.findings, [{ ...issue, ...unrelated, id: "R1-F1" }, { ...issue, id: "R1-F2" }]);
+});
+
 test("explicit retries disambiguate identical missing-file rejections without logging twice", async t => {
 	const { answers, run, diff, finish } = await fallbackReview(t);
 	const issue = { disposition: "blocking", severity: "medium", title: "Guard", evidence: "Missing", line: 1 };
