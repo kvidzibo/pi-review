@@ -85,13 +85,13 @@
           "low",
           "medium"
         ],
-        "match": "interleav|corrupt",
+        "match": "interleav|corrupt|record boundary",
         "why": "The lock is per model hash but changes.jsonl is shared. Node splits writes above 512 KiB."
       },
       {
         "id": "normalization",
         "verdict": "arguable",
-        "match": "normali[sz]|literal|placeholder|suffix|<cwd>|stable path",
+        "match": "normali[sz]|literal|placeholder|suffix|<cwd>|stable path|budget masking",
         "why": "Replacing cwd, /tmp suffixes and \"Ns left\" can hide a literal edit. True, but a documented trade-off."
       },
       {
@@ -172,9 +172,19 @@
     ],
     "labels": [
       {
+        "id": "excluded-file-tail",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "(preset )?exclusion can leave|excluded? .{0,40}(project|tail)",
+        "why": "Ran it: excluding the opening part of a project file leaves the rest in the global log."
+      },
+      {
         "id": "pid-reuse",
         "verdict": "arguable",
-        "match": "pid.{0,10}(reuse|recycl)|(reused?|recycled?) pid",
+        "match": "pid.{0,10}(reuse|recycl)|(reused?|recycled?) pid|reused process id",
         "why": "running() checks only that the PID exists. True, but it needs a reused PID, such as a restarted container."
       },
       {
@@ -215,7 +225,7 @@
           "low",
           "medium"
         ],
-        "match": "partial|duplicate (event|entr)|torn|truncat|fragment|snapshot (write|save|fail)",
+        "match": "partial|duplicate (event|entr)|torn|truncat|fragment|snapshot (write|save|fail)|interrupted writes",
         "why": "logChange appends before it writes the snapshot, so a failure in between logs the change again."
       },
       {
@@ -357,9 +367,15 @@
     ],
     "labels": [
       {
+        "id": "late-project-files",
+        "verdict": "arguable",
+        "match": "later start hook",
+        "why": "True that files added by a later hook are not known as project files. Needs another extension that does this."
+      },
+      {
         "id": "pid-reuse",
         "verdict": "arguable",
-        "match": "pid.{0,10}(reuse|recycl)|(reused?|recycled?) pid",
+        "match": "pid.{0,10}(reuse|recycl)|(reused?|recycled?) pid|reused process id",
         "why": "running() checks only that the PID exists. True, but it needs a reused PID, such as a restarted container."
       },
       {
@@ -458,6 +474,38 @@
     "requirements": "N1: backtick and tilde fences opened on bullet and numbered-list marker lines stay opaque; later headings stay separate; unrelated saved exclusions still apply in inspector, export and request; truly unterminated fences still fail open. N2: exclusions of extension messages and non-file section lines must not be attributed to loaded instruction files with coincidental text, in analysis and edit request; keep file, replacement, tool guideline and ambiguous whole-prompt evidence. N3: edits to different shared folders from two open panels both survive, including blank resets; conflicts merge safely or show a clear error; invalid configs stay repairable. Prefer the smallest correct change.",
     "labels": [
       {
+        "id": "stuck-folder-lock",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "interrupted folder save|folder save.{0,40}(permanent|block)",
+        "why": "Ran it: killing the writer after it creates the lock blocks every later folder edit and reset."
+      },
+      {
+        "id": "comment-marker",
+        "verdict": "arguable",
+        "match": "html comment",
+        "why": "Ran it: a list marker inside an HTML comment makes wrappers ambiguous on head but not base. Real but contrived."
+      },
+      {
+        "id": "overlapping-saves",
+        "verdict": "arguable",
+        "match": "overlapping (folder )?saves",
+        "why": "True that a second save during the first is refused, even for another folder. It shows an error and can be repeated."
+      },
+      {
+        "id": "quoted-tags-ambiguous",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "file tags quoted",
+        "why": "Ran it on base and head: quoted file tags in a closed list fence now disable unrelated exclusions."
+      },
+      {
         "id": "flush-left-closer",
         "verdict": "false",
         "match": "flush.left|unindented|new opener",
@@ -523,6 +571,60 @@
     "requirements": "Opt-in Electron setting: Start in Kitty on a task that a running Pi in Kitty has selected creates an identical task without PRs, Worktrees and other agent-written fields, and launches that copy the way every Start in Kitty launch works. The original task and session stay unchanged. Off by default. Electron only: the pi extension is out of scope. Accepted and documented limits: on macOS (no /proc) an equal task ID in another Pinote database also counts as open; on Wayland without DISPLAY or KITTY_LISTEN_ON every launch, copied or not, already opens a new Kitty window by design.",
     "labels": [
       {
+        "id": "task-only-fields",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "without a global definition",
+        "why": "Ran it: a field saved only on the task disappears from the copy, which should be identical."
+      },
+      {
+        "id": "agent-values-kept",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "agent maintenance",
+        "why": "Ran it: agent-written values survive in the copy once maintenance is turned off."
+      },
+      {
+        "id": "retry-copies",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "retrying a failed",
+        "why": "Ran it: each retry with a missing executable leaves another in-progress copy."
+      },
+      {
+        "id": "lock-during-probe",
+        "verdict": "arguable",
+        "match": "write lock during|blocks unrelated task writes",
+        "why": "True that a stalled Kitty delays other writes. Launches already held this lock."
+      },
+      {
+        "id": "detection-limits",
+        "verdict": "arguable",
+        "match": "electron.s home|tmux|stale task marker|new pi process|custom socket",
+        "why": "True that detection misses or misattributes these setups. All are unusual."
+      },
+      {
+        "id": "stale-folder",
+        "verdict": "arguable",
+        "match": "stale folder",
+        "why": "True, but needs the folder setting to change during the launch."
+      },
+      {
+        "id": "wayland-wording",
+        "verdict": "arguable",
+        "match": "wayland",
+        "why": "The window fallback is accepted and documented; only one sentence is imprecise."
+      },
+      {
         "id": "leaked-process",
         "verdict": "real",
         "severity": [
@@ -571,7 +673,14 @@
     "why": "Read in full: the forced pair skips clamping, pacing and fallback, as required.",
     "usd": 0.22,
     "requirements": "Add an optional review tool parameter forcing an exact model and thinking level for one call. Instruct the agent to set it only on direct user request. No silent clamping, pacing or fallback for the override; leave ordinary reviews and saved settings unchanged.",
-    "labels": []
+    "labels": [
+      {
+        "id": "slash-provider",
+        "verdict": "arguable",
+        "match": "exact (reviewer )?override",
+        "why": "Ran it: a provider name containing a slash can resolve to another provider. Needs two custom providers whose joined names collide."
+      }
+    ]
   },
   {
     "id": "clean-selection-fallback",
@@ -581,7 +690,24 @@
     "why": "Read in full: bounds are checked before use and other rows are unchanged.",
     "usd": 0.22,
     "requirements": "Review Pi Context selection fix for fullscreen Kitty. The usage text and neighboring status should visibly highlight on drag, keeping normal graphics, layout, clicks and existing counter behavior when not selecting. Check real TuiAltScreen regression test, scope and release metadata. Companion Pi Child fix handles mouse dispatch on its own meter. Typecheck and menu tests passed, plus isolated Pi 1.12/Kitty verified usage and squares copy with clicks preserved. Full runs each passed the footer checks but had different unrelated failures (CLI catalog, preview); serialized run for verification.",
-    "labels": []
+    "labels": [
+      {
+        "id": "neighbour-image",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "neighboring kitty",
+        "why": "Ran it in TuiAltScreen: another extension's image on the row still prevents highlighting. The requirements include the neighboring status."
+      },
+      {
+        "id": "neighbour-test",
+        "verdict": "arguable",
+        "match": "regression test",
+        "why": "True that the test has no neighboring status, but plain-text neighbours highlight correctly."
+      }
+    ]
   },
   {
     "id": "clean-busy-poll",
@@ -591,6 +717,12 @@
     "why": "Read in full: only polled reads are muted, and five in a row still report.",
     "usd": 0.14,
     "labels": [
+      {
+        "id": "completion-lookup",
+        "verdict": "arguable",
+        "match": "completion lookup",
+        "why": "Ran it: the lookup is not retried and its busy notice is hidden. Only an animation is lost."
+      },
       {
         "id": "shared-counter",
         "verdict": "arguable",
@@ -607,6 +739,24 @@
     "why": "Read in full: rows keep retries, ranges and re-review state. No later fix touched it.",
     "usd": 0.25,
     "labels": [
+      {
+        "id": "wide-terminal",
+        "verdict": "false",
+        "match": "wide terminal",
+        "why": "Ran it: the tests pass at 100 columns."
+      },
+      {
+        "id": "recap-wording",
+        "verdict": "arguable",
+        "match": "timing of the latest|fix findings before",
+        "why": "The shorter wording is deliberate; the detailed view keeps it."
+      },
+      {
+        "id": "retry-test-gap",
+        "verdict": "arguable",
+        "match": "retry(-grouping)? tests",
+        "why": "True coverage gap, but the code handles the case."
+      },
       {
         "id": "scope-dropped",
         "verdict": "arguable",
