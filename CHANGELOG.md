@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep the pinned diff size on finished review cards. Previously it disappeared when the review ended.
+
 - Review all text files in a folder with `/review file DIR`, `--file` or `files`. Git-ignored files inside are left out unless the folder itself is ignored. Adding a file doesn't restart the folder's rounds.
 
 - Review reports, plans and other text files with `/review file PATH`, `--file` or `files`. The reviewer checks claims, assumptions and reasoning against the repository at HEAD. No commit is needed, and code review rounds are unaffected.

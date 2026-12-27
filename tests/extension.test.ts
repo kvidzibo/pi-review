@@ -656,8 +656,9 @@ for (const only of [false, true]) test(`Pi sends only the session command and ru
 	const entry = sessionManager.getBranch().find(e => e.type === "custom" && e.customType === "pi-review");
 	assert.ok(entry?.type === "custom");
 	const renderer = session.extensionRunner.getEntryRenderer("pi-review")!;
-	const card = renderer(entry, { expanded: true, keyText: () => "" } as any, theme);
-	assert.match(card!.render(96).map(stripTerminalSequences).join("\n"), /fake\/test · thinking: high/);
+	const card = renderer({ ...entry, data: { ...entry.data as object, diffSize: { files: 1, added: 1, removed: 0 } } },
+		{ expanded: true, keyText: () => "" } as any, theme);
+	assert.match(card!.render(96).map(stripTerminalSequences).join("\n"), /fake\/test · thinking: high · Diff: 1 file \+1 −0/);
 	assert.ok(prompt.includes(preview()[0]));
 	await session.reload();
 	assert.deepEqual(preview(), [startup]);
@@ -1198,7 +1199,7 @@ test("quota fallback starts fresh against the same commits, records both session
 		const view = reviewCard(details, theme, cardOptions)
 			.render(85).map(stripTerminalSequences).join("\n");
 		assert.match(view, /Round 1.*two\/team\/backup · thinking: off.*Fallback from one\/main: quota exhausted/s);
-		assert.equal(view.includes("Diff: 1 file +1 −0"), details.status === "running");
+		assert.match(view, /Diff: 1 file \+1 −0/);
 	}
 	answers.push(diff, finish);
 	await command.handler("", ctx);
@@ -1983,8 +1984,10 @@ test("worktree rounds count attempts across tasks and bases independently of rev
 	assert.equal(result.report, "");
 	assert.match(result.summary, /Could not write review report:.*(EISDIR|ENOTDIR|EPERM).*Checked code/s);
 	assert.deepEqual(result.findings, [{ disposition: "blocking", id: "R8-F1", severity: "high", title: "Lost change", evidence: "Stale write" }]);
-	assert.deepEqual(failure.details, { ...result, round: 8, thinking: failure.details.thinking });
-	assert.deepEqual(entries.at(-1), failure.details);
+	const { diffSize, ...details } = failure.details;
+	assert.deepEqual(diffSize, { files: 1, added: 1, removed: 1 });
+	assert.deepEqual(details, { ...result, round: 8, thinking: details.thinking });
+	assert.deepEqual(entries.at(-1), details);
 	const saved = history(dir).at(-1)!;
 	assert.equal(saved.reportFailed, true);
 	const { report: _, ...fields } = result;
@@ -2414,8 +2417,10 @@ test("agent review runs a separate Pi CLI with an isolated transcript and reject
 	assert.match(view(updates[2].details!), /Running .*s · 1 tool call · 0 findings/);
 	assert.match(view(updates[5].details!), /Running .*s · 3 tool calls · 1 blocking /);
 	assert.match(view(updates[5].details!), /Diff: 1 file \+1 −0/);
-	assert.doesNotMatch(view(res.details), /tool call|Diff:/);
-	assert.ok(!("diffSize" in res.details));
+	assert.doesNotMatch(view(res.details), /tool call/);
+	assert.match(view(res.details), /Diff: 1 file \+1 −0/);
+	assert.deepEqual(res.details.diffSize, { files: 1, added: 1, removed: 0 });
+	assert.ok(!("diffSize" in res.result));
 	assert.match(view(res.details), /fake\/test · thinking: high/);
 	t.mock.timers.tick(2000);
 	assert.equal(updates.length, 7);
