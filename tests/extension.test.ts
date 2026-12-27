@@ -178,17 +178,17 @@ test("one recap per worktree keeps the latest verdict separate from earlier gaps
 			assert.match(text, /Reviewed head1.*Missing Codemode.*Round 2 \(retry\) · Incomplete.*Reviewed head1.*Missing pi-tui.*Cycle 2 · vs base2\s+Round 3 · ✓ Clean.*Reviewed head2/s);
 			assert.match(text, /Cycle 3 · vs base3\s+Round 4 · ✓ Clean.*0 findings.*base3…head3.*Reviewed head3.*Earlier coverage gaps · resolution unconfirmed/s);
 		} else {
-			assert.match(text, /\[review summary\] ✓ Clean · head3.*4 reviews · 8m 7s · 0 findings on latest.*Reviewed head3/s);
-			assert.match(text, /Rounds 1–2 +base1…head1 +Incomplete.*Round 3 +base2…head2 +✓ Clean.*Round 4 +base3…head3 +✓ Clean/s);
+			assert.match(text, /\[review summary\] ✓ Clean +4 reviews · 8m 7s.*Reviewed head3/s);
+			assert.match(text, /Rounds 1–2 +base1…head1 +Incomplete +↻ Re-review required\s+Round 3 +base2…head2 +✓ Clean +Re-review not required\s+Round 4 +base3…head3 +✓ Clean +Re-review not required/);
 			assert.match(text, /Earlier coverage gaps · resolution unconfirmed.*Missing Codemode.*Missing pi-tui/s);
 			assert.equal(text.match(/Missing Codemode/g)?.length, 1);
 		}
-		assert.doesNotMatch(text, /Re-review required|comment\.md/);
+		assert.doesNotMatch(text, /comment\.md/);
 	}
 	// Attempt 2 was a manual review and isn't part of this task.
 	const skipped = { ...groups[0], rounds: [first, { ...retry, r: { ...retry.r, round: 3 } }] };
 	const timeline = stripTerminalSequences(taskSummary([skipped, groups[3]], "compact", theme));
-	assert.match(timeline, /Round 1: Incomplete.*Round 3 \(retry\): Incomplete/s);
+	assert.match(timeline, /Round 1 .*Incomplete.*Round 3 \(retry\) .*Incomplete/s);
 	assert.doesNotMatch(timeline, /Rounds 1–3|Round 2/);
 	const short = stripTerminalSequences(taskSummary(groups, "detailed", theme, 26));
 	assert.match(short, /4 reviews · 8m 7s.*✓ Clean +base3…head3 · Round 4 · full · 0 findings.*Earlier coverage gaps.*Missing Codemode.*\/review recap/s);
@@ -215,7 +215,7 @@ test("one recap per worktree keeps the latest verdict separate from earlier gaps
 	for (const mode of ["compact", "issues", "detailed"] as const) {
 		const repeated = stripTerminalSequences(taskSummary([{ cwd, target: "main", rounds: [first, blocked] }], mode, theme));
 		if (mode === "detailed") assert.match(repeated, /Round 2 \(retry\) · Incomplete.*Coverage limit\s+Missing Codemode.*Next +Blocked/s);
-		else assert.match(repeated, /Limit: Missing Codemode.*Blocked/s);
+		else assert.match(repeated, /Blocked.*Limit: Missing Codemode/s);
 		assert.match(repeated.replace(/\s+/g, " "), /Blocked · resolve before retrying · No re-review requested/);
 		assert.doesNotMatch(repeated, /Earlier limit|resolution unconfirmed|Re-review not required/);
 		assert.equal(repeated.match(/Missing Codemode/g)?.length, mode === "detailed" ? 2 : 1);
@@ -239,7 +239,23 @@ test("summaries distinguish required fixes from a required re-review", () => {
 		const text = stripTerminalSequences(summary);
 		assert.match(text, /Changes required/);
 		assert.equal(text.match(/Re-review not required/g)?.length, 1);
-		assert.doesNotMatch(text, /Re-review after fixes|Re-review required/);
+		assert.doesNotMatch(text, /Re-review after fixes/);
+	}
+	// Each round keeps its own answer, including a review run when none was required.
+	const third = { r: { ...r, round: 3, rereview: true }, durationMs: 100 };
+	const every = [{ ...groups[0], rounds: [...rounds, third] }];
+	assert.match(stripTerminalSequences(taskSummary(every, "compact", theme)),
+		/Round 1  1 blocking  ↻ Re-review required +\n +Round 2  1 blocking    Re-review not required +\n +Round 3  1 blocking  ↻ Re-review required/);
+	assert.match(stripTerminalSequences(taskSummary(every, "detailed", theme)),
+		/Round 1 ·.*↻ Re-review required.*Round 2 ·.*Re-review not required.*Round 3 ·.*Next +↻ Re-review after fixes/s);
+	const columns = Object.getOwnPropertyDescriptor(process.stdout, "columns");
+	try {
+		Object.defineProperty(process.stdout, "columns", { value: 34, configurable: true });
+		const narrow = stripTerminalSequences(taskSummary(every, "compact", theme));
+		assert.match(narrow, /Round 1  1 blocking +\n +↻ Re-review required +\n +Round 2  1 blocking +\n +Re-review not required/);
+	} finally {
+		if (columns) Object.defineProperty(process.stdout, "columns", columns);
+		else delete (process.stdout as { columns?: number }).columns;
 	}
 });
 
@@ -262,7 +278,7 @@ test("detailed recap gives each round its own verdict and evidence in chronologi
 	assert.doesNotMatch(overview, /Evidence 1|R1-F5/);
 	const text = render(latest);
 	assert.match(text, /\[review summary\]\s+2 reviews · 2m 22s\s+\/tmp\/tree vs main\s+Round 1 · Changes required +─+ +5 blocking/);
-	assert.match(text, /base…first · full · test\/model · 1m 25s\s+First pass.*R1-F5.*code.ts:5\s+Evidence 5\s+Round 2 · Changes required +─+ +1 blocking/s);
+	assert.match(text, /base…first · full · test\/model · 1m 25s\s+↻ Re-review required\s+First pass.*R1-F5.*code.ts:5\s+Evidence 5\s+Round 2 · Changes required +─+ +1 blocking/s);
 	assert.match(text, /base…second · full · test\/model · 57s\s+Checked fixes.*R2-F1.*Evidence 1\s+Next +↻ Re-review after fixes/s);
 	assert.equal(text.match(/Next/g)?.length, 1);
 	assert.doesNotMatch(text, /Cycle|Not reported again|comment\.md/);
@@ -1969,7 +1985,7 @@ test("worktree rounds count attempts across tasks and bases independently of rev
 	assert.match(status, / Clean 10 runs /);
 	const notices: string[] = [];
 	await events.agent_settled({}, { ...ctx, ui: { ...ctx.ui, notify: (s: string) => notices.push(stripTerminalSequences(s)) } });
-	assert.match(notices[0], /Round 8: × Failed → Round 9 \(retry\): ✓ Clean/);
+	assert.match(notices[0], /Round 8 +× Failed +↻ Re-review required\s+Round 9 \(retry\) +✓ Clean +Re-review not required/);
 });
 
 test("only current task review results reach the terminal once at settlement", async t => {
@@ -2013,7 +2029,7 @@ test("only current task review results reach the terminal once at settlement", a
 	await settle();
 	await settle();
 	assert.equal(notices.length, 1);
-	assert.match(notices[0], /\[review summary\] ✓ Clean.*Checked again.*Round 1: 1 blocking → Round 2: ✓ Clean/s);
+	assert.match(notices[0], /\[review summary\] ✓ Clean.*Round 1 +1 blocking .*Round 2 +✓ Clean .*Checked again/s);
 	assert.doesNotMatch(notices[0], /Not reported again|R1-F1|Expiry check|No timeout/);
 
 	mode("detailed");
@@ -2038,7 +2054,7 @@ test("only current task review results reach the terminal once at settlement", a
 	git("checkout", "-qb", "other");
 	await run(finish("New cycle"));
 	await settle();
-	assert.match(notices[2], /✓ Clean.*New cycle.*1 blocking.*Old cycle.*R6-F1.*Expiry check/s);
+	assert.match(notices[2], /✓ Clean.*1 blocking.*New cycle.*Old cycle.*R6-F1.*Expiry check/s);
 	assert.doesNotMatch(notices[2], /Not reported again/);
 	await run(finish("Clean"));
 	await settle();
@@ -2065,7 +2081,7 @@ test("only current task review results reach the terminal once at settlement", a
 	mode("issues");
 	await run(finish("Partial", ["Missing file"]));
 	await settle();
-	assert.match(notices[4], /Incomplete.*Limit: Missing file.*Blocked · resolve before retrying/s);
+	assert.match(notices[4], /Incomplete.*Blocked · resolve before retrying.*Limit: Missing file/s);
 	await run();
 	await settle();
 	assert.match(notices[5], /Failed.*Review failed/s);
@@ -2079,7 +2095,7 @@ test("only current task review results reach the terminal once at settlement", a
 	await run(finish("No defects", ["Missing dependency sources"]));
 	await run(finish("Checked the API contract"));
 	await settle();
-	assert.match(notices[7], /Round 15: Incomplete → Round 16 \(retry\): ✓ Clean · Re-review not required\s+Earlier limit \(Round 15\): Missing dependency sources/);
+	assert.match(notices[7], /Round 15 +Incomplete\s+Blocked · resolve before retrying · No re-review requested\s+Round 16 \(retry\) +✓ Clean\s+Re-review not required.*Earlier limit \(Round 15\): Missing dependency sources/s);
 
 	writeFileSync(join(cwd, "review.json"), JSON.stringify({ fullRounds: 1, taskSummary: "issues" }));
 	writeFileSync(join(cwd, "icon"), Buffer.from([0, 1, 2, 255]));

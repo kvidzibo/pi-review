@@ -135,8 +135,8 @@ When a multi-round recap would overflow the terminal, Pi shows a shorter overvie
 
 Choose **After-task recap** in `/pi-review` or set `taskSummary` in `review.json`:
 
-- `compact` (default): latest summary, up to three finding titles, review history and up to three distinct earlier unconfirmed limits. Across cycles, the history shows pinned ranges and groups identical retries.
-- `detailed`: every round and retry in chronological order, each with its own verdict, finding count, commit range, scope, model, duration, full summary, coverage limits and all findings with evidence. If a new cycle starts, the recap shows each cycle’s target without restarting the displayed round number. Only the latest review sets the next step.
+- `compact` (default): latest summary, up to three finding titles, one row per round showing its result and whether it required re-review, and up to three distinct earlier unconfirmed limits. Across cycles, the rows show pinned ranges and group identical retries.
+- `detailed`: every round and retry in chronological order, each with its own verdict, re-review requirement, finding count, commit range, scope, model, duration, full summary, coverage limits and all findings with evidence. If a new cycle starts, the recap shows each cycle’s target without restarting the displayed round number. Only the latest review sets the next step.
 - `issues`: compact summary for worktrees with unconfirmed gaps or any cycle ending with findings (including advisories), coverage limits, failure or cancellation.
 - `off`: no automatic summary. Inline cards and the saved **Review summary** remain available.
 
