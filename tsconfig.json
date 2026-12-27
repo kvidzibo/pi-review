@@ -3,5 +3,5 @@
     "module": "NodeNext", "target": "ES2023", "strict": true,
     "allowImportingTsExtensions": true, "noEmit": true, "skipLibCheck": true
   },
-  "include": ["src", "tests"]
+  "include": ["src", "tests", "eval"]
 }
