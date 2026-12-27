@@ -2309,6 +2309,10 @@ test("review limits stop provider requests even before the parent receives the f
 		assert.equal(requests.splice(0).length, count);
 		assert.equal(accounted.splice(0).length, count);
 	}
+	// Text stops and rejected calls share one budget.
+	answers.push(...Array(5).fill(unknown), []);
+	assert.match((await run()).details.summary, /correction limit/);
+	assert.equal(requests.splice(0).length, 6);
 	answers.push(...Array(5).fill(finish), diff, finish);
 	assert.equal((await run()).details.outcome, "clean");
 });
