@@ -118,11 +118,11 @@ function legacyModel(name: string, provider?: string) {
 export default async function worker(pi: ExtensionAPI) {
 	if (!process.send || !process.env.PI_REVIEW_WORKER) throw new Error("Expected review worker.");
 	process.once("disconnect", () => process.exit(1));
-	const { base, head, model: requested, thinking, bash, provider, requireProvider = !!provider, dispositions = false, checkpoint = false } = JSON.parse(process.env.PI_REVIEW_WORKER);
+	const { base, head, files = false, model: requested, thinking, bash, provider, requireProvider = !!provider, dispositions = false, checkpoint = false } = JSON.parse(process.env.PI_REVIEW_WORKER);
 	const model = typeof requested === "string" ? legacyModel(requested, provider) : requested;
 	if (!model) return send({ type: "failure", error: "Inconsistent review worker model. Check the reviewer and reload Pi." });
 	const cwd = process.cwd();
-	const inspection = await gitInspector(cwd, base, head).catch(error => {
+	const inspection = await gitInspector(cwd, base, head, files).catch(error => {
 		send({ type: "failure", error: error.message });
 	});
 	if (!inspection) return;

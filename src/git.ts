@@ -9,11 +9,16 @@ export const inspectionLimit = 16000;
 const env: NodeJS.ProcessEnv = { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_OPTIONAL_LOCKS: "0" };
 for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX"]) delete env[key];
 
-export async function git(cwd: string, args: string[], allowOne = false, signal?: AbortSignal) {
+export async function git(cwd: string, args: string[], allowOne = false, signal?: AbortSignal,
+	extra: { env?: Record<string, string>; input?: Buffer; complete?: boolean } = {}) {
 	signal?.throwIfAborted();
 	try {
-		const { stdout } = await exec("git", [...gitOptions, ...args],
-			{ cwd, env, signal, timeout: 15000, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" });
+		const pending = exec("git", [...gitOptions, ...args],
+			{ cwd, env: { ...env, ...extra.env }, signal, timeout: 15000, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" });
+		if (extra.input) pending.child.stdin!.on("error", () => {}).end(extra.input); // Git's exit reports the failure.
+		const { stdout, stderr } = await pending;
+		// Listing files skips unreadable directories and ignore rules but still exits 0.
+		if (extra.complete && /^warning: (could not open directory|unable to access)/m.test(stderr)) throw new Error(stderr.trim());
 		return stdout;
 	} catch (error) {
 		if (allowOne && (error as { code?: number }).code === 1) return "";
@@ -110,7 +115,8 @@ function scope(path = ".") {
 }
 
 // Only the host supplies revisions and flags. Paths stay literal even when they look like options or pathspecs.
-export async function gitInspector(cwd: string, base: string, head: string) {
+// Named files must be read in full, even when large, SVG or marked -diff.
+export async function gitInspector(cwd: string, base: string, head: string, whole = false) {
 	const remaining = await changes(cwd, base, head);
 	const nextPage = new Map<string, { page: number; prefix: string }>();
 	async function inspect(query: {
@@ -126,9 +132,9 @@ export async function gitInspector(cwd: string, base: string, head: string) {
 				const context = query.context ?? 3;
 				const format = diff ? ["--patch", `--unified=${context}`] : ["--name-status"];
 				const page = query.page ?? 1;
-				const args = [...diffArgs(head), ...format, base, head, "--", ...filter];
+				const args = [...diffArgs(head), ...(whole ? ["--text"] : []), ...format, base, head, "--", ...filter];
 				const chunks = gitChunks(cwd, args);
-				const { text, more, prefix } = await gitPage(diff ? compactDiff(chunks) : chunks, page);
+				const { text, more, prefix } = await gitPage(diff && !whole ? compactDiff(chunks) : chunks, page);
 				if (diff) {
 					const key = JSON.stringify([path, context]);
 					const next = nextPage.get(key);
