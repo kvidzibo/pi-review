@@ -43,7 +43,7 @@ You don't need to commit the files. Ignored and untracked files work, as do file
 
 A folder includes the text files in it and its subfolders:
 
-- Git-ignored files inside are left out, so `node_modules` or `.env` aren't sent if ignored. If the folder itself is ignored, everything in it is included. `.gitignore` files also apply in folders outside a repository.
+- Git-ignored files inside are left out, so `node_modules` or `.env` aren't sent if ignored. If the folder itself is ignored, everything in it is included. `.gitignore` files also apply in folders outside a repository. A nested repository named directly follows its own rules.
 - The summary lists files skipped because they are empty, symlinks or not UTF-8 text.
 - A folder over the limits stops the review with an error. It is never reviewed in part.
 

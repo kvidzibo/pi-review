@@ -1,5 +1,5 @@
 import { createReadStream, existsSync, mkdtempSync, rmSync } from "node:fs";
-import { lstat, realpath, stat } from "node:fs/promises";
+import { lstat, readdir, realpath, stat } from "node:fs/promises";
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { git } from "./git.ts";
 
@@ -8,7 +8,7 @@ const maxBytes = 256 * 1024;
 const maxFiles = 20;
 const oversized = `Review files exceed ${maxBytes / 1024} KiB in total.`;
 
-async function readDocument(path: string): Promise<Buffer | "not UTF-8 text" | "empty"> {
+async function readDocument(path: string, signal: AbortSignal): Promise<Buffer | "not UTF-8 text" | "empty"> {
 	const decoder = new TextDecoder("utf-8", { fatal: true });
 	const chunks: Buffer[] = [];
 	let size = 0, blank = true;
@@ -18,7 +18,7 @@ async function readDocument(path: string): Promise<Buffer | "not UTF-8 text" | "
 		blank &&= !text.trim();
 	};
 	try {
-		for await (const chunk of createReadStream(path)) {
+		for await (const chunk of createReadStream(path, { signal })) {
 			inspect(decoder.decode(chunk, { stream: true }));
 			if ((size += chunk.length) <= maxBytes) chunks.push(chunk);
 		}
@@ -47,11 +47,11 @@ async function* listFolder(dir: string, scratch: string, signal: AbortSignal, ig
 	} else {
 		const top = root.replace(/\n$/, ""), path = relative(top, dir);
 		// Without --no-index, a tracked file inside would hide the folder's own rule. A leading ./ keeps the name literal.
-		ignored ||= !!path && !!await git(top, ["check-ignore", "--no-index", "--", "./" + path], true, signal);
+		ignored ||= !!path && !!await git(top, ["check-ignore", "--no-index", "--", "./" + path], true, signal, { env, complete: true });
 	}
 	const list = await git(dir, ["ls-files", "-z", "--cached", "--others", ...(ignored ? [] : ["--exclude-standard"])], false, signal, { env, complete: true });
 	for (const name of new Set(list.split("\0").filter(Boolean))) {
-		if (name.includes("\ufffd")) throw new Error(`File name is not UTF-8: ${resolve(dir, name)}`);
+		if (name.includes("\ufffd")) throw new Error(`Unsupported characters in file name: ${resolve(dir, name)}`);
 		const path = resolve(dir, name);
 		const info = await lstat(path).catch(error => {
 			if (!["ENOENT", "ENOTDIR"].includes(error.code)) throw error;
@@ -61,6 +61,7 @@ async function* listFolder(dir: string, scratch: string, signal: AbortSignal, ig
 		if (info.isSymbolicLink() || await realpath(path) !== path) yield { path, skip: "symlink" };
 		else if (info.isFile()) yield { path };
 		else if (path !== dir && existsSync(join(path, ".git"))) yield* listFolder(path, scratch, signal, ignored); // Nested repository.
+		else if ((await readdir(path)).length) throw new Error(`Submodule has files but is not a repository: ${path}`);
 		else yield { path, skip: "submodule not checked out" };
 	}
 }
@@ -101,7 +102,7 @@ export async function snapshotFiles(cwd: string, dir: string, from: string, file
 				let found = false;
 				for await (const entry of listFolder(path, join(temp, "empty.git"), signal)) {
 					signal.throwIfAborted();
-					const content = entry.skip ?? await readDocument(entry.path);
+					const content = entry.skip ?? await readDocument(entry.path, signal);
 					if (typeof content === "string") {
 						skipped.add(`${name === "./" ? "" : name}${relative(path, entry.path).split(sep).join("/")} (${content})`);
 						continue;
@@ -113,7 +114,7 @@ export async function snapshotFiles(cwd: string, dir: string, from: string, file
 				continue;
 			}
 			if (!info.isFile()) throw new Error(`Not a regular file or folder: ${path}`);
-			const content = await readDocument(path);
+			const content = await readDocument(path, signal);
 			if (content === "empty") throw new Error(`Empty file: ${path}`);
 			if (typeof content === "string") throw new Error(`Not a UTF-8 text file: ${path}`);
 			await add(name, content);

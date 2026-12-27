@@ -185,6 +185,22 @@ test("folders include their text files, honor ignore rules and list what they sk
 	}
 });
 
+test("submodules without a checkout are skipped only when empty, and scans can be cancelled", async t => {
+	const { run, cwd, git, head } = await fixture(t);
+	mkdirSync(join(cwd, "docs", "vendor"), { recursive: true });
+	writeFileSync(join(cwd, "docs", "report.md"), "report\n");
+	git("update-index", "--add", "--cacheinfo", `160000,${head},docs/vendor`);
+	assert.match((await run(async () => done, { files: ["docs"] })).summary, /Skipped: docs\/vendor \(submodule not checked out\)/);
+	writeFileSync(join(cwd, "docs", "vendor", "a.md"), "copied\n");
+	for (const folder of ["docs", "docs/vendor"]) await assert.rejects(run(async () => done, { files: [folder] }), /not a repository/);
+
+	writeFileSync(join(cwd, "log"), "x".repeat(64 * 1024 * 1024));
+	const controller = new AbortController();
+	const decode = t.mock.method(TextDecoder.prototype, "decode", () => { controller.abort(); return "x"; });
+	await assert.rejects(run(async () => done, { files: ["log"] }, controller.signal), { name: "AbortError" });
+	assert.ok(decode.mock.callCount() < 10);
+});
+
 test("a folder keeps its rounds when its files change", async t => {
 	const { run, cwd, git, change } = await fixture(t, 1);
 	mkdirSync(join(cwd, "audit"));
