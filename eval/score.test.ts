@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import type { Issue } from "../src/schema.ts";
 import { matching, score, scoreAttempt, table, type Attempt, type Case, type Label } from "./score.ts";
 
 const labels: Label[] = [
@@ -21,11 +23,11 @@ test("counts each real defect once and separates false, arguable and unlabelled 
 });
 
 test("prefers labels named in the title over ones mentioned in the evidence", () => {
-	const ids = (title: string, evidence: string) => matching({ title, evidence }, labels).map(label => label.id);
-	assert.deepEqual(ids("A leak", "while holding the lock"), ["leak"]);
-	assert.deepEqual(ids("Lock leak", ""), ["lock", "leak"]);
-	assert.deepEqual(ids("Bad state", "leak after lock"), ["lock"]);
-	assert.deepEqual(ids("Bad state", ""), []);
+	const ids = (title: string, evidence: string) => matching({ title, evidence }, labels)?.id;
+	assert.equal(ids("A leak", "while holding the lock"), "leak");
+	assert.equal(ids("Leak while locked", ""), "lock", "one label per finding, in listed order");
+	assert.equal(ids("Bad state", "leak"), "leak");
+	assert.equal(ids("Bad state", ""), undefined);
 });
 
 test("scores the blocked result and keeps failed reviews out of accuracy", () => {
@@ -37,4 +39,25 @@ test("scores the blocked result and keeps failed reviews out of accuracy", () =>
 	assert.deepEqual({ runs, failed, targets, allTargets, found, real, usd, unpriced },
 		{ runs: 1, failed: 2, targets: 1, allTargets: 1, found: 1, real: 2, usd: 2, unpriced: 1 });
 	assert.match(table(rows), /TOTAL +1 +2 +1\/1 +1\/2 +1\/1 +0 +0 +1\/1 +1\.00/);
+});
+
+test("the pinned original findings match their own labels", () => {
+	const cases: Case[] = JSON.parse(readFileSync(new URL("./cases.json", import.meta.url), "utf8"));
+	for (const { id, labels } of cases) {
+		assert.equal(new Set(labels.map(label => label.id)).size, labels.length, id);
+		for (const { verdict, severity, match } of labels) {
+			assert.doesNotThrow(() => new RegExp(match, "is"));
+			assert.equal(!!severity?.length, verdict === "real");
+		}
+	}
+	// Later rounds carry the original findings of the earlier cases.
+	const later = cases.find(item => item.id === "incomplete-empty-claim")!;
+	const labelled = (id: string, findings: Pick<Issue, "title" | "evidence">[]) =>
+		findings.map(finding => matching(finding, cases.find(item => item.id === id)!.labels)?.id);
+	assert.deepEqual(labelled("missed-section-names", later.previous![0].findings),
+		["failed-write-not-retried", "stale-lock-race", "last-part-removed", "project-text-leak", "forced-prompt", "interleaved-appends"]);
+	assert.deepEqual(labelled("regression-claim-crash", later.previous![1].findings),
+		["claim-crash", "section-names", "quoted-wrapper", "partial-save", "empty-first"]);
+	// The first round's code has these defects too.
+	assert.deepEqual(labelled("missed-section-names", [later.previous![1].findings[1], later.previous![1].findings[3]]), ["section-names", "partial-save"]);
 });

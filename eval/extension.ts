@@ -40,8 +40,9 @@ export default function evaluation(pi: ExtensionAPI) {
 				let run: Run | undefined, toolCalls = 0;
 				const { reviewer, model } = await createReviewer(pi.events, ctx, settings, cwd, () => {}, () => { toolCalls++; },
 					new Set(), new AdaptiveReviewer(agentDir, () => false), signal, forced);
+				// Labels cover the whole range, so later rounds must not narrow to the fix.
 				const { status, outcome, findings, limits, blocked, summary, sessionId } = await review(tree,
-					{ base: item.base, requirements: item.requirements }, { ...settings, thinking: forced.thinking }, model, signal, reviewer, current => { run = current; });
+					{ base: item.base, requirements: item.requirements }, { ...settings, thinking: forced.thinking, fullRounds: Infinity }, model, signal, reviewer, current => { run = current; });
 				Object.assign(attempt, { result: { status, outcome, findings, limits, blocked, summary, sessionId }, usd: run?.cost, durationMs: run?.durationMs, toolCalls });
 			} catch (error) { attempt.error = String(error); }
 			writeFileSync(out, JSON.stringify(attempt));

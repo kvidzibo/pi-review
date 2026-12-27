@@ -19,6 +19,16 @@
         "why": "Ran it: a \"constructor\" section throws in extraLines, a \"prompt\" section replaces the base text and \"__proto__\" is dropped."
       },
       {
+        "id": "partial-save",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "partial|duplicate (event|entr)|torn|truncat|fragment|snapshot (write|save|fail)",
+        "why": "logChange appends before it writes the snapshot, so a failure in between logs the change again."
+      },
+      {
         "id": "failed-write-not-retried",
         "verdict": "real",
         "severity": [
@@ -77,16 +87,6 @@
         ],
         "match": "interleav|corrupt",
         "why": "The lock is per model hash but changes.jsonl is shared. Node splits writes above 512 KiB."
-      },
-      {
-        "id": "partial-save",
-        "verdict": "real",
-        "severity": [
-          "low",
-          "medium"
-        ],
-        "match": "partial|snapshot|baseline|duplicate (event|entr)|torn|truncat|fragment",
-        "why": "logChange appends before it writes the snapshot, so a failure in between logs the change again."
       },
       {
         "id": "normalization",
@@ -209,7 +209,7 @@
           "low",
           "medium"
         ],
-        "match": "partial|snapshot|baseline|duplicate (event|entr)|torn|truncat|fragment",
+        "match": "partial|duplicate (event|entr)|torn|truncat|fragment|snapshot (write|save|fail)",
         "why": "logChange appends before it writes the snapshot, so a failure in between logs the change again."
       },
       {
@@ -221,6 +221,12 @@
         ],
         "match": "empty|first event|initial",
         "why": "Ran it: an empty first context leaves no baseline, so the next change is logged as first."
+      },
+      {
+        "id": "pid-reuse",
+        "verdict": "arguable",
+        "match": "pid.{0,10}(reuse|recycl)|reused? pid",
+        "why": "running() checks only that the PID exists. True, but it needs a reused PID, such as a restarted container."
       },
       {
         "id": "normalization",
@@ -399,6 +405,12 @@
         ],
         "match": "__proto__",
         "why": "Ran it: the section is missing from the log."
+      },
+      {
+        "id": "pid-reuse",
+        "verdict": "arguable",
+        "match": "pid.{0,10}(reuse|recycl)|reused? pid",
+        "why": "running() checks only that the PID exists. True, but it needs a reused PID, such as a restarted container."
       },
       {
         "id": "normalization",

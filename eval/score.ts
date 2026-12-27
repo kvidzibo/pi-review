@@ -43,11 +43,10 @@ export interface Attempt {
 	preset?: string;
 }
 
-/** Labels named in the title win, so evidence mentioning a second defect earns no credit for it. */
-export function matching(finding: Pick<Issue, "title" | "evidence">, labels: Label[]) {
-	const hits = (text: string) => labels.filter(label => new RegExp(label.match, "is").test(text));
-	const titled = hits(finding.title);
-	return titled.length ? titled : hits(finding.evidence).slice(0, 1);
+/** One label per finding, so a broad finding can't earn several defects. The title says what it is about; evidence often mentions others. */
+export function matching({ title, evidence }: Pick<Issue, "title" | "evidence">, labels: Label[]) {
+	const first = (text: string) => labels.find(label => new RegExp(label.match, "is").test(text));
+	return first(title) ?? first(evidence);
 }
 
 export function scoreAttempt({ labels, blocked = false }: Case, { result }: Attempt) {
@@ -55,12 +54,11 @@ export function scoreAttempt({ labels, blocked = false }: Case, { result }: Atte
 	const found = new Map<string, boolean>();
 	const wrong: string[] = [], unlabelled: string[] = [];
 	for (const finding of result?.findings.filter(isBlocking) ?? []) {
-		const matched = matching(finding, labels);
-		const defects = matched.filter(label => label.verdict === "real");
+		const label = matching(finding, labels);
+		if (!label) unlabelled.push(`${finding.severity}: ${finding.title}`);
+		else if (label.verdict === "false") wrong.push(finding.title);
 		// A repeated defect counts once, with its first severity.
-		for (const { id, severity } of defects) if (!found.has(id)) found.set(id, severity!.includes(finding.severity));
-		if (!matched.length) unlabelled.push(`${finding.severity}: ${finding.title}`);
-		else if (matched.every(label => label.verdict === "false")) wrong.push(finding.title);
+		else if (label.verdict === "real" && !found.has(label.id)) found.set(label.id, label.severity!.includes(finding.severity));
 	}
 	return {
 		completed: result?.status === "completed",

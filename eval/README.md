@@ -45,4 +45,4 @@ npm run eval -- --rescore eval/results/<run>/results.json
 - `false`: not a defect.
 - `arguable`: true but debatable, so it isn't scored.
 
-`match` is a case-insensitive pattern. Labels matching the title win; otherwise the first one matching the evidence counts. Check new patterns against saved results, and run the scoring tests with `node --experimental-strip-types --test eval/*.test.ts`.
+`match` is a case-insensitive pattern. Each finding gets one label: the first to match its title, or else its evidence. Put specific patterns first. Check new patterns against saved results, and run the scoring tests with `node --experimental-strip-types --test eval/*.test.ts`.

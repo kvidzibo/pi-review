@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { parseArgs, promisify } from "node:util";
+import { atomic } from "../src/history.ts";
 import type { Job } from "./extension.ts";
 import { score, table, type Attempt, type Case } from "./score.ts";
 
@@ -18,6 +19,10 @@ const { values } = parseArgs({ options: {
 	"dry-run": { type: "boolean" }, help: { type: "boolean" }, runs: { type: "string", default: "3" }, jobs: { type: "string", default: "3" },
 	cases: { type: "string" }, model: { type: "string" }, thinking: { type: "string" }, rescore: { type: "string" },
 } });
+process.umask(0o077); // The cache and results can hold private code.
+// Stop starting reviews and clean up when interrupted or when saving fails.
+const stop = new AbortController();
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => stop.abort(new Error("Interrupted. Finished reviews are saved.")));
 const exec = promisify(execFile);
 const here = import.meta.dirname;
 // Pi variables would tie the reviews to the session that started the eval.
@@ -67,6 +72,9 @@ function report(cases: Case[], attempts: Attempt[]) {
 
 async function main() {
 	if (values.help) return console.log(help);
+	// An unset shell variable must not turn --rescore or --cases into a full paid run.
+	const empty = Object.entries(values).find(([, value]) => value === "");
+	if (empty) throw new Error(`--${empty[0]} needs a value.`);
 	const cases = loadCases();
 	if (values.rescore) return report(cases, read(values.rescore).attempts);
 	const runs = count("runs"), jobs = count("jobs");
@@ -90,12 +98,14 @@ async function main() {
 	async function work() {
 		for (let item = queue.shift(); item; item = queue.shift()) {
 			const attempt = await runCase(item, cache, reviewer, out);
+			stop.signal.throwIfAborted();
 			attempts.push(attempt);
-			writeFileSync(join(out, "results.json"), JSON.stringify({ ...meta, attempts }, null, 2) + "\n");
+			atomic(join(out, "results.json"), JSON.stringify({ ...meta, attempts }, null, 2) + "\n");
 			console.log(`${attempts.length}/${total} ${item.id}: ${attempt.error ?? `${attempt.result!.outcome}, ${attempt.result!.findings.length} findings`}`);
 		}
 	}
-	await Promise.all(Array.from({ length: jobs }, work));
+	await Promise.all(Array.from({ length: jobs }, () => work().catch(error => stop.abort(error))));
+	stop.signal.throwIfAborted();
 	report(cases, attempts);
 	console.log(`\nSaved ${join(out, "results.json")}`);
 }
@@ -110,7 +120,7 @@ async function runCase(item: Case, cache: string, reviewer: Job["reviewer"], out
 		const path = join(dir, "job.json");
 		writeFileSync(path, JSON.stringify(job));
 		const pi = exec("pi", ["--print", "--no-approve", "--no-context-files", "--session-dir", join(out, "sessions"), "-e", join(here, "extension.ts"),
-			`/review-eval ${path}`], { cwd, env, maxBuffer: 1 << 26 });
+			`/review-eval ${path}`], { cwd, env, maxBuffer: 1 << 26, signal: stop.signal });
 		pi.child.stdin!.end(); // Pi waits for piped input first.
 		await pi;
 		return read(job.out);
