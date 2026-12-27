@@ -29,7 +29,7 @@ Failed reviews are listed separately and don't affect accuracy.
 
 ## Baseline
 
-Recorded 2026-12-27 at `bf5d53a`, whose reviewer is the one on `main` at `3fcbd57`: Pi 1.12.0, `openai-codex/gpt-6.3-astra` medium, 3 runs per case. All 30 reviews finished, for $11.00 at list price.
+Recorded 2026-12-27 at `bf5d53a`, whose reviewer is the one on `main` at `3fcbd57`: Pi 1.12.0, `openai-codex/gpt-6.3-astra` medium, 3 runs per case. All 30 reviews finished, for $11.00 at list price. File reviews were added to `main` afterwards (`43bfa97`) and leave the code review instructions unchanged.
 
 | Case | target | all real | severity ok | false blockers | blocked ok | USD/run | s/run |
 | --- | --- | --- | --- | --- | --- | --- | --- |
