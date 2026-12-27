@@ -91,21 +91,43 @@ function needsRetry(previous?: Result) {
 	return previous && (previous.status !== "completed" || previous.limits.length > 0);
 }
 
-function timeline({ rounds }: ReviewGroup, multipleCycles: boolean) {
-	const { r: end } = rounds.at(-1)!;
-	const start = rounds[0].r.round;
-	// Manual reviews can leave gaps in the task's worktree attempt numbers.
-	if (multipleCycles && rounds.every(({ r }, i) => r.round === start + i && (!i || needsRetry(rounds[i - 1].r)) &&
-		r.head === end.head && r.base === end.base && r.status === end.status && r.outcome === end.outcome && !r.findings.length)) {
-		const span = rounds.length > 1 ? `Rounds ${start}–${end.round}` : `Round ${end.round}`;
-		return `${span}  ${range(end)}  ${verdictLabel(end)}`;
-	}
-	return rounds.map(({ r }, i) => {
-		const retry = needsRetry(rounds[i - 1]?.r) ? " (retry)" : "";
-		const status = r.outcome === "changes_required" ? findingCount(r.findings)
-			: verdictLabel(r) + (r.outcome === "clean" && r.findings.length ? ` · ${findingCount(r.findings)}` : "");
-		return `${multipleCycles ? range(r) + "  " : ""}Round ${r.round}${retry}: ${status}`;
-	}).join(multipleCycles ? "\n" : " → ");
+function roundStatus(r: Result, theme: Theme, color: "text" | "muted" = "muted") {
+	if (!r.rereview && !r.blocked) return theme.fg(color, "Re-review not required");
+	return r.rereview && !r.blocked ? theme.fg("warning", "↻ Re-review required") : rereviewStatus(r, theme);
+}
+
+function roundRows(groups: ReviewGroup[], theme: Theme, width: number) {
+	const multipleCycles = groups.length > 1;
+	const rows = groups.flatMap(({ rounds }) => {
+		const { r: end } = rounds.at(-1)!;
+		const start = rounds[0].r.round;
+		// Manual reviews can leave gaps in the task's worktree attempt numbers.
+		if (multipleCycles && rounds.length > 1 && rounds.every(({ r }, i) => r.round === start + i && (!i || needsRetry(rounds[i - 1].r)) &&
+			r.head === end.head && r.base === end.base && r.status === end.status && r.outcome === end.outcome &&
+			r.rereview === end.rereview && r.blocked === end.blocked && !r.findings.length)) {
+			return [{ r: end, name: `Rounds ${start}–${end.round}` }];
+		}
+		return rounds.map(({ r }, i) => ({ r, name: `Round ${r.round}${needsRetry(rounds[i - 1]?.r) ? " (retry)" : ""}` }));
+	}).map(({ r, name }) => ({
+		r, name: name + (multipleCycles ? `  ${range(r)}` : ""),
+		result: r.outcome === "changes_required" ? findingCount(r.findings)
+			: verdictLabel(r) + (r.outcome === "clean" && r.findings.length ? ` · ${findingCount(r.findings)}` : ""),
+	}));
+	const widest = (values: string[]) => Math.max(...values.map(visibleWidth));
+	const nameWidth = widest(rows.map(row => row.name));
+	const resultWidth = widest(rows.map(row => row.result));
+	const pad = (s: string, size: number) => s + " ".repeat(size - visibleWidth(s));
+	const lines = rows.map(({ r, name, result }, i) => {
+		const latest = i === rows.length - 1;
+		const color = latest ? "text" : "muted";
+		// Leave the icon column empty when no re-review is required.
+		const answer = (r.rereview ? "" : "  ") + roundStatus(r, theme, color);
+		const start = (columns: boolean) => theme.style(columns ? pad(name, nameWidth) : name, { fg: color, bold: latest })
+			+ "  " + theme.fg(color, columns ? pad(result, resultWidth) : result);
+		return { start, answer };
+	});
+	const inline = lines.every(({ start, answer }) => visibleWidth(start(true)) + 2 + visibleWidth(answer) <= width);
+	return lines.flatMap(({ start, answer }) => inline ? [`${start(true)}  ${answer}`] : [start(false), `  ${answer}`]);
 }
 
 function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof earlierGaps>, mode: Settings["taskSummary"] | "overview", theme: Theme, width: number) {
@@ -168,7 +190,7 @@ function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof e
 				if (groups.length === 1 || i > 0) lines.push("");
 				if (rule >= 3) lines.push(heading + muted(` ${"─".repeat(rule)} `) + count);
 				else lines.push(heading, count);
-				lines.push(muted(`${range(r)} · ${r.scope} · ${plain(r.model)} · ${duration(durationMs)}`), "", theme.fg("text", plain(r.summary)));
+				lines.push(muted(`${range(r)} · ${r.scope} · ${plain(r.model)} · ${duration(durationMs)}`), ...(r === last ? [] : [roundStatus(r, theme)]), "", theme.fg("text", plain(r.summary)));
 				for (const limit of r.limits) lines.push("", warning("Coverage limit"), warning(plain(limit)));
 				if (r.findings.length) lines.push("", ...findingRows(r.findings, theme, width, "evidence"));
 			}
@@ -178,19 +200,18 @@ function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof e
 		return lines;
 	}
 
-	const lines = [title + " " + verdict(last, theme) + muted(` · ${plain(last.head.slice(0, 10))} · ${last.scope}`), path];
-	if (attempts.length > 1) lines.push(muted(`${stats} · ${findingCount(last.findings)} on latest`));
-	lines.push("", theme.fg("text", preview(last.summary, width)));
+	const heading = title + " " + verdict(last, theme);
+	const gap = width - visibleWidth(heading) - visibleWidth(stats);
+	const lines = gap >= 2 ? [heading + " ".repeat(gap) + muted(stats)] : [heading, muted(stats)];
+	lines.push(path, "", ...roundRows(groups, theme, width), "", theme.fg("text", preview(last.summary, width)));
 	if (last.findings.length) lines.push("", ...findingRows(previewFindings(last.findings, 3), theme, width));
 	if (last.findings.length > 3) lines.push(muted(`… ${last.findings.length - 3} more`));
 	if (last.limits.length) lines.push(warning(preview(`Limit: ${last.limits[0]}`, width)));
 	if (last.limits.length > 1) lines.push(muted(`… ${last.limits.length - 1} more coverage limits`));
-	lines.push("");
-	for (const group of groups) {
+	for (const group of groups.slice(0, -1)) {
 		const { r: end } = group.rounds.at(-1)!;
-		lines.push(muted(timeline(group, groups.length > 1)) + (end === last ? muted(" · ") + rereviewStatus(last, theme) : ""));
-		if (end !== last && (end.findings.length || end.status !== "completed")) {
-			lines.push(muted(preview(end.summary, width)), ...findingRows(previewFindings(end.findings, 3), theme, width));
+		if (end.findings.length || end.status !== "completed") {
+			lines.push("", muted(preview(`Earlier cycle · Round ${end.round}: ${end.summary}`, width)), ...findingRows(previewFindings(end.findings, 3), theme, width));
 		}
 	}
 	for (const { r } of rounds.slice(0, -1)) {

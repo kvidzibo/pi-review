@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show whether each round required re-review in the compact and detailed review summaries. The compact summary now lists one round per row.
+
 - Mark finished reviews that need another round with `↻` in the bottom bar, cards, summaries and Reviews. Cards with blocking findings now also say when re-review isn’t required.
 
 - Stop a reviewer that is still running after 60 minutes. Change this with **/pi-review → Time limit (minutes)**. Keep its findings and report the review as incomplete instead of waiting forever.
