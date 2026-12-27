@@ -110,7 +110,7 @@ test("unusable review files are rejected before recording an attempt", async t =
 	mkdirSync(join(cwd, "many"));
 	for (let i = 0; i < 21; i++) writeFileSync(join(cwd, "many", `${i}`), `${i}\n`);
 	const reviewer = t.mock.fn(async () => done);
-	for (const [files, error] of [[["binary"], /UTF-8/], [["latin"], /UTF-8/], [["empty"], /Empty/], [["void"], /No text files/],
+	for (const [files, error] of [[["binary"], /UTF-8/], [["latin"], /UTF-8/], [["empty"], /Empty/], [["void"], /No text files.*void\/ \(no text files\), void\/empty \(empty\)/],
 		[["missing"], /ENOENT/], [["half", "other"], /256 KiB/],
 		[["code/report.md"], /file and as a directory|cannot add/], [["code"], /file and as a directory|cannot add/], [["big"], /256 KiB/], [["many"], /more than 20/], [["many/0", "many"], /more than 20/]] as const) {
 		await assert.rejects(run(reviewer, { files: [...files] }), error);
@@ -130,13 +130,16 @@ test("folders include their text files, honor ignore rules and list what they sk
 			writeFileSync(join(root, name), content);
 		}
 	};
-	const binary = "\0".repeat(300 * 1024); // Too large to review, but not text anyway.
+	const binary = "x".repeat(300 * 1024) + "\0"; // Too large to review, but not text anyway.
 	write(cwd, {
 		".gitignore": "/audit/\n*.env\nnode_modules/\n",
 		"audit/report.md": "ignored report\n", "audit/deep/key.env": "named deliberately\n",
 		"docs/plan.md": "plan\n", "docs/deep/notes.md": "notes\n", "docs/gone.md": "deleted\n", "docs/:(top)x.md": "odd name\n",
-		"docs/logo.png": binary, "docs/empty.md": "\n", "docs/secret.env": "secret\n", "docs/node_modules/a.js": "dependency\n",
+		"docs/logo.png": binary, "docs/empty.md": " ".repeat(300 * 1024), "docs/secret.env": "secret\n", "docs/node_modules/a.js": "dependency\n",
 	});
+	git("init", "-q", "audit/clone");
+	write(cwd, { "audit/clone/.gitignore": "private\n", "audit/clone/private": "named deliberately\n" });
+	write(cwd, Object.fromEntries(Array.from({ length: 25 }, (_, i) => [`images/${i}.png`, binary])));
 	git("add", "docs/gone.md");
 	git("commit", "-qm", "Add doc");
 	rmSync(join(cwd, "docs", "gone.md"));
@@ -156,9 +159,15 @@ test("folders include their text files, honor ignore rules and list what they sk
 	};
 	const docs = ["docs/plan.md", "docs/deep/notes.md", "docs/:(top)x.md", ...[".gitignore", "read.md"].map(name => `.pi-review${cwd}/docs/nested/${name}`)];
 	const skipped = ["docs/empty.md (empty)", "docs/link.md (symlink)", "docs/logo.png (not UTF-8 text)"];
+	const images = Array.from({ length: 25 }, (_, i) => `images/${i}.png (not UTF-8 text)`).sort();
+	await run(async task => {
+		assert.deepEqual([...task.inspection.remaining], ["code"]);
+		assert.deepEqual(task.skipped, ["images/ (no text files)", ...images]);
+		return done;
+	}, { files: ["code", "images"] });
 	await check("docs", "docs/", docs, skipped);
-	await check(".", "./", [...docs, ".gitignore", "code"], skipped);
-	const audit = ["audit/report.md", "audit/deep/key.env"];
+	await check(".", "./", [...docs, ".gitignore", "code"], [...skipped, ...images]);
+	const audit = ["audit/report.md", "audit/deep/key.env", ...[".gitignore", "private"].map(name => `.pi-review${cwd}/audit/clone/${name}`)];
 	await check("audit/", "audit/", audit);
 	git("add", "-f", "audit/report.md"); // A tracked file doesn't change the folder's ignore rule.
 	await check("audit", "audit/", audit);
@@ -168,10 +177,11 @@ test("folders include their text files, honor ignore rules and list what they sk
 	await check(outside, `.pi-review${outside}/`, [".gitignore", "a.md"].map(name => `.pi-review${outside}/${name}`));
 	assert.deepEqual(readdirSync(tree.dir).sort(), ["comment.md", "history.json"]);
 	if (process.getuid?.()) {
-		const locked = join(cwd, "docs", "deep");
-		chmodSync(locked, 0);
-		try { await assert.rejects(run(async () => done, { files: ["docs"] }), /could not open directory/); }
-		finally { chmodSync(locked, 0o700); }
+		for (const [name, error] of [["docs/deep", /could not open directory/], [".gitignore", /unable to access/]] as const) {
+			chmodSync(join(cwd, name), 0);
+			try { await assert.rejects(run(async () => done, { files: ["docs"] }), error); }
+			finally { chmodSync(join(cwd, name), 0o700); }
+		}
 	}
 });
 

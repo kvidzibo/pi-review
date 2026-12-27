@@ -68,8 +68,7 @@ export async function review({ cwd, dir, sessionCwd = cwd }: Worktree, input: In
 			status: "failed", outcome: "failed", rereview: true, summary: "Review interrupted before completion.", durationMs: 0,
 			findings: [], limits: [], partial: true,
 		};
-		const skipped = files?.skipped.slice(0, 20) ?? [];
-		if (files && files.skipped.length > skipped.length) skipped.push(`${files.skipped.length - skipped.length} more`);
+		const skipped = files?.skipped ?? [];
 		const start = Date.now();
 		runs.push(run);
 		// Don't consume an attempt if we can't create its initial report.

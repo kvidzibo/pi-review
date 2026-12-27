@@ -9,26 +9,37 @@ const maxFiles = 20;
 const oversized = `Review files exceed ${maxBytes / 1024} KiB in total.`;
 
 async function readDocument(path: string): Promise<Buffer | "not UTF-8 text" | "empty"> {
+	const decoder = new TextDecoder("utf-8", { fatal: true });
 	const chunks: Buffer[] = [];
-	for await (const chunk of createReadStream(path, { end: maxBytes })) chunks.push(chunk); // One byte past the limit.
-	const content = Buffer.concat(chunks);
-	const truncated = content.length > maxBytes;
-	let text: string | undefined;
-	try { text = new TextDecoder("utf-8", { fatal: true }).decode(content, { stream: truncated }); } catch { /* Report it below. */ }
-	if (text === undefined || text.includes("\0")) return "not UTF-8 text";
-	if (truncated) throw new Error(oversized);
-	return text.trim() ? content : "empty";
+	let size = 0, blank = true;
+	// Check all of a large file. It only counts against the limit if it's text.
+	const inspect = (text: string) => {
+		if (text.includes("\0")) throw new TypeError("Binary file");
+		blank &&= !text.trim();
+	};
+	try {
+		for await (const chunk of createReadStream(path)) {
+			inspect(decoder.decode(chunk, { stream: true }));
+			if ((size += chunk.length) <= maxBytes) chunks.push(chunk);
+		}
+		inspect(decoder.decode());
+	} catch (error) {
+		if (error instanceof TypeError) return "not UTF-8 text";
+		throw error;
+	}
+	if (blank) return "empty";
+	if (size > maxBytes) throw new Error(oversized);
+	return Buffer.concat(chunks);
 }
 
 interface Entry { path: string; skip?: string }
 
 // Git applies the ignore rules. A folder that is itself ignored was named deliberately, so include everything in it.
-async function* listFolder(dir: string, scratch: string, signal: AbortSignal): AsyncGenerator<Entry> {
+async function* listFolder(dir: string, scratch: string, signal: AbortSignal, ignored = false): AsyncGenerator<Entry> {
 	let env: Record<string, string> = { LC_ALL: "C" }; // Error messages are matched below and in git().
 	const root = await git(dir, ["rev-parse", "--show-toplevel"], false, signal, { env }).catch(error => {
 		if (!/not a git repository/.test(error.stderr)) throw error;
 	});
-	let ignored = false;
 	if (root === undefined) {
 		// Outside a repository, an empty one still applies .gitignore files.
 		await git(dir, ["init", "-q", "--bare", "--template=", scratch], false, signal);
@@ -36,22 +47,20 @@ async function* listFolder(dir: string, scratch: string, signal: AbortSignal): A
 	} else {
 		const top = root.replace(/\n$/, ""), path = relative(top, dir);
 		// Without --no-index, a tracked file inside would hide the folder's own rule. A leading ./ keeps the name literal.
-		ignored = !!path && !!await git(top, ["check-ignore", "--no-index", "--", "./" + path], true, signal);
+		ignored ||= !!path && !!await git(top, ["check-ignore", "--no-index", "--", "./" + path], true, signal);
 	}
-	const list = await git(dir, ["ls-files", "-z", "--cached", "--others", ...(ignored ? [] : ["--exclude-standard"])], false, signal, { env });
+	const list = await git(dir, ["ls-files", "-z", "--cached", "--others", ...(ignored ? [] : ["--exclude-standard"])], false, signal, { env, complete: true });
 	for (const name of new Set(list.split("\0").filter(Boolean))) {
+		if (name.includes("\ufffd")) throw new Error(`File name is not UTF-8: ${resolve(dir, name)}`);
 		const path = resolve(dir, name);
 		const info = await lstat(path).catch(error => {
 			if (!["ENOENT", "ENOTDIR"].includes(error.code)) throw error;
 		});
-		if (!info) {
-			if (name.includes("\ufffd")) throw new Error(`File name is not UTF-8: ${path}`);
-			continue; // Deleted but still tracked.
-		}
+		if (!info) continue; // Deleted but still tracked.
 		// Following links could include ignored files or ones outside the folder.
 		if (info.isSymbolicLink() || await realpath(path) !== path) yield { path, skip: "symlink" };
 		else if (info.isFile()) yield { path };
-		else if (path !== dir && existsSync(join(path, ".git"))) yield* listFolder(path, scratch, signal); // Nested repository.
+		else if (path !== dir && existsSync(join(path, ".git"))) yield* listFolder(path, scratch, signal, ignored); // Nested repository.
 		else yield { path, skip: "submodule not checked out" };
 	}
 }
@@ -100,7 +109,7 @@ export async function snapshotFiles(cwd: string, dir: string, from: string, file
 					found = true;
 					await add(await snapshotPath(cwd, entry.path, signal), content);
 				}
-				if (!found) throw new Error(`No text files to review in folder: ${path}. Name Git-ignored files directly.`);
+				if (!found) skipped.add(`${name} (no text files)`);
 				continue;
 			}
 			if (!info.isFile()) throw new Error(`Not a regular file or folder: ${path}`);
@@ -109,6 +118,7 @@ export async function snapshotFiles(cwd: string, dir: string, from: string, file
 			if (typeof content === "string") throw new Error(`Not a UTF-8 text file: ${path}`);
 			await add(name, content);
 		}
+		if (!documents.size) throw new Error(`No text files to review. Skipped: ${[...skipped].sort().join(", ")}. Name Git-ignored files directly.`);
 		return { ...await pin(cwd, temp, documents, commit, signal), names: [...names].sort(), skipped: [...skipped].sort() };
 	} finally { rmSync(temp, { recursive: true, force: true }); }
 }

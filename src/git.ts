@@ -10,15 +10,15 @@ const env: NodeJS.ProcessEnv = { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_OPT
 for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX"]) delete env[key];
 
 export async function git(cwd: string, args: string[], allowOne = false, signal?: AbortSignal,
-	extra: { env?: Record<string, string>; input?: Buffer } = {}) {
+	extra: { env?: Record<string, string>; input?: Buffer; complete?: boolean } = {}) {
 	signal?.throwIfAborted();
 	try {
 		const pending = exec("git", [...gitOptions, ...args],
 			{ cwd, env: { ...env, ...extra.env }, signal, timeout: 15000, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" });
 		if (extra.input) pending.child.stdin!.on("error", () => {}).end(extra.input); // Git's exit reports the failure.
 		const { stdout, stderr } = await pending;
-		// Listing files skips unreadable directories but still exits 0.
-		if (/^warning: could not open directory/m.test(stderr)) throw new Error(stderr.trim());
+		// Listing files skips unreadable directories and ignore rules but still exits 0.
+		if (extra.complete && /^warning: (could not open directory|unable to access)/m.test(stderr)) throw new Error(stderr.trim());
 		return stdout;
 	} catch (error) {
 		if (allowOne && (error as { code?: number }).code === 1) return "";
