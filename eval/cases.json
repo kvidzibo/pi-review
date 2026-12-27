@@ -692,6 +692,12 @@
     "requirements": "Review Pi Context selection fix for fullscreen Kitty. The usage text and neighboring status should visibly highlight on drag, keeping normal graphics, layout, clicks and existing counter behavior when not selecting. Check real TuiAltScreen regression test, scope and release metadata. Companion Pi Child fix handles mouse dispatch on its own meter. Typecheck and menu tests passed, plus isolated Pi 1.12/Kitty verified usage and squares copy with clicks preserved. Full runs each passed the footer checks but had different unrelated failures (CLI catalog, preview); serialized run for verification.",
     "labels": [
       {
+        "id": "neighbour-test",
+        "verdict": "arguable",
+        "match": "test.{0,40}neighbou?ring (kitty )?status",
+        "why": "True that the test has no neighboring status, but plain-text neighbours highlight correctly."
+      },
+      {
         "id": "neighbour-image",
         "verdict": "real",
         "severity": [
@@ -700,12 +706,6 @@
         ],
         "match": "neighbou?ring kitty (status|image|graphic)\\w* .{0,60}highlight",
         "why": "Ran it in TuiAltScreen: another extension's image on the row still prevents highlighting. The requirements include the neighboring status."
-      },
-      {
-        "id": "neighbour-test",
-        "verdict": "arguable",
-        "match": "test.{0,40}neighbou?ring (kitty )?status",
-        "why": "True that the test has no neighboring status, but plain-text neighbours highlight correctly."
       }
     ]
   },
