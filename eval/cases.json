@@ -205,7 +205,7 @@
           "low",
           "medium"
         ],
-        "match": "quot|wrapper|project_instructions|global (instruction|rule|AGENTS)",
+        "match": "\\bquot(e|es|ed|ing)\\b|wrapper|project_instructions|global (instruction|rule|AGENTS)",
         "why": "Ran it: a project_instructions example in the global file removes the global rules after it."
       },
       {
@@ -390,7 +390,7 @@
           "low",
           "medium"
         ],
-        "match": "(interrupt|partial|crash|kill)\\w*.{0,60}\\b(append|events?\\b|jsonl)|fragment|torn|unterminated|duplicate (event|entr)",
+        "match": "interrupted append|partial (append|write|line|record|entr)|mid-append|cut.?off|fragment|torn|unterminated|duplicate (event|entr)",
         "why": "Ran it: a cut-off last line is never repaired, so the next entry joins it."
       },
       {
@@ -400,7 +400,7 @@
           "low",
           "medium"
         ],
-        "match": "quot|wrapper",
+        "match": "\\bquot(e|es|ed|ing)\\b|wrapper",
         "why": "Ran it: quoting a loaded project path in the global file removes the global rules after it."
       },
       {
@@ -480,7 +480,7 @@
           "low",
           "medium"
         ],
-        "match": "quot|wrapper|coincid",
+        "match": "\\bquot(e|es|ed|ing)\\b|wrapper|coincid",
         "why": "Ran it: a fenced copy of a file wrapper has source \"prompt\", so it is attributed to the real file. N2 forbids that."
       },
       {

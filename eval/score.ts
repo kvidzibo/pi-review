@@ -53,6 +53,7 @@ export function checkCases(cases: Case[]) {
 	for (const { id, labels } of cases) {
 		unique(labels.map(label => label.id), id);
 		for (const label of labels) {
+			if (!label.match) throw new Error(`${id}: ${label.id} needs a match pattern.`); // An empty one matches everything.
 			new RegExp(label.match, "is");
 			if (label.verdict === "real" && !label.severity?.length) throw new Error(`${id}: ${label.id} needs a severity.`);
 		}

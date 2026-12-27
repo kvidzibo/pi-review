@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
@@ -33,7 +35,7 @@ ${answer}
 `, { mode: 0o755 });
 	const env = { ...process.env, HOME: dir, PATH: bin + delimiter + process.env.PATH, PI_CODING_AGENT_DIR: ".pi/agent" };
 	return {
-		dir, item, cases,
+		dir, env, item, cases,
 		reviews: () => existsSync(calls) ? readFileSync(calls, "utf8").length : 0,
 		run: (...args: string[]) => {
 			const { status, stdout, stderr } = spawnSync(process.execPath, ["--experimental-strip-types", "--no-warnings", "eval/run.ts", ...args], { cwd: dir, env, encoding: "utf8" });
@@ -65,7 +67,7 @@ test("a dry run or a mistake starts no reviews", t => {
 	for (const args of [["--rescore", ""], ["--cases", ""], ["--cases", "other"], ["--runs", "0"], ["--model", "a/b"]]) assert.equal(run(...args).status, 1, args.join(" "));
 	const label = { id: "a", verdict: "real", severity: ["low"], match: "x", why: "" };
 	for (const [broken, message] of [[[item, item], /two entries named one/], [[{ ...item, labels: [{ ...label, match: "(" }] }], /Invalid regular expression/],
-		[[{ ...item, labels: [{ ...label, severity: undefined }] }], /needs a severity/], [[{ ...item, labels: [label, label] }], /two entries named a/]] as const) {
+		[[{ ...item, labels: [{ ...label, severity: undefined }] }], /needs a severity/], [[{ ...item, labels: [{ ...label, match: "" }] }], /needs a match/], [[{ ...item, labels: [label, label] }], /two entries named a/]] as const) {
 		writeFileSync(cases, JSON.stringify(broken));
 		assert.match(run().output, message);
 	}
@@ -73,6 +75,21 @@ test("a dry run or a mistake starts no reviews", t => {
 	const failed = run();
 	assert.equal(failed.status, 1);
 	assert.doesNotMatch(failed.output, /secret/);
+	assert.equal(reviews(), 0);
+});
+
+test("an interrupt stops fetching", { timeout: 20_000 }, async t => {
+	const { dir, env, cases, item, reviews } = setup(t, clean);
+	const server = createServer(() => {}).listen(0, "127.0.0.1"); // Accepts, never answers.
+	t.after(() => server.close());
+	await once(server, "listening");
+	writeFileSync(cases, JSON.stringify([{ ...item, repo: `git://127.0.0.1:${(server.address() as AddressInfo).port}/x` }]));
+	const child = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", "eval/run.ts"], { cwd: dir, env });
+	const [socket] = await once(server, "connection");
+	child.kill("SIGINT");
+	const [code] = await once(child, "exit");
+	socket.destroy();
+	assert.equal(code, 1);
 	assert.equal(reviews(), 0);
 });
 

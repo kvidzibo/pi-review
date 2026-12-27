@@ -33,7 +33,7 @@ const agentDir = resolve(env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agen
 env.PI_CODING_AGENT_DIR = agentDir;
 // npm puts this checkout's older development Pi first. Use the installed one, as real reviews do.
 env.PATH = env.PATH?.split(delimiter).filter(dir => !/node_modules[\\/]\.bin$/.test(dir)).join(delimiter);
-const git = async (cwd: string, ...args: string[]) => (await exec("git", args, { cwd, env, maxBuffer: 1 << 26 })).stdout.trim();
+const git = async (cwd: string, ...args: string[]) => (await exec("git", args, { cwd, env, maxBuffer: 1 << 26, signal: stop.signal })).stdout.trim();
 const read = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 
 function count(name: "runs" | "jobs") {
@@ -146,10 +146,13 @@ async function runCase(item: Case, cache: string, reviewer: Job["reviewer"], out
 		await pi.catch(error => { if (!existsSync(job.out)) throw error; });
 		return read(job.out);
 	} finally {
-		rmSync(dir, { recursive: true, force: true });
-		await git(cache, "worktree", "prune");
-		await git(cache, "branch", "--quiet", "-D", branch).catch(() => {});
+		// Also runs after an interrupt. A leftover must not cost the finished review.
+		try {
+			rmSync(dir, { recursive: true, force: true });
+			await exec("git", ["worktree", "prune"], { cwd: cache, env });
+			await exec("git", ["branch", "--quiet", "-D", branch], { cwd: cache, env });
+		} catch (error) { console.error(`Could not clean up ${dir}: ${error}`); }
 	}
 }
 
-await main().catch(error => { console.error(error.message); process.exitCode = 1; });
+await main().catch(error => { console.error((stop.signal.aborted ? stop.signal.reason : error).message); process.exitCode = 1; });
