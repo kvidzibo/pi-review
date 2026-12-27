@@ -11,6 +11,7 @@ const cwd = Type.Optional(Type.String({ pattern: "\\S" }));
 export const input = Type.Object({
 	cwd,
 	base: Type.Optional(Type.String({ pattern: "\\S" })),
+	files: Type.Optional(Type.Array(text(4096), { minItems: 1, maxItems: 20 })),
 	requirements: Type.Optional(text(16000)),
 	reviewer: Type.Optional(Type.Object({
 		model: modelPin,
@@ -20,7 +21,10 @@ export const input = Type.Object({
 export type Input = Static<typeof input>;
 
 export function validateInput(args: unknown): Input {
-	if (Value.Check(input, args)) return args;
+	if (Value.Check(input, args)) {
+		if (args.files && args.base !== undefined) throw new Error("Use either base or files, not both.");
+		return args;
+	}
 	const [error] = Value.Errors(input, args);
 	throw new Error(`${error.instancePath} ${error.message}`);
 }

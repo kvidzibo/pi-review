@@ -638,7 +638,7 @@ for (const only of [false, true]) test(`Pi sends only the session command and ru
 	let command = "";
 	answers.push(() => {
 		const prompt = String(requests[0].messages[0].content);
-		command = prompt.match(/Review: (node '.+?\/src\/cli\.mjs' '\/tmp\/pi-review-\w+\/cli') \[OPTIONS\]\. Commit first, then run it alone with a long timeout\. Run without options for defaults; --help for options\./)?.[1] ?? "";
+		command = prompt.match(/Review: (node '.+?\/src\/cli\.mjs' '\/tmp\/pi-review-\w+\/cli') \[OPTIONS\]\. Commit first, then run it alone with a long timeout\. For reports or plans, use --file PATH \(no commit needed\)\. Run without options for defaults; --help for options\./)?.[1] ?? "";
 		return [only ? call("codemode", { code: `return (await tools.bash({ command: ${JSON.stringify(command)} })).output` })
 			: call("bash", { command: command || "false" })];
 	}, reviewDiff, finishReview(), []);
@@ -2135,6 +2135,25 @@ test("the reviewer gets omission notices instead of paging through generated ass
 	assert.match(output, /bundle\.js.*Large diff omitted: \+1 -0/);
 	assert.match(output, /\+feature text.*Paths needing a complete git diff: 0/);
 	assert.doesNotMatch(output, /<path|minified|Continue with page/);
+});
+
+test("file reviews require the whole file and use report instructions", async t => {
+	const { cwd } = featureRepo(t);
+	writeFileSync(join(cwd, ".git", "info", "exclude"), "report.svg\n");
+	writeFileSync(join(cwd, "report.svg"), "claim\n".repeat(3000) + "conclusion\n");
+	const runReview = registerReviews({ registerCommand() {}, on() {}, appendUsage() {}, appendEntry() {} } as any);
+	const { answers, requests, modelRegistry, model } = await mockProvider(t, cwd);
+	const ctx = { cwd, sessionManager: SessionManager.inMemory(cwd), model: model(), modelRegistry } as unknown as ExtensionContext;
+	const finish = [call("finish_review", { summary: "Checked report", limits: [] })];
+	answers.push(reviewDiff, finish, [call("git", { operation: "diff", page: 2 })], finish);
+	assert.equal((await runReview(ctx, { files: ["report.svg"] })).details.outcome, "clean");
+	assert.match(JSON.stringify(requests[0].messages[0]), /reports, plans or other files.*unstated assumptions/);
+	assert.match(JSON.stringify(requests[2].messages.at(-1)), /Missing complete git diff/);
+	assert.match(JSON.stringify(requests[3].messages.at(-1)), /\+conclusion.*complete git diff: 0/);
+
+	answers.push(reviewDiff, finish);
+	assert.equal((await runReview(ctx, {})).details.outcome, "clean");
+	assert.doesNotMatch(JSON.stringify(requests[4].messages[0]), /unstated assumptions/);
 });
 
 test("diff pages report outstanding paths and other limits cannot hide missing diffs", async t => {

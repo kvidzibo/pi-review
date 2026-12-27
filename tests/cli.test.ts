@@ -18,7 +18,8 @@ test("CLI validates review options before Git or provider access", () => {
 	assert.deepEqual({ ...parseReviewArgs([]) }, {});
 	assert.deepEqual(parseReviewArgs(["--cwd", ".", "--base=main", "--requirements", "check timeout", "--model", "local/team/id", "--thinking", "max"]),
 		{ cwd: ".", base: "main", requirements: "check timeout", reviewer: { model: "local/team/id", thinking: "max" } });
-	for (const args of [["--base"], ["--cwd", " "], ["--base", ""], ["--model", "provider/id"], ["--thinking", "low"],
+	assert.deepEqual(parseReviewArgs(["--file", "a.md", "--file=/tmp/b.md"]), { files: ["a.md", "/tmp/b.md"] });
+	for (const args of [["--file", " "], ["--file", "a", "--base", "main"], ["--file", "a", "--file", "b", "--cwd", ".", "--cwd", "."], ["--base"], ["--cwd", " "], ["--base", ""], ["--model", "provider/id"], ["--thinking", "low"],
 		["--model", "bare", "--thinking", "high"], ["--model", "provider/id", "--thinking", "auto"], ["--base", "a", "--base=b"],
 		["--requirements", "x".repeat(16001)], ["--tools", "bash"], ["--help", "--base", "main"], ["main"]]) {
 		assert.throws(() => parseReviewArgs(args));
@@ -53,7 +54,7 @@ async function command(prompt: ReturnType<typeof bridge>["prompt"]) {
 	const { promptGuidelines } = await prompt();
 	assert.equal(promptGuidelines.length, 1);
 	const rule = promptGuidelines[0];
-	assert.match(rule, /^Review: node .* \[OPTIONS\]\. Commit first, then run it alone with a long timeout\. Run without options for defaults; --help for options\.$/);
+	assert.match(rule, /^Review: node .* \[OPTIONS\]\. Commit first, then run it alone with a long timeout\. For reports or plans, use --file PATH \(no commit needed\)\. Run without options for defaults; --help for options\.$/);
 	assert.doesNotMatch(rule, /reviewer|rereview|thinking|blocking/);
 	const match = rule.match(/^Review: node '(.+)' '(\/tmp\/pi-review-\w+\/cli)' /)!;
 	const client = match[1].replaceAll("'\\''", "'");

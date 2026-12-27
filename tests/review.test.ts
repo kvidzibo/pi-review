@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -54,6 +54,85 @@ test("review is pinned to commits, not working files, even during changes", asyn
 	assert.equal(r.head, head);
 	assert.equal(r.rereview, false);
 	assert.deepEqual(r.limits, []);
+});
+
+test("named files are pinned whole against HEAD without changing the repository", async t => {
+	const { run, cwd, git, head, tree } = await fixture(t);
+	const outside = mkdtempSync(join(tmpdir(), "pi-review-outside-"));
+	t.after(() => rmSync(outside, { force: true, recursive: true }));
+	writeFileSync(join(outside, "plan.md"), "external plan\n");
+	writeFileSync(join(cwd, ".gitignore"), "ignored.md\n");
+	git("add", ".gitignore");
+	writeFileSync(join(cwd, "ignored.md"), "ignored report\n");
+	symlinkSync("ignored.md", join(cwd, "link.md"));
+	mkdirSync(join(cwd, "nested"));
+	git("init", "-q", "nested");
+	writeFileSync(join(cwd, "nested", "notes.md"), "nested notes\n");
+	// A tracked file under review shows all of its live content, not just its changes.
+	writeFileSync(join(cwd, "code"), "feature text\nlive text\n");
+	const state = () => [git("status", "--porcelain"), git("for-each-ref"), git("ls-files", "-s"), git("rev-parse", "HEAD")];
+	const before = state();
+	const external = `.pi-review${outside}/plan.md`, nested = `.pi-review${cwd}/nested/notes.md`;
+	const files = ["ignored.md", "link.md", "code", "nested/notes.md", join(outside, "plan.md")];
+	const r = await run(async ({ inspection, run }) => {
+		assert.deepEqual([...inspection.remaining].sort(), [external, nested, "code", "ignored.md"].sort());
+		writeFileSync(join(cwd, "ignored.md"), "edited\n");
+		const diff = await inspection.inspect({ operation: "diff" });
+		assert.match(diff, /\+feature text\n\+live text/);
+		assert.match(diff, /\+ignored report/);
+		assert.match(await readBlob(cwd, run.head, external, 1), /external plan/);
+		assert.equal(run.tip, head);
+		return done;
+	}, { files });
+	assert.equal(r.outcome, "clean", r.summary);
+	assert.deepEqual(state(), before);
+	assert.deepEqual(readdirSync(tree.dir).sort(), ["comment.md", "history.json"]);
+});
+
+test("unusable review files are rejected before recording an attempt", async t => {
+	const { run, cwd, tree } = await fixture(t);
+	writeFileSync(join(cwd, "binary"), "a\0b");
+	writeFileSync(join(cwd, "latin"), Buffer.from([0x63, 0xe9]));
+	writeFileSync(join(cwd, "empty"), "\n");
+	writeFileSync(join(cwd, "half"), "x".repeat(200 * 1024));
+	writeFileSync(join(cwd, "other"), "y".repeat(200 * 1024));
+	const reviewer = t.mock.fn(async () => done);
+	for (const [files, error] of [[["binary"], /UTF-8/], [["latin"], /UTF-8/], [["empty"], /Empty/], [["."], /regular file/],
+		[["missing"], /ENOENT/], [["half", "other"], /256 KiB/]] as const) {
+		await assert.rejects(run(reviewer, { files: [...files] }), error);
+	}
+	assert.equal(reviewer.mock.callCount(), 0);
+	assert.deepEqual(history(tree.dir), []);
+	assert.deepEqual(readdirSync(tree.dir), []);
+});
+
+test("file and code reviews keep separate rounds, findings and requirements", async t => {
+	const { run, cwd, tree, change, base } = await fixture(t, 1);
+	const code = await run(async ({ log }) => { log(issue); return done; }, { base, requirements: "code criteria" });
+	writeFileSync(join(cwd, "report.md"), "first\n");
+	const files = ["report.md"];
+	await run(async ({ run, previous, log }) => {
+		assert.deepEqual([run.round, run.requirements, previous.length], [1, "", 0]);
+		log({ ...issue, title: "False claim", file: "report.md" });
+		return done;
+	}, { files, requirements: "report criteria" });
+	writeFileSync(join(cwd, "report.md"), "second\n");
+	await run(async ({ run, previous }) => {
+		// Past fullRounds, a report is still reviewed in full.
+		assert.deepEqual([run.round, run.scope, run.requirements], [2, "full", "report criteria"]);
+		assert.deepEqual(previous.map(f => f.title), ["False claim"]);
+		return done;
+	}, { files });
+	change("fixed");
+	await run(async ({ run, previous }) => {
+		assert.deepEqual([run.round, run.scope, run.base, run.requirements], [2, "fix", code.head, "code criteria"]);
+		assert.deepEqual(previous.map(f => f.title), [issue.title]);
+		return done;
+	});
+	const gap = async () => ({ summary: "Unverified", limits: ["Benchmark not supplied"] });
+	assert.equal((await run(gap, { files })).blocked, undefined);
+	assert.equal((await run(gap, { files })).blocked, true, "an unchanged snapshot has the same SHA");
+	assert.equal(history(tree.dir).length, 6);
 });
 
 test("reviewer Git stays within the pinned range, including when HEAD moves", async t => {

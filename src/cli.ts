@@ -10,9 +10,11 @@ import { plain } from "./history.ts";
 import { reviewReplies } from "./reply.ts";
 import { thinkingLevels, validateInput, type Input, type Progress, type Result } from "./schema.ts";
 
-const help = `Review committed changes. Run the session command without options for defaults.
+const help = `Review committed changes or named files. Run the session command without options for defaults.
   --cwd PATH           Worktree (default: current directory)
   --base REF           Local Git revision (previous target or default branch)
+  --file PATH          Review a report, plan or other text file against HEAD, not code changes.
+                       Repeat for more files or evidence. Relative to --cwd. Commit not needed; excludes --base.
   --requirements TEXT  Review criteria, not a request for approval (max 16000 characters)
   --model PROVIDER/ID --thinking LEVEL  Only when the user specifies both; no fallback.
                        Levels: ${thinkingLevels.join(", ")}
@@ -23,9 +25,11 @@ export function parseReviewArgs(args: string[]): Input {
 	const string = { type: "string" } as const;
 	const { values, tokens } = parseArgs({ args, tokens: true, options: {
 		cwd: string, base: string, requirements: string, model: string, thinking: string,
+		file: { type: "string", multiple: true },
 	} });
-	if (tokens.length !== Object.keys(values).length) throw new Error("Specify each option once.");
-	const { model, thinking, ...options } = values;
+	const { model, thinking, file: files, ...single } = values;
+	if (tokens.length !== Object.keys(values).length + (files ? files.length - 1 : 0)) throw new Error("Specify each option except --file once.");
+	const options = files ? { ...single, files } : single;
 	const parsed = model === undefined && thinking === undefined ? options : { ...options, reviewer: { model, thinking } };
 	return validateInput(parsed);
 }
@@ -82,7 +86,7 @@ export function registerCli(pi: ExtensionAPI, run: Run) {
 	let path: string | undefined, sequence = 0;
 	const hasBash = (tools: readonly string[]) => tools.includes("bash") &&
 		pi.getAllTools().some(t => t.name === "bash" && t.sourceInfo.source === "builtin");
-	const instruction = (socket: string) => `Review: node '${client.replaceAll("'", "'\\''")}' '${socket}' [OPTIONS]. Commit first, then run it alone with a long timeout. Run without options for defaults; --help for options.`;
+	const instruction = (socket: string) => `Review: node '${client.replaceAll("'", "'\\''")}' '${socket}' [OPTIONS]. Commit first, then run it alone with a long timeout. For reports or plans, use --file PATH (no commit needed). Run without options for defaults; --help for options.`;
 	const currentRule = () => instruction(path ?? "<session-dir>/cli");
 	const entry = fileURLToPath(new URL("./index.ts", import.meta.url));
 	pi.events.on("context:sources-v1", data => {

@@ -1,6 +1,6 @@
 # pi-review
 
-Independent code reviews for [Pi](https://pi.dev). Review committed changes and recheck fixes. No `pi-delegate` installation or separate API key required.
+Independent reviews for [Pi](https://pi.dev). Review committed changes, reports and plans, and recheck fixes. No `pi-delegate` installation or separate API key required.
 
 ## Install
 
@@ -19,6 +19,7 @@ Commit the change on a feature branch. Run `/review main` in that worktree, or a
 > Review this branch against main. The change should retain logged issues when a job is cancelled. Address blocking findings and re-review when required.
 
 - `/review [base]` starts a foreground review. The optional base is a local Git revision, not a PR URL. No fetch occurs.
+- `/review file PATH` checks a [report, plan or other text file](#review-a-report-or-plan) instead of code changes.
 - `/review recap` opens all rounds from the most recent settled review task in this terminal session, including reviews of other worktrees. Use ←/→ to switch rounds, ↑/↓ or Page Up/Down to scroll, and Esc to close.
 - `/review history` lists attempts, saved Pi sessions and findings for this worktree, newest first.
 - `/pi-review` (also `/review settings`) opens the menu. Choose **Review summary** to read the latest saved attempt in this worktree without starting a review. Scroll with the arrow keys or Page Up/Down and press Escape to return. Settings apply across projects via `review.json` in Pi's agent directory.
@@ -27,6 +28,20 @@ Commit the change on a feature branch. Run `/review main` in that worktree, or a
 The reviewer starts with the worktree path and pinned review range. No patch is sent up front. Pinned reads exclude staged, unstaged and untracked changes. A `clean` review means no blocking findings or coverage limits, not that tests passed. It can still include advisory findings. Run tests separately.
 
 Choosing a reviewer? [Compare model scores and costs by thinking level](MODEL-COMPARISON.md) on FrontierCode-AA 2.0, a coding benchmark rather than a test of review accuracy.
+
+## Review a report or plan
+
+Run `/review file audit/report.md`, or ask Pi to review the file. Agents use `--file PATH` (repeatable) or `"files": ["audit/report.md"]`. The reviewer checks:
+
+- **Claims:** references, numbers, quotes and described behavior against the repository at HEAD.
+- **Assumptions:** stated and unstated ones the conclusions depend on, and whether evidence supports them.
+- **Reasoning:** whether conclusions follow, and whether contrary evidence or better options were ignored.
+
+Errors that could change a conclusion or action are blocking. Wording and other minor points are advisory. If a conclusion depends on something the reviewer can't check, such as a benchmark or web source, the review is `incomplete` and `blocked`. Supply the evidence as another file and name it in `requirements`.
+
+You don't need to commit the files. Ignored and untracked files work, as do files outside the worktree, which appear under `.pi-review/` in findings. Paths are relative to the review's `cwd`, which must be in a Git repository with at least one commit. Name up to 20 UTF-8 text files, 256 KiB in total. The reviewer must read them in full; large diffs aren't omitted.
+
+Only the named files are added to HEAD. Other uncommitted changes stay excluded. The snapshot adds unreferenced Git objects, which Git eventually removes, and leaves your index, files and refs unchanged. Every round covers the full files. Reviews of the same files at the same HEAD share a cycle, separate from code reviews. `base` can't be combined with files.
 
 ## Agent interface
 
@@ -39,7 +54,7 @@ Both use the same review workflow, cancellation, results and re-review policy. T
 
 ### Direct tools
 
-Call `review` with `{}` for defaults. Optional inputs are `cwd` (relative to Pi’s working directory), `base`, `requirements` (up to 16,000 characters) and `reviewer` (only when the user specifies both model and thinking). For example:
+Call `review` with `{}` for defaults. Optional inputs are `cwd` (relative to Pi’s working directory), `base` or `files`, `requirements` (up to 16,000 characters) and `reviewer` (only when the user specifies both model and thinking). For example:
 
 ```json
 { "cwd": "/tmp/feature", "base": "main", "requirements": "Check cancellation." }
@@ -52,6 +67,7 @@ Pi gets one instruction with a runnable command, not a `review` tool declaration
 ```sh
 node '<extension>/src/cli.mjs' '<socket>'
 node '<extension>/src/cli.mjs' '<socket>' --help
+node '<extension>/src/cli.mjs' '<socket>' --file audit/report.md
 node '<extension>/src/cli.mjs' '<socket>' --cwd /tmp/feature --base main --requirements 'Cancelling a job retains confirmed findings.'
 ```
 
@@ -257,7 +273,7 @@ Both attempts can incur charges. Only configure a fallback provider you trust wi
 
 ## Data and limits
 
-Each selected provider receives the absolute worktree path, target, pinned commit IDs, review scope, requirements and prior findings. It also receives requested Git results and committed source excerpts. Only review repositories you trust and are authorized to share with that provider.
+For file reviews, the provider also receives the complete named files and the absolute paths of any outside the worktree. Each selected provider receives the absolute worktree path, target, pinned commit IDs, review scope, requirements and prior findings. It also receives requested Git results and committed source excerpts. Only review repositories you trust and are authorized to share with that provider.
 
 At either pinned commit (default head), the reviewer can read files (`read_file`), search text with `grep` (POSIX extended regex by default, or `literal: true` for a substring), find files recursively by glob (`find`) and list a directory (`ls`). `grep`, `find` and `ls` accept a repository-relative path. Both `grep` modes support `ignoreCase: true`. `find` matches basenames unless the glob contains `/`, in which case it matches paths relative to the selected directory. Use simple globs like `*.ts` or `src/**/*.ts` (at most four stars, no braces or extglobs, explicit leading dots).
 
