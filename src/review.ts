@@ -28,12 +28,14 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 	signal: AbortSignal, reviewer: Reviewer, progress?: (run: Run, attempt: number) => void): Promise<Result> {
 	return locked(dir, async runs => {
 		const name = await branch(cwd, signal);
-		const last = runs.at(-1)?.branch === name ? runs.at(-1) : undefined;
+		const head = await commit(cwd, "HEAD", signal);
+		// Inputs survive branch switches, but only consecutive reviews can share a cycle.
+		const last = runs.findLast(r => r.branch === name && (name !== "detached" || r.head === head));
 		const target = input.base ?? last?.target ?? await defaultTarget(cwd, signal);
 		const tip = await commit(cwd, target, signal);
-		const head = await commit(cwd, "HEAD", signal);
 		const mergeBase = (await git(cwd, ["merge-base", tip, head], false, signal)).trim();
-		const continuing = last && last.tip === tip && last.mergeBase === mergeBase && await ancestor(cwd, last.head, head, signal);
+		const continuing = last && last === runs.at(-1) && last.tip === tip && last.mergeBase === mergeBase
+			&& await ancestor(cwd, last.head, head, signal);
 		const attempt = runs.length + 1;
 		const cycle = continuing ? last.cycle : attempt;
 		const prior = runs.filter(r => r.cycle === cycle);

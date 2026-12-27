@@ -191,6 +191,54 @@ test("clean reviews need no checks and do not inherit legacy validation", async 
 	assert.match(readFileSync(next.report, "utf8"), /npm test: failed/);
 });
 
+test("returning to a branch restores its inputs but starts a fresh full review", async t => {
+	const { git, cwd, run, base, head, tree } = await fixture(t, 1);
+	git("branch", "staging", base);
+	git("branch", "-f", "main", head);
+	writeFileSync(join(cwd, "extra"), "extra");
+	git("add", "extra");
+	git("commit", "-qm", "Add extra");
+	const flagged: Reviewer = async ({ log }) => { log(issue); return done; };
+	await run(flagged, { base: "staging", requirements: "Check both files" });
+	git("checkout", "-qb", "other");
+	await run(flagged, { base: "main", requirements: "Only extra" });
+	git("checkout", "-q", "feature");
+	const resumed = await run(async ({ run, previous, inspection }) => {
+		assert.equal(run.target, "staging");
+		assert.equal(run.requirements, "Check both files");
+		assert.deepEqual(previous, []);
+		assert.equal(await inspection.inspect({ operation: "changes" }), "M\tcode\nA\textra\n");
+		return done;
+	});
+	assert.equal(resumed.outcome, "clean", resumed.summary);
+	assert.equal(resumed.base, base);
+	assert.equal(resumed.round, 1);
+	assert.equal(resumed.scope, "full");
+
+	await run(async () => done, { base: "main" });
+	await run(async () => done, { requirements: "Updated" });
+	git("checkout", "-q", "other");
+	await run(async () => done);
+	git("checkout", "-q", "feature");
+	await run(async () => done);
+	assert.deepEqual(history(tree.dir).slice(-4).map(r => [r.target, r.requirements]), [
+		["main", "Check both files"], ["main", "Updated"], ["main", "Only extra"], ["main", "Updated"],
+	]);
+});
+
+test("detached reviews retain inputs only for the same commit", async t => {
+	const { git, run, tree, change, base, head } = await fixture(t);
+	git("checkout", "-q", "--detach");
+	await run(async () => done, { base, requirements: "First commit" });
+	change("second commit");
+	await run(async () => done);
+	git("checkout", "-q", "--detach", head);
+	await run(async () => done);
+	assert.deepEqual(history(tree.dir).map(r => [r.target, r.requirements, r.round]), [
+		[base, "First commit", 1], ["refs/heads/main", "", 1], [base, "First commit", 1],
+	]);
+});
+
 test("re-review receives findings without resolution steps and retains legacy notes until cycle reset", async t => {
 	const { tree, run, change, git } = await fixture(t);
 	const r = await run(async ({ log }) => { log(issue); log({ ...issue, severity: "low" }); return done; }, { requirements: "Save records" });

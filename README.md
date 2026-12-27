@@ -60,7 +60,7 @@ The `review` card shows the reviewer model and effective thinking level. While r
 
 While the CLI runs, the card shows the size of the pinned diff beside the model, for example **Diff: 8 files +342 −86**. This counts files and lines added and removed, not review progress. A fix-only round counts just the fixes. Git counts a detected rename once and binary changes as files without text lines. The totals wrap together on narrow cards. If Git can't compute them, the card shows **Diff size unavailable** and the review continues.
 
-The after-task and saved review summaries show whether another review is required. When `rereview` is true, run the CLI again after committing fixes or resolving blockers. When it is false, fix all blocking findings and verify locally without another review. If checks pass and nothing is blocked, proceed with authorized delivery. Never retry while blocked. Requirements are retained on the same branch. The reviewer independently reassesses previous findings, not earlier verdicts. Even with custom checks or a fix-only diff, the reviewer must log unresolved findings again; they do not carry over automatically.
+The after-task and saved review summaries show whether another review is required. When `rereview` is true, run the CLI again after committing fixes or resolving blockers. When it is false, fix all blocking findings and verify locally without another review. If checks pass and nothing is blocked, proceed with authorized delivery. Never retry while blocked. Requirements are retained on the same branch. With a detached HEAD, only reviews of the same commit can supply a previous target or requirements. The reviewer independently reassesses previous findings, not earlier verdicts. Even with custom checks or a fix-only diff, the reviewer must log unresolved findings again; they do not carry over automatically.
 
 ### Bash and Codemode
 
@@ -214,6 +214,8 @@ Pi Review compares the percentage used with the percentage of time elapsed in Cl
 - Return to the primary when **both** windows are at most **5 points ahead**. The gap prevents frequent switches. Use ←/→ to adjust whole points (`0 ≤ returnAt < switchAt ≤ 100`).
 
 The running card and live details show the readings used for that decision. With switching enabled, Pi Review shares Claude Bridge readings from chat and review responses across sessions using the same Pi agent directory. Even the first review in a new session can switch. The local `review-usage-5h.json` and `review-usage-7d.json` files contain only utilization, reset time and receipt time. Use separate Pi agent directories for different Claude accounts.
+
+Each window has its own short-lived `.json.lock` directory so a delayed writer cannot replace a newer reading. If a lock is unavailable, the session keeps its reading locally. After a crash, verify no session is writing before removing a leftover empty lock directory.
 
 Readings expire at reset or after 30 minutes, whichever comes first. If neither window is fresh, Pi Review tries once to refresh Claude Code’s plan usage before choosing a reviewer. It uses the SDK bundled with Pi’s user-level npm installation of `pi-claude-bridge`, waits up to five seconds and sends no model prompt. There is no background polling.
 

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Returning to a branch restores its review target and requirements while starting a fresh review cycle. Detached reviews reuse inputs only for the same commit.
+
+- Keep the quota-saving reviewer after a failed refresh until both windows recover from measured pressure. Delayed updates no longer overwrite newer shared quota readings.
+
 - Stopping a review during range discovery now cancels the active Git command and frees the worktree for an immediate retry.
 
 - Label the review CLI section and live rule via `context:sources-v1`.

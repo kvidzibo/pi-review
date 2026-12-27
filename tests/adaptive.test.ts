@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -78,6 +79,28 @@ test("sessions refresh each shared window independently without extending its li
 	assert.equal(first.decide(config, opus, now + 1900)?.usage, "");
 });
 
+test("a delayed process cannot roll back a newer shared window", t => {
+	const dir = mkdtempSync(join(tmpdir(), "pi-review-usage-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const child = (code: string) => execFileSync(process.execPath, ["--experimental-strip-types", "--input-type=module", "-e", `
+		import { AdaptiveReviewer } from ${JSON.stringify(new URL("../src/adaptive.ts", import.meta.url))};
+		const tracker = new AdaptiveReviewer(process.argv[1]);
+		${code}
+	`, dir], { encoding: "utf8" });
+	const newer = { headers: { [header + "5h-utilization"]: ".6", [header + "5h-reset"]: String(now + 14400) } };
+	const delayed = new AdaptiveReviewer(dir, () => {
+		// The older sample is already captured. Let another process publish first.
+		child(`tracker.observe(${JSON.stringify(newer)}, ${now + 1});`);
+		return true;
+	});
+	delayed.observe(readings(.3, .41), now);
+	const fresh = JSON.parse(child(`console.log(JSON.stringify(tracker.decide(${JSON.stringify(config)}, ${JSON.stringify(opus)}, ${now + 1})))`));
+	assert.equal(fresh.usage, "5h 60% · 7d 41%");
+	assert.equal(fresh.saving, true);
+	assert.equal(delayed.decide(config, opus, now + 1800)?.usage, "5h 60%");
+	assert.equal(delayed.decide(config, opus, now + 1801)?.usage, "");
+});
+
 test("sharing is opt-in, stores only pacing inputs and tolerates a broken cache", t => {
 	const dir = mkdtempSync(join(tmpdir(), "pi-review-usage-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -99,6 +122,18 @@ test("sharing is opt-in, stores only pacing inputs and tolerates a broken cache"
 	const unavailable = new AdaptiveReviewer(path);
 	unavailable.observe(event, now);
 	assert.equal(unavailable.decide(config, opus, now)?.saving, true);
+});
+
+test("a locked window stays local without blocking the other window", t => {
+	const dir = mkdtempSync(join(tmpdir(), "pi-review-usage-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+	const lock = join(dir, "review-usage-5h.json.lock");
+	mkdirSync(lock);
+	const tracker = new AdaptiveReviewer(dir);
+	tracker.observe(readings(.6, .41), now);
+	assert.equal(tracker.decide(config, opus, now)?.usage, "5h 60% · 7d 41%");
+	assert.equal(new AdaptiveReviewer(dir).decide(config, opus, now)?.usage, "7d 41%");
+	assert.deepEqual(readdirSync(lock), []);
 });
 
 function bridge(t: TestContext) {
@@ -169,6 +204,30 @@ test("a concurrent chat response wins for its window without hiding refreshed we
 	assert.equal(result?.saving, true);
 });
 
+test("failed refresh preserves measured saving until both windows recover", async t => {
+	const { tracker, mock, signal } = bridge(t);
+	t.mock.timers.enable({ apis: ["Date"], now: now * 1000 });
+	tracker.observe(readings(.6, .41));
+	assert.equal((await tracker.select(config, opus, signal))?.saving, true);
+	t.mock.timers.tick(1800 * 1000);
+	mock.usage = async () => { throw new Error("unavailable"); };
+	const unavailable = await tracker.select(config, opus, signal);
+	assert.equal(mock.calls, 1);
+	assert.equal(unavailable?.usage, "");
+	assert.equal(unavailable?.saving, true);
+
+	const time = now + 1800;
+	const week = (used: number) => tracker.observe({ headers: {
+		[header + "7d-utilization"]: String(used), [header + "7d-reset"]: String(time + 7 * 86400 * .8),
+	} });
+	week(.3); // Ten points ahead: below switchAt, above returnAt.
+	assert.equal((await tracker.select(config, opus, signal))?.saving, true);
+	tracker.observe({ headers: { [header + "5h-utilization"]: ".25", [header + "5h-reset"]: String(time + 14400) } });
+	assert.equal((await tracker.select(config, opus, signal))?.saving, true);
+	week(.25);
+	assert.equal((await tracker.select(config, opus, signal))?.saving, false);
+});
+
 test("unavailable, invalid or failed refresh conserves quota; cancellation still stops selection", async t => {
 	const { tracker, mock, signal } = bridge(t);
 	for (const usage of [
@@ -185,7 +244,8 @@ test("unavailable, invalid or failed refresh conserves quota; cancellation still
 	} });
 	// Ten points ahead in one window: below switchAt but above returnAt.
 	assert.equal((await tracker.select(config, opus, signal))?.saving, false);
-	tracker.observe({ headers: { [header + "5h-utilization"]: ".3", [header + "5h-reset"]: String(time + 14400) } }, time - 1800);
+	// Expire the successful refresh rather than overwriting it with an older sample.
+	t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 1800 * 1000 });
 	mock.usage = () => new Promise(() => {});
 	const controller = new AbortController();
 	const pending = tracker.select(config, opus, controller.signal);
