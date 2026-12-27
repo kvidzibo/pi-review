@@ -305,15 +305,20 @@ export default async function worker(pi: ExtensionAPI) {
 		calls = message.content.filter(c => c.type === "toolCall");
 		if (message.stopReason === "length") fail(ctx, "Reviewer stopped: length");
 	});
-	pi.on("turn_end", ({ message, toolResults }, ctx) => {
+	pi.on("turn_end", ({ message, toolResults, entries }, ctx) => {
 		if (message.role !== "assistant") return;
 		// Provider failures have no tools. Let Pi persist them before a hard limit
 		// can stop this worker and start the fallback.
 		if (message.stopReason === "error") return send({ type: "answer", message: { ...message, content: [] } });
 		if (report && toolResults.length === 1 && toolResults[0].toolName === "finish_review" && !toolResults[0].isError) {
 			send({ type: "report", report });
-		} else if (++turns >= 60 && calls.length) {
+		} else if (++turns >= 60) {
 			fail(ctx, "Reviewer reached the 60-turn limit.");
+		} else if (message.stopReason === "stop" && !calls.length) {
+			// Models sometimes print the report as text. Text never counts, but the review need not be lost.
+			if (++corrections > 5) return fail(ctx, "Reviewer exceeded the tool correction limit.");
+			const content = "The review is not submitted. Text does not count. Finish any remaining work, then call finish_review alone.";
+			return { entries: [...entries, { type: "custom_message" as const, customType: "pi-review-finish", content, display: true }], continue: true };
 		}
 		report = undefined;
 	});

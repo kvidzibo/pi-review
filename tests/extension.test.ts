@@ -1559,7 +1559,7 @@ test("an unwritable initial report consumes no attempt and never starts a review
 test("unavailable pins switch once; no switch on cancellation, protocol errors, overflow or when disabled", async t => {
 	const { answers, run, config, requests, diff, finish } = await fallbackReview(t);
 	for (const error of ["400 invalid request", "Provider returned error: maximum context length is 4096", []]) {
-		answers.push(error);
+		answers.push(...typeof error === "string" ? [error] : Array(6).fill(error));
 		assert.equal((await run()).details.status, "failed");
 	}
 	const abort = new AbortController();
@@ -1570,14 +1570,14 @@ test("unavailable pins switch once; no switch on cancellation, protocol errors, 
 		answers.push("insufficient_quota");
 		assert.equal((await run()).details.status, "failed");
 	}
-	assert.deepEqual(requests.map(r => r.provider), Array(6).fill("one"));
+	assert.deepEqual(requests.map(r => r.provider), Array(11).fill("one"));
 	config({ model: "missing/model", fallbackModel: "two/team/backup" });
 	answers.push(diff, finish);
 	assert.equal((await run()).details.fallback?.from, "missing/model");
 	config({ fallbackModel: "missing/backup" });
 	answers.push("model_not_found");
 	assert.match((await run()).details.summary, /model_not_found.*missing\/backup.*No fallback model/);
-	assert.deepEqual(requests.slice(6).map(r => r.provider), ["two", "two", "one"]);
+	assert.deepEqual(requests.slice(11).map(r => r.provider), ["two", "two", "one"]);
 });
 
 function savedReplies(cwd: string, parent: SessionManager, id?: string) {
@@ -1768,7 +1768,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	line();
 	assert.ok(click(9)?.handled);
 	assert.equal(overview, undefined);
-	answers.push([]);
+	answers.push([diff], "400 invalid request");
 	await command.handler("", ctx);
 	assert.match(line(), / Failed ↻ 2 runs .+ \$0\.08 Tasks 2$/);
 	answers.push([diff], [finish()]);
@@ -2016,7 +2016,7 @@ test("only current task review results reach the terminal once at settlement", a
 	const finish = (summary: string, limits: string[] = []) => call("finish_review", { summary, limits, blocked: !!limits.length });
 	const run = async (...calls: ReturnType<typeof call>[]) => {
 		if (calls.length) answers.push(reviewDiff, ...calls.map(action => [action]));
-		else answers.push([]);
+		else answers.push("400 invalid request");
 		return runReview(ctx as unknown as ExtensionContext, {});
 	};
 	const mode = (taskSummary: string) => writeFileSync(join(cwd, "review.json"), JSON.stringify({ taskSummary }));
@@ -2086,7 +2086,7 @@ test("only current task review results reach the terminal once at settlement", a
 	await settle();
 	assert.match(notices[5], /Failed.*Review failed/s);
 
-	answers.push([]);
+	answers.push("400 invalid request");
 	await commands.review.handler("", ctx);
 	assert.equal(levels[6], "error");
 	assert.match(notices[6], /\[review\] × Failed.*Round 14.*Review failed.*comment\.md/s);
@@ -2495,10 +2495,15 @@ test("agent review runs a separate Pi CLI with an isolated transcript and reject
 	answers.push([call("git", { operation: "changes" })], [empty], [call("git", { operation: "diff" })], [empty]);
 	assert.equal((await execute()).details.outcome, "clean");
 	assert.match(JSON.stringify(transcripts.at(-2)!.messages.at(-1)), /Missing complete git diff/);
+	// A report printed as text is not accepted, but the same session can still submit it.
+	answers.push([call("git", { operation: "diff" })], [], [empty]); // [] stops with text only.
+	const nudged = await execute();
+	assert.equal(nudged.details.outcome, "clean", nudged.details.summary);
+	assert.match(JSON.stringify(transcripts.at(-1)!.messages.at(-1)), /call finish_review alone/);
 	for (const bad of [[], [call("bash", {})], [finish]]) {
 		const before = transcripts.length;
 		const billed: number = accounted;
-		answers.push(...Array.from({ length: bad.length ? 6 : 1 }, () => bad));
+		answers.push(...Array.from({ length: 6 }, () => bad));
 		const failure = await execute();
 		assert.equal(failure.result.status, "failed");
 		assert.equal(failure.details.rereview, true);
@@ -2507,8 +2512,8 @@ test("agent review runs a separate Pi CLI with an isolated transcript and reject
 		assert.equal(last?.type, "custom_message");
 		assert.equal(last.content, failure.details.summary);
 		assert.deepEqual(transcripts[before].messages.map(m => m.role), ["system", "user"]);
-		if (bad.length) assert.match(failure.details.summary, /correction limit/);
-		assert.equal(accounted - billed, bad.length ? 6 : 1);
+		assert.match(failure.details.summary, /correction limit/);
+		assert.equal(accounted - billed, 6);
 		assert.match(JSON.stringify(transcripts.at(-1)), /R1-F1/);
 	}
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Ask the reviewer to continue when it stops without calling `finish_review`, for example after printing its report as text. Previously the whole review failed.
+
 - Show whether each round required re-review in the compact and detailed review summaries. The compact summary now lists one round per row.
 
 - Mark finished reviews that need another round with `↻` in the bottom bar, cards, summaries and Reviews. Cards with blocking findings now also say when re-review isn’t required.
