@@ -41,7 +41,7 @@ Errors that could change a conclusion or action are blocking. Wording and other 
 
 You don't need to commit the files. Ignored and untracked files work, as do files outside the worktree, which appear under `.pi-review/` in findings. Paths are relative to the review's `cwd`, which must be in a Git repository with at least one commit. Name up to 20 UTF-8 text files, 256 KiB in total. The reviewer must read them in full; large diffs aren't omitted.
 
-Only the named files are added to HEAD. Other uncommitted changes stay excluded. The snapshot adds unreferenced Git objects, which Git eventually removes, and leaves your index, files and refs unchanged. Every round covers the full files. Reviews of the same files at the same HEAD share a cycle, separate from code reviews. `base` can't be combined with files.
+Only the named files are added to HEAD. Other uncommitted changes stay excluded. The snapshot adds unreferenced Git objects, which Git eventually removes, and leaves your index, files and refs unchanged. Every round covers the full files. Consecutive reviews of the same files at the same HEAD share a cycle, separate from code reviews and other files. `base` can't be combined with files.
 
 ## Agent interface
 
@@ -145,7 +145,7 @@ Add `globinclude pi-review.conf` to `kitty.conf` if not already present, then re
 
 ### After Pi finishes
 
-When the agent requests a review, a terminal notification shows one card per worktree once Pi finishes retries and queued follow-ups. Each verdict applies only to its reviewed range. Compact cards lead with the latest verdict. For multiple attempts, the card shows their count and total review time. Earlier reviewer gaps remain unconfirmed unless a later review covers the same pinned base and head without reviewer gaps in the same cycle. Limits repeated on the latest range appear as current limits, not new warnings.
+When the agent requests a review, a terminal notification shows one card per worktree once Pi finishes retries and queued follow-ups. Each reviewed set of files gets its own card. Each verdict applies only to its reviewed range. Compact cards lead with the latest verdict. For multiple attempts, the card shows their count and total review time. Earlier reviewer gaps remain unconfirmed unless a later review covers the same pinned base and head without reviewer gaps in the same cycle. Limits repeated on the latest range appear as current limits, not new warnings.
 
 When a multi-round recap would overflow the terminal, Pi shows a shorter overview with the latest range and verdict, earlier coverage warnings and a link to `/review recap` for the full evidence. The recap is kept in memory until another review task settles, the session changes or Pi reloads. The notification adds nothing to model context and doesn't run another review. Manual `/review` commands don't trigger a second notification.
 

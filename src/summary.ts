@@ -32,6 +32,7 @@ export function reviewNotice(r: Result, durationMs: number) {
 export interface ReviewGroup {
 	cwd: string;
 	target: string;
+	files?: string; // Identifies the reviewed file set. Its verdict says nothing about code or other files.
 	rounds: { r: Result; durationMs: number }[];
 }
 
@@ -131,7 +132,7 @@ function roundRows(groups: ReviewGroup[], theme: Theme, width: number) {
 }
 
 function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof earlierGaps>, mode: Settings["taskSummary"] | "overview", theme: Theme, width: number) {
-	const { cwd, target, rounds } = groups.at(-1)!;
+	const { cwd, target, files, rounds } = groups.at(-1)!;
 	const { r: last } = rounds.at(-1)!;
 	const attempts = groups.flatMap(group => group.rounds);
 	const muted = (s: string) => theme.fg("muted", s);
@@ -141,7 +142,7 @@ function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof e
 	const total = attempts.reduce((sum, a) => sum + a.durationMs, 0);
 	const stats = `${attempts.length} review${attempts.length === 1 ? "" : "s"} · ${duration(total)}`;
 	if (mode === "overview") {
-		const dir = plain(cwd);
+		const dir = plain(files ? `${cwd} vs ${target}` : cwd);
 		const gap = width - visibleWidth(title) - visibleWidth(dir) - visibleWidth(stats) - 2;
 		const header = gap >= 2 ? [title + muted("  " + dir + " ".repeat(gap) + stats)] : [title + muted("  " + stats), muted(dir)];
 		const lines = [...header, "",
@@ -229,9 +230,10 @@ export function taskSummary(groups: ReviewGroup[], mode: Settings["taskSummary"]
 	if (mode === "off") return "";
 	const trees = new Map<string, ReviewGroup[]>();
 	for (const group of groups) {
-		const cycles = trees.get(group.cwd) ?? [];
+		const key = JSON.stringify([group.cwd, group.files]);
+		const cycles = trees.get(key) ?? [];
 		cycles.push(group);
-		trees.set(group.cwd, cycles);
+		trees.set(key, cycles);
 	}
 	const cards = [];
 	for (const cycles of trees.values()) {

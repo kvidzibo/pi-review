@@ -103,21 +103,41 @@ test("unusable review files are rejected before recording an attempt", async t =
 	rmSync(join(cwd, "code"));
 	mkdirSync(join(cwd, "code"));
 	writeFileSync(join(cwd, "code", "report.md"), "report\n");
-	const outside = mkdtempSync(join(tmpdir(), "pi-review-outside-"));
-	t.after(() => rmSync(outside, { force: true, recursive: true }));
-	const external = join(outside, "a.md"), copy = join(cwd, ".pi-review", external);
-	mkdirSync(join(copy, ".."), { recursive: true });
-	writeFileSync(external, "one\n");
-	writeFileSync(copy, "two\n");
 	const reviewer = t.mock.fn(async () => done);
 	for (const [files, error] of [[["binary"], /UTF-8/], [["latin"], /UTF-8/], [["empty"], /Empty/], [["."], /regular file/],
 		[["missing"], /ENOENT/], [["half", "other"], /256 KiB/],
-		[["code/report.md"], /file and as a directory|cannot add/], [[external, copy], /separately/]] as const) {
+		[["code/report.md"], /file and as a directory|cannot add/], [["code", "missing"], /regular file/]] as const) {
 		await assert.rejects(run(reviewer, { files: [...files] }), error);
 	}
 	assert.equal(reviewer.mock.callCount(), 0);
 	assert.deepEqual(history(tree.dir), []);
 	assert.deepEqual(readdirSync(tree.dir), []);
+});
+
+test("different files never share a snapshot path, and symlinks resolve before parents", { skip: process.platform === "win32" }, async t => {
+	const { run, cwd, git, tree } = await fixture(t);
+	const outside = mkdtempSync(join(tmpdir(), "pi-review-outside-"));
+	t.after(() => rmSync(outside, { force: true, recursive: true }));
+	mkdirSync(join(outside, "v2"));
+	symlinkSync(join(outside, "v2"), join(cwd, "current"));
+	const external = join(outside, "report.md"), copy = join(cwd, ".pi-review", external);
+	mkdirSync(join(copy, ".."), { recursive: true });
+	writeFileSync(external, "outside\n");
+	writeFileSync(copy, "copy\n");
+	writeFileSync(join(cwd, "report.md"), "root\n");
+	const read = (files: string[], pattern: RegExp) => run(async ({ inspection, run }) => {
+		assert.equal(run.round, 1);
+		assert.equal(inspection.remaining.size, files.length);
+		assert.match(await inspection.inspect({ operation: "diff" }), pattern);
+		return done;
+	}, { files });
+	assert.equal((await read([external, copy], /\+(outside[^]*\+copy|copy[^]*\+outside)/)).outcome, "clean");
+	assert.equal((await read(["current/../report.md"], /\+outside/)).outcome, "clean");
+	assert.equal((await read([copy], /\+copy/)).outcome, "clean");
+	git("add", "-f", ".pi-review");
+	git("commit", "-qm", "Track reserved path");
+	await assert.rejects(read([external], /outside/), /reserved/);
+	assert.equal(history(tree.dir).length, 3);
 });
 
 test("file and code reviews keep separate rounds, findings and requirements", async t => {

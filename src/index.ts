@@ -7,7 +7,7 @@ import { registerCli } from "./cli.ts";
 import { disposition, findingCount, findingStats } from "./findings.ts";
 import { diffSize, worktree } from "./git.ts";
 import { describe, history, plain } from "./history.ts";
-import { review } from "./review.ts";
+import { review, reviewsFiles } from "./review.ts";
 import { createReviewer } from "./reviewer.ts";
 import { defaults, sessionReview, type CardResult, type Input, type Progress, type Result, type Run, type Settings } from "./schema.ts";
 import { openSettings, readSettings } from "./settings.ts";
@@ -178,10 +178,9 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 				const durationMs = failedDuration ?? current.durationMs;
 				if (via && ctx.mode === "tui") {
 					const key = `${tree.cwd}:${current.cycle}`;
-					const group = pending.get(key) ?? { cwd: tree.cwd, target: current.target, rounds: [] };
+					const group = pending.get(key) ?? { cwd: tree.cwd, target: current.target, rounds: [],
+						...(reviewsFiles(current) && { files: current.branch }) };
 					group.rounds.push({ r: shown, durationMs });
-					// File and code cycles can interleave. Keep this worktree's latest review last.
-					if ([...pending.values()].findLast(g => g.cwd === tree.cwd) !== group) pending.delete(key);
 					pending.set(key, group);
 				}
 				// The status can outlive comment.md, which is replaced on the next attempt.

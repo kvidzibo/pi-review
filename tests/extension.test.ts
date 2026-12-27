@@ -2121,7 +2121,7 @@ test("only current task review results reach the terminal once at settlement", a
 	assert.deepEqual(fix.details.limits, []);
 	assert.equal(notices.length, 8); // Issues-only mode: the earlier gap was covered on the same pinned range.
 
-	// A code cycle can resume after a report. The recap still ends with the latest review.
+	// A code cycle can resume after a report. Neither verdict hides the other.
 	mode("detailed");
 	writeFileSync(join(cwd, "report.md"), "claim\n");
 	await run(finish("Code first"));
@@ -2129,7 +2129,8 @@ test("only current task review results reach the terminal once at settlement", a
 	await runReview(ctx as unknown as ExtensionContext, { files: ["report.md"] });
 	await run(issue, finish("Code last"));
 	await settle();
-	assert.match(notices.at(-1)!, /Report between.*Code first.*Code last/s);
+	assert.equal(notices.at(-1)!.match(/\[review summary\]/g)?.length, 2);
+	assert.match(notices.at(-1)!, /Code first.*Code last.*HEAD · report\.md.*Report between/s);
 });
 
 test("the reviewer gets omission notices instead of paging through generated assets", async t => {
