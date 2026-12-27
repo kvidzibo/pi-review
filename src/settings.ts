@@ -22,7 +22,7 @@ export function parseSettings(raw: string): Settings {
 	}
 	const settings = { ...defaults, ...current };
 	if (!Value.Check(settingsSchema, settings)) {
-		throw new Error("Invalid review.json. Expected optional model and fallbackModel (provider/id), contextPreset (preset name), providerExtensions (PROVIDER=PATH strings), thinking, fallbackThinking, fullRounds (1–100), mediumLimit (0–100), taskSummary (compact, detailed, issues, off), adaptive (enabled boolean, optional savingModel claude-bridge/id, integer points 0 ≤ returnAt < switchAt ≤ 100), statusIcon (boolean), bottomBar (short, round, elapsed, findings, result, runs, total as booleans).");
+		throw new Error("Invalid review.json. Expected optional model and fallbackModel (provider/id), contextPreset (preset name), providerExtensions (PROVIDER=PATH strings), thinking, fallbackThinking, fullRounds (1–100), mediumLimit (0–100), taskSummary (compact, detailed, issues, off), adaptive (enabled boolean, optional savingModel claude-bridge/id, integer points 0 ≤ returnAt < switchAt ≤ 100), statusIcon (boolean), bottomBar (short, round, elapsed, findings, result, runs, total, cost as booleans).");
 	}
 	return settings;
 }
@@ -86,7 +86,7 @@ function menuItems(ctx: ExtensionContext, settings: Settings, preset?: string): 
 			note: "This worktree only", help: "Open the latest saved review in this worktree without running a new one." },
 		{ group: results, id: "taskSummary", label: "After-task recap", value: summaryLabels[settings.taskSummary], aliases: "after task summary recap issues",
 			note: "When Pi finishes", help: "Show a terminal recap when Pi finishes. Issues include advisories, limits and failed reviews." },
-		{ group: results, id: "bottomBar", label: "Bottom bar", value: bottomBarLabel(settings), aliases: "fields format footer status",
+		{ group: results, id: "bottomBar", label: "Bottom bar", value: bottomBarLabel(settings), aliases: "fields format footer status cost",
 			note: "Review status in the footer", help: "Choose the fields and format shown during and after a review." },
 		{ group: config, id: "json", label: "Edit raw JSON", value: "review.json", aliases: "file",
 			note: "Open in Pi’s editor", help: "Open the global review.json file in Pi’s editor." },

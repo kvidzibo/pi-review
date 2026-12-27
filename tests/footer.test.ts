@@ -355,5 +355,8 @@ test("paired short fields use minimum widths without truncating review data", ()
 	assert.equal(stripTerminalSequences(statusLine(theme, settings, { ...finished, runs: 123, outcome: "incomplete" })), "\uf4af  \u00a00:09 ×123 Incomplete");
 	assert.equal(stripTerminalSequences(statusLine(theme, { ...settings, statusIcon: false }, running)), "[review] 9s R1");
 	assert.equal(stripTerminalSequences(statusLine(theme, { bottomBar: { short: true, round: false } }, running)), "\uf4af  9s");
+	const onlyCost = { result: false, runs: false, total: false };
+	assert.equal(statusLine(theme, { bottomBar: onlyCost }, { ...finished, cost: 0 }), "\uf4af  $0.00");
+	assert.equal(statusLine(theme, { bottomBar: { ...onlyCost, cost: false } }, { ...finished, cost: 1.26 }), "");
 	assert.equal(stripTerminalSequences(statusLine(theme, {}, running)), "\uf4af  9s Round 1");
 });

@@ -46,14 +46,14 @@ const diffSize = Type.Optional(Type.Union([Type.Null(), Type.Object({
 }, strict)]));
 
 // Older sessions have no thinking level; don't infer one from current settings.
-export const cardResult = Type.Object({ ...result.properties, thinking: Type.Optional(Type.String()) }, strict);
+export const cardResult = Type.Object({ ...result.properties, cost: Type.Optional(Type.Number({ minimum: 0 })), thinking: Type.Optional(Type.String()) }, strict);
 export type CardResult = Static<typeof cardResult>;
 export const sessionReview = Type.Object({
 	parentId: Type.String(), cwd: Type.String(), durationMs: Type.Number({ minimum: 0 }), result: cardResult,
 	attempt: Type.Optional(Type.Integer({ minimum: 1 })), diffSize, cli: Type.Optional(Type.Boolean()),
 });
 export const progress = Type.Object({
-	diffSize,
+	diffSize, cost: cardResult.properties.cost,
 	pace: Type.Optional(Type.Object({ usage: Type.String(), saving: Type.Boolean(), reason: Type.String() }, strict)),
 	status: Type.Literal("running"), round: result.properties.round, scope: result.properties.scope,
 	head: Type.String(), model: Type.String(), fallback, thinking: Type.String(), count: Type.Integer(),
@@ -66,7 +66,7 @@ export const legacyValidation = Type.Array(Type.Object({
 	check: text(256), result: StringEnum(["passed", "failed", "inconclusive"] as const), details: Type.Optional(Type.String({ maxLength: 4096 })),
 }, strict), { maxItems: 64 });
 
-export interface Run extends Omit<Result, "report"> {
+export interface Run extends Omit<CardResult, "report"> {
 	reportFailed?: boolean;
 	interruptedFindings?: Result["findings"];
 	branch: string;
@@ -96,7 +96,7 @@ export const settingsSchema = Type.Object({
 	statusIcon: Type.Optional(Type.Boolean()),
 	bottomBar: Type.Optional(Type.Partial(Type.Object({
 		short: Type.Boolean(), round: Type.Boolean(), elapsed: Type.Boolean(), findings: Type.Boolean(),
-		result: Type.Boolean(), runs: Type.Boolean(), total: Type.Boolean(),
+		result: Type.Boolean(), runs: Type.Boolean(), total: Type.Boolean(), cost: Type.Boolean(),
 	}), strict)),
 	model: Type.Optional(modelPin),
 	fallbackModel: Type.Optional(modelPin),

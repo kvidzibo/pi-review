@@ -100,6 +100,9 @@ export function registerReviews(pi: ExtensionAPI) {
 		let shown: Result | undefined;
 		let failedDuration: number | undefined;
 		let display: ReturnType<ReviewStatus["start"]> | undefined;
+		const card = (result: Result, run: Run): CardResult => ({
+			...result, thinking: run.thinking, ...(run.cost !== undefined && { cost: run.cost }),
+		});
 		const interrupted = (run: Run, status: "failed" | "cancelled", summary: string): Result => ({
 			base: run.base, head: run.head, scope: run.scope, model: run.model, findings: run.findings,
 			limits: run.limits, fallback: run.fallback, sessionId: run.sessionId, round: attempt,
@@ -113,7 +116,7 @@ export function registerReviews(pi: ExtensionAPI) {
 		active.set(tree.dir, { controller, checkpoint() {
 			if (!current) return;
 			const result = interrupted(current, "cancelled", "Review cancelled by session shutdown.");
-			saveAttempt(structuredClone({ ...result, thinking: current.thinking }), performance.now() - started);
+			saveAttempt(structuredClone(card(result, current)), performance.now() - started);
 		} });
 		const refresh = () => {
 			if (cancel.aborted) return;
@@ -127,6 +130,7 @@ export function registerReviews(pi: ExtensionAPI) {
 			if (ctx.mode !== "tui") return update(`${line} · ${target}`);
 			const progress: Progress = { status: "running", round, scope, head, model, thinking, ...stats, toolCalls, elapsed,
 				...(fallback ? { fallback } : pace && { pace }) };
+			if (current.cost !== undefined) progress.cost = current.cost;
 			if (size !== undefined) progress.diffSize = size;
 			display?.({ ...progress, findings });
 			update(`${line} · ${elapsed} elapsed · ${target}`, progress);
@@ -153,7 +157,7 @@ export function registerReviews(pi: ExtensionAPI) {
 				refresh();
 			});
 			shown = ctx.mode === "tui" ? { ...r, round: attempt! } : r;
-			return { result: r, details: { ...shown, thinking: current!.thinking }, durationMs: performance.now() - started };
+			return { result: r, details: card(shown, current!), durationMs: performance.now() - started };
 		} catch (error) {
 			// A persistence error after the first progress update still consumed a visible round.
 			failedDuration = performance.now() - started;
@@ -172,7 +176,7 @@ export function registerReviews(pi: ExtensionAPI) {
 					pending.set(key, group);
 				}
 				// The status can outlive comment.md, which is replaced on the next attempt.
-				const result = { ...shown, thinking: current.thinking, report: "" };
+				const result = card({ ...shown, report: "" }, current);
 				display?.(result, durationMs, size ?? null);
 				saveAttempt(result, durationMs);
 			}

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Show review costs on live and saved cards and in Reviews. Toggle the session total with **Bottom bar → Combined cost** in either format.
+
 - Preview the review CLI instruction in Pi Context Startup without opening the session socket.
 
 - **Breaking:** Replace the model-facing `review` tool with a session CLI. Pi now gets one runnable command; `--help` explains flags and JSON results carry next steps. The reviewer uses pinned reads, not live Bash. Use `/reload` to switch existing sessions. Manual commands are unchanged.
