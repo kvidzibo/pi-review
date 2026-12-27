@@ -1670,7 +1670,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	await runReview({ ...ctx, cwd: tmpdir() } as unknown as ExtensionContext, { cwd }, undefined, () => {
 		if (!live.length) {
 			const running = line();
-			assert.match(running, /^界 cache \uf4af  .+ Round 1 Tasks 2$/);
+			assert.match(running, /^界 cache \uf4af  Round 1 .+ Tasks 2$/);
 			assert.equal(click(8), undefined);
 			assert.equal(click(visibleWidth(line()) - 4), undefined);
 			assert.equal(click(10, "left", 1), undefined);
@@ -1692,7 +1692,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	assert.doesNotMatch(screen(), /● Running/);
 	assert.ok(screen().includes(cwd));
 	assert.doesNotMatch(screen(), /comment\.md/);
-	assert.match(line(), /\uf4af  .+ 1 run \$0\.06 1 blocking Tasks 2$/);
+	assert.match(line(), /\uf4af  1 blocking 1 run .+ \$0\.06 Tasks 2$/);
 	const firstFooter = line();
 	await events.agent_settled({ type: "agent_settled" }, ctx);
 	assert.equal(line(), firstFooter);
@@ -1702,12 +1702,12 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	assert.equal(overview, undefined);
 	answers.push([]);
 	await command.handler("", ctx);
-	assert.match(line(), / 2 runs \$0\.08 Failed Tasks 2$/);
+	assert.match(line(), / Failed 2 runs .+ \$0\.08 Tasks 2$/);
 	answers.push([diff], [finish()]);
 	await command.handler("", ctx);
 	const total = history(join(cwd, ".git", "pi-review")).reduce((sum, r) => sum + r.durationMs, 0);
 	statuses.set("first", "New");
-	assert.equal(line(), `New \uf4af  ${duration(total)} 3 runs $0.12 Clean Tasks 2`);
+	assert.equal(line(), `New \uf4af  Clean 3 runs ${duration(total)} $0.12 Tasks 2`);
 	line(7); // The review is entirely clipped.
 	assert.equal(click(4, "left", 2, 7), undefined);
 	line(18);
@@ -1717,7 +1717,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	writeFileSync(join(cwd, "review.json"), JSON.stringify({ statusIcon: false }));
 	answers.push([diff], [finish()]);
 	await command.handler("", ctx);
-	assert.match(line(), /^New \[review\] .+ 4 runs \$0\.16 Clean Tasks 2$/);
+	assert.match(line(), /^New \[review\] Clean 4 runs .+ \$0\.16 Tasks 2$/);
 	assert.equal(line(9), "New [r...");
 	assert.equal(click(6, "left", 2, 9), undefined); // The truncation marker is not part of the status.
 	assert.ok(click(5, "left", 2, 9)?.handled); // Only the beginning of [review] is visible.
@@ -1726,7 +1726,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	writeFileSync(join(cwd, "review.json"), JSON.stringify({ bottomBar: { short: true, total: false } }));
 	answers.push([diff], [finish()]);
 	await command.handler("", ctx);
-	assert.equal(line(), "New \uf4af  ×5 $0.20 Tasks 2");
+	assert.equal(line(), "New \uf4af  ✓ ×5 $0.20 Tasks 2");
 	assert.match(screen(), /Reviews +5 +finished\b.*high\s+Missing timeout/s); // No timer is needed to stay open.
 
 	const other = join(cwd, "second-worktree");
@@ -1748,7 +1748,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	const otherGitDir = git("-C", other, "rev-parse", "--absolute-git-dir").toString().trim();
 	const elapsed = [...history(join(cwd, ".git", "pi-review")), ...history(join(otherGitDir, "pi-review"))]
 		.reduce((sum, run) => sum + run.durationMs, 0);
-	const fullFooter = `New \uf4af  ${duration(elapsed)} 6 runs $0.24 Clean Tasks 2`;
+	const fullFooter = `New \uf4af  Clean 6 runs ${duration(elapsed)} $0.24 Tasks 2`;
 	assert.equal(line(), fullFooter);
 	await events.agent_settled({ type: "agent_settled" }, ctx);
 	assert.equal(line(), fullFooter);
@@ -1804,7 +1804,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	writeFileSync(join(cwd, "review.json"), "{}");
 	answers.push([diff], [finish()]);
 	await runReview(ctx as unknown as ExtensionContext, {});
-	assert.match(line(), / 7 runs \$0\.28 Clean Tasks 2$/);
+	assert.match(line(), / Clean 7 runs .+ \$0\.28 Tasks 2$/);
 
 	let reload: Promise<void> | undefined;
 	await runReview(ctx as unknown as ExtensionContext, {}, undefined, (_line, details) => {
@@ -1812,7 +1812,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	});
 	assert.ok(reload);
 	await reload;
-	assert.match(line(), / 8 runs \$0\.28 Cancelled Tasks 2$/);
+	assert.match(line(), / Cancelled 8 runs .+ \$0\.28 Tasks 2$/);
 	assert.ok(click(4)?.handled);
 	assert.match(screen(), /R7 +× Cancelled.*—.*Diff size unavailable/);
 });
@@ -1847,7 +1847,7 @@ test("worktree rounds count attempts across tasks and bases independently of rev
 		const result = await runReview(ctx as unknown as ExtensionContext, { base, cwd: tree }, undefined, (_line, details) => {
 			if (!details) return;
 			updates.push(details.round);
-			assert.ok(status.endsWith(`Round ${round}`), status);
+			assert.ok(status.includes(` Round ${round} `), status);
 		});
 		assert.deepEqual([...new Set(updates)], [round]);
 		assert.equal(result.details.round, round);
@@ -1866,7 +1866,7 @@ test("worktree rounds count attempts across tasks and bases independently of rev
 	assert.deepEqual(runs.map(r => r.round), policy);
 	const otherGitDir = git("-C", other, "rev-parse", "--absolute-git-dir").toString().trim();
 	const elapsed = [...runs, ...history(join(otherGitDir, "pi-review"))].reduce((sum, r) => sum + r.durationMs, 0);
-	assert.ok(status.endsWith(`${duration(elapsed)} 7 runs Clean`), status);
+	assert.ok(status.endsWith(`Clean 7 runs ${duration(elapsed)}`), status);
 	await events.agent_settled({}, ctx);
 	let opened = false;
 	await command.handler("recap", { ...ctx, ui: { ...ctx.ui, custom(factory: any) {
@@ -1885,7 +1885,7 @@ test("worktree rounds count attempts across tasks and bases independently of rev
 	} } });
 	assert.ok(opened);
 	assert.equal(await run(7, first, false), 2);
-	assert.match(status, / 8 runs Clean$/);
+	assert.match(status, / Clean 8 runs /);
 
 	// Fail only the final report write, with a high finding already checkpointed.
 	const dir = join(cwd, ".git", "pi-review");
@@ -1911,10 +1911,10 @@ test("worktree rounds count attempts across tasks and bases independently of rev
 	assert.equal(saved.reportFailed, true);
 	const { report: _, ...fields } = result;
 	assert.partialDeepStrictEqual(saved, fields);
-	assert.match(status, / 9 runs Failed$/);
+	assert.match(status, / Failed 9 runs /);
 	rmSync(report, { recursive: true });
 	assert.equal(await run(9, first, false), result.round);
-	assert.match(status, / 10 runs Clean$/);
+	assert.match(status, / Clean 10 runs /);
 	const notices: string[] = [];
 	await events.agent_settled({}, { ...ctx, ui: { ...ctx.ui, notify: (s: string) => notices.push(stripTerminalSequences(s)) } });
 	assert.match(notices[0], /Round 8: × Failed → Round 9 \(retry\): ✓ Clean/);

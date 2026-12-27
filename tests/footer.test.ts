@@ -64,7 +64,7 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	};
 	assert.equal(statusBar.starting("Starting review · 1s elapsed"), "Starting review 1s elapsed");
 	const bottom = frame().at(-1)!.trim();
-	assert.equal(bottom, "Cache 92% \uf4af  5s Round 1 Tasks 2");
+	assert.equal(bottom, "Cache 92% \uf4af  Round 1 5s Tasks 2");
 	// pi-child dispatches its own timer clicks only with the built-in footer.
 	assert.ok(dock.children[0] instanceof FooterComponent);
 	const timer = bottom.indexOf("5s") + 1;
@@ -133,7 +133,7 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	const row = frame().findIndex(line => line.includes("Short format"));
 	assert.ok(row >= 0, frame().join("\n"));
 	assert.match(await click(6, row + 1), /Short format\s+On/);
-	assert.equal(frame().at(-1)!.trim(), "Cache 92% \uf4af  \u00a00:05 \u00a0R1 Tasks 2");
+	assert.equal(frame().at(-1)!.trim(), "Cache 92% \uf4af  R1 0:05 Tasks 2");
 	assert.equal(readSettings(path).bottomBar?.short, true);
 	for (let i = 0; i < 3; i++) {
 		await press("\x1b[B");
@@ -163,7 +163,8 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	};
 	assert.equal(frame().at(-1)!.trim(), bottom);
 	assertColor("accent", "\uf4af ");
-	assertColor("accent", "5s");
+	assertColor("accent", "Round 1");
+	assertColor("muted", "5s");
 	assert.match(await click(timer), liveHeader);
 	let count = 0;
 	for (const [status, outcome, fg, label] of [
@@ -184,10 +185,10 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 		const time = `${count * 5}s`;
 		const runs = `${count} run${count === 1 ? "" : "s"}`;
 		const finished = frame();
-		assert.equal(finished.at(-1)!.trim(), `Cache 92% \uf4af  ${time} ${runs} ${label} Tasks 2`);
+		assert.equal(finished.at(-1)!.trim(), `Cache 92% \uf4af  ${label} ${runs} ${time} Tasks 2`);
 		assertColor(fg, "\uf4af ");
-		assertColor(fg, time);
-		assertColor(fg, runs);
+		assertColor("muted", time);
+		assertColor("muted", runs);
 		const list = reviewText();
 		const finishedHeader = new RegExp(`Reviews +${count} +finished\\b`);
 		assert.match(list, finishedHeader);
@@ -197,17 +198,17 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 		assert.match(list, /\bfinished-model\b/);
 		assert.ok(list.includes(`Diff: 1 file +${count} −0`));
 		statusBar.configure(ctx, { bottomBar: { short: true, total: false } });
-		const short = { clean: "", changes_required: " ⚠ 1", incomplete: " Incomplete", failed: status === "failed" ? "" : " Cancelled" };
-		assert.equal(frame().at(-1)!.trim(), `Cache 92% \uf4af  ×${count}${short[outcome]} Tasks 2`);
-		assertColor(fg, `×${count}`);
+		const short = { clean: "✓", changes_required: "⚠ 1", incomplete: "Incomplete", failed: status === "failed" ? "✗" : "Cancelled" };
+		assert.equal(frame().at(-1)!.trim(), `Cache 92% \uf4af  ${short[outcome]} ×${count} Tasks 2`);
+		assertColor("muted", `×${count}`);
 		assert.match(reviewText(), finishedHeader);
 		if (outcome === "clean" || status === "failed") {
 			const bottomBar = { short: true, total: false, runs: false };
 			statusBar.configure(ctx, { bottomBar });
-			assert.equal(frame().at(-1)!.trim(), "Cache 92% \uf4af  Tasks 2");
+			assert.equal(frame().at(-1)!.trim(), `Cache 92% \uf4af  ${short[outcome]} Tasks 2`);
 			assertColor(fg, "\uf4af ");
 			statusBar.configure(ctx, { statusIcon: false, bottomBar });
-			assert.equal(frame().at(-1)!.trim(), "Cache 92% [review] Tasks 2");
+			assert.equal(frame().at(-1)!.trim(), `Cache 92% [review] ${short[outcome]} Tasks 2`);
 			assertColor(fg, "[review]");
 			assert.doesNotMatch(await click(11), /Reviews\b/);
 			assert.match(await click(18), finishedHeader); // Text fallback is clickable too.
@@ -243,8 +244,8 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	statusBar.start(ctx, cwd)({ ...r, round: 13 }, 7000);
 	statusBar.configure(ctx, { bottomBar: { short: true } });
 	const shortFooter = frame().at(-1)!;
-	assert.equal(shortFooter.trim(), "Cache 92% \uf4af  \u00a01:07 ×13 Tasks 2");
-	assertColor("success", "\u00a01:07");
+	assert.equal(shortFooter.trim(), "Cache 92% \uf4af  ✓ ×13 1:07 Tasks 2");
+	assertColor("muted", "1:07");
 	const shortTime = shortFooter.indexOf("1:07") + 1;
 	assert.match(await click(shortTime), /Reviews +13 +finished +↕/);
 	const newest = /\bR13\b/, oldest = /\bR1\b/;
@@ -271,25 +272,25 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 
 	const advisory = { id: "R1-F1", disposition: "advisory", severity: "low", title: "Duplicate test", evidence: "Same inputs" } as const;
 	statusBar.restore(ctx, [{ cwd, durationMs: 5000, result: { ...r, findings: [advisory] } }], {});
-	assert.match(frame().at(-1)!, /1 run Clean 1 advisory/);
+	assert.match(frame().at(-1)!, /Clean 1 advisory 1 run/);
 	assertColor("success", "\uf4af ");
 	assert.match(await click(11), /✓ Clean.*1 advisory.*R1-F1 +advisory +low +Duplicate test/s);
 	statusBar.configure(ctx, { bottomBar: { short: true } });
-	assert.match(frame().at(-1)!, /×1 ℹ 1 Tasks/);
+	assert.match(frame().at(-1)!, /✓ ℹ 1 ×1 0:05 Tasks/);
 	const mixed = statusBar.start(ctx, cwd);
 	mixed({ ...progress, count: 2, advisoryCount: 1 });
-	assert.match(frame().at(-1)!, /⚠ 1 ℹ 1 Tasks/);
+	assert.match(frame().at(-1)!, /R1 ⚠ 1 ℹ 1 0:05 Tasks/);
 	mixed({ ...r, outcome: "changes_required", findings: [advisory, { ...advisory, id: "R1-F2", disposition: "blocking" }] }, 5000);
-	assert.match(frame().at(-1)!, /×2 ⚠ 1 ℹ 1 Tasks/);
+	assert.match(frame().at(-1)!, /⚠ 1 ℹ 1 ×2 0:10 Tasks/);
 	statusBar.configure(ctx, {});
-	assert.match(frame().at(-1)!, /2 runs 1 blocking · 1 advisory Tasks/);
+	assert.match(frame().at(-1)!, /1 blocking · 1 advisory 2 runs 10s Tasks/);
 
 	await press("\x1b");
 	// A session-ID footer can reclaim context columns, insert dividers and add
 	// rows above the statuses. Keep the native data long to catch estimated hits.
 	ctx.ui.setStatus("cache", undefined);
 	ctx.ui.setStatus("pi-context", "Context with a long meter");
-	const review = "\uf4af  \u00a00:09 \u00a0R1";
+	const review = "\uf4af  R1 0:09";
 	const prefix = "界% │ ";
 	// Include an identical visible label elsewhere: only the actual review owns hits.
 	const duplicate = ctx.ui.theme.fg("accent", "\uf4af ") + review.slice(2);
@@ -309,15 +310,15 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	};
 	const decorated = frame().at(-1)!.trimEnd();
 	assert.equal(decorated, `${prefix}${review} │ ${review}`);
-	assert.equal(visibleWidth(review), 12);
+	const reviewWidth = visibleWidth(review);
 	const start = visibleWidth(prefix) + 1;
 	assert.doesNotMatch(await click(start - 2), /● Running/);
-	assert.doesNotMatch(await click(start + 12), /● Running/);
-	assert.doesNotMatch(await click(start + 15), /● Running/);
+	assert.doesNotMatch(await click(start + reviewWidth), /● Running/);
+	assert.doesNotMatch(await click(start + reviewWidth + 3), /● Running/);
 	assert.doesNotMatch(await click(2), /● Running/);
 	assert.equal(contextClicks, 2);
 	assert.match(await click(start), /● Running/);
-	assert.doesNotMatch(await click(start + 11), /● Running/);
+	assert.doesNotMatch(await click(start + reviewWidth - 1), /● Running/);
 	columns = start + 3;
 	assert.equal(frame().at(-1)!, prefix + "\uf4af...");
 	const clickFooter = (x: number) => wrapped.handleMouse?.({ type: "click", button: "left", x,
@@ -333,30 +334,26 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	assert.doesNotMatch(await click(start), /● Running/);
 });
 
-test("paired short fields use minimum widths without truncating review data", () => {
+test("short fields lead with the result and keep a steady clock without truncating review data", () => {
 	const theme = { fg: (_: string, text: string) => text, style: (text: string) => text } as unknown as Parameters<typeof statusLine>[0];
 	const settings = { bottomBar: { short: true } };
 	const running = { status: "running", round: 1, elapsed: "9s", count: 0 } as const;
-	const finished = { status: "completed", outcome: "clean", count: 0, runs: 4, total: 9000 } as const;
+	const finished = { status: "completed", outcome: "clean", count: 0, runs: 4, total: 9000, cost: 1.26 } as const;
 	for (const [state, expected] of [
-		[running, "\u00a00:09 \u00a0R1"],
-		[{ ...running, elapsed: "10s", round: 10 }, "\u00a00:10 R10"],
-		[{ ...running, elapsed: "1m 0s" }, "\u00a01:00 \u00a0R1"],
-		[{ ...running, elapsed: "10m 0s" }, "10:00 \u00a0R1"],
-		[finished, "\u00a00:09 \u00a0×4"],
-		[{ ...finished, total: 900 }, "900ms \u00a0×4"],
-	] as const) {
-		const line = statusLine(theme, settings, state);
-		assert.equal(stripTerminalSequences(line), "\uf4af  " + expected);
-		assert.equal(visibleWidth(line), 12);
-	}
-	assert.equal(stripTerminalSequences(statusLine(theme, settings, { ...running, elapsed: "1h 2m 3s", round: 123, count: 2, advisoryCount: 1 })),
-		"\uf4af  1:02:03 R123 ⚠ 1 ℹ 1");
-	assert.equal(stripTerminalSequences(statusLine(theme, settings, { ...finished, runs: 123, outcome: "incomplete" })), "\uf4af  \u00a00:09 ×123 Incomplete");
-	assert.equal(stripTerminalSequences(statusLine(theme, { ...settings, statusIcon: false }, running)), "[review] 9s R1");
-	assert.equal(stripTerminalSequences(statusLine(theme, { bottomBar: { short: true, round: false } }, running)), "\uf4af  9s");
+		[running, "R1 0:09"],
+		[{ ...running, elapsed: "10s", round: 10 }, "R10 0:10"],
+		[{ ...running, elapsed: "1m 0s" }, "R1 1:00"],
+		[{ ...running, elapsed: "1h 2m 3s", round: 123, count: 2, advisoryCount: 1 }, "R123 ⚠ 1 ℹ 1 1:02:03"],
+		[{ ...running, elapsed: "1h 0s" }, "R1 1:00:00"],
+		[finished, "✓ ×4 0:09 $1.26"],
+		[{ ...finished, total: 900 }, "✓ ×4 900ms $1.26"],
+		[{ ...finished, count: 2, advisoryCount: 2 }, "✓ ℹ 2 ×4 0:09 $1.26"],
+		[{ ...finished, runs: 123, outcome: "incomplete" }, "Incomplete ×123 0:09 $1.26"],
+	] as const) assert.equal(statusLine(theme, settings, state), "\uf4af  " + expected);
+	assert.equal(statusLine(theme, { ...settings, statusIcon: false }, running), "[review] R1 0:09");
+	assert.equal(statusLine(theme, { bottomBar: { short: true, round: false } }, running), "\uf4af  0:09");
 	const onlyCost = { result: false, runs: false, total: false };
 	assert.equal(statusLine(theme, { bottomBar: onlyCost }, { ...finished, cost: 0 }), "\uf4af  $0.00");
-	assert.equal(statusLine(theme, { bottomBar: { ...onlyCost, cost: false } }, { ...finished, cost: 1.26 }), "");
-	assert.equal(stripTerminalSequences(statusLine(theme, {}, running)), "\uf4af  9s Round 1");
+	assert.equal(statusLine(theme, { bottomBar: { ...onlyCost, cost: false } }, finished), "");
+	assert.equal(statusLine(theme, {}, running), "\uf4af  Round 1 9s");
 });

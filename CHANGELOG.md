@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Lead the bottom bar with the round or result and mute time, run count and cost. Short format now marks clean and failed reviews with `✓` and `✗`, not colour alone. In Kitty, the review bubble itself shows the result.
+
 - Keep rejected findings pending when an unrelated issue is repeated. Wait for each finding to be saved before the next provider request.
 
 - Retry abbreviated short-window throttles such as `requests/min` or `requests/sec` without skipping the primary for the rest of the session.
@@ -24,7 +26,7 @@
 
 - Refresh missing or expired Claude quota readings before adaptive reviews. If usage is still unavailable, use the quota-saving model (Sonnet 5.6 by default) instead of the primary.
 
-- Reserve 12 cells for the review icon, time and round or run count in the short footer. Keep the clickable review region aligned when other extensions compact or divide the shared row.
+- Keep the clickable review region aligned when other extensions compact or divide the shared row.
 
 - Let users request an exact model and thinking level for one review without changing settings or allowing automatic substitutions.
 

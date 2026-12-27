@@ -1,14 +1,25 @@
-import type { ExtensionUIContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionUIContext, ThemeColor } from "@earendil-works/pi-coding-agent";
 import { deleteKittyImage, getCapabilities } from "@earendil-works/pi-tui";
 import { randomInt } from "node:crypto";
 import { deflateSync, gunzipSync } from "node:zlib";
 
 // Virtual placements adapted from pi-child (see LICENSE-pi-child.txt).
-// rsvg-convert fonts/warning.svg | convert png:- -alpha extract -depth 8 gray:- | gzip -n | base64 -w0
-const warningMask = "H4sIAAAAAAAAA7XSPSxDURQH8KOIFgkibSK+2wFpEMEmTIgYSISBRSKWGtTAYJKIRYh0sFhq0EmCxYCoj8F3wkYsYhBBkFY0Qdu/856+19e+vmcQZ3nn5PzuvefePKL/iaTfQJHH/3nWpUtKnyDEiJ7xigRfFdqkjfsz7a/AqiYxnANXKTTGskHL9HOzk8h4Cxxp3E7uCbYjsRmVzoicmSCyn4E1osoWE7WzHkxkpoGgnRzASTJtA3cZapL/DiwQ7fEWZVQfBsbVxg0ECokO2VQRLQN+SzypDAJTJBvrBzAXb9aBl5yooXngwxZLGrnlJIWx+IGlGJJ0ANykKQ1NAOFapenmTh/FmMx7wKsgKZfAhUFMN9gUi9kQZ81R44iWTY9frp8s9VpeGNl2Rx7NKGU9vLJXKlTjxV+EyOwDPFLDfno3rHyQSBHzXFtAyCoV/LBPWUJi+wRc8gHHvLZaKqpCwKSQ8D/hM8um9Q3u6EiLwIPws20Cs4pJM/IURTnvWsLfFWCv3Jo4nGxy2QxANw7F99zXI4E68dD0OZ+WCO3WSKMZCjTmMalf/0/xDSUNUlAQBQAA";
+// The status bubbles are review*.svg.
+// rsvg-convert fonts/NAME.svg | convert png:- -alpha extract -depth 8 gray:- | gzip -n | base64 -w0
+const masks = {
+	review: "H4sIAAAAAAAC/2NgGHTA59TP/zjAz1PeECX/8YIAkJrT+NWcBKkBWiSEyxnC////ANFAtbjdCpUkUY1ykTIShVWNwZv/t0D07f9vDHCoASr5fxOiBq4ITQ1ICUQKwUJTA5YwhOg2hCtCVQO04K0hzKmGb/9DnEZAzU3y7CLGzRCpKyDGNZx+Bys6A6LP4w5DBgbFTCkQJZWpSFmc4lQDTGPChNIYNK3+bAVxmCb8xJZWYWkepIFpDkZ69gIb6H0SoheLkp8nvdAcxzgNSM5lwucBxun4lYDUgCyag0cJw3uw/XiVMEwjrISBY+q7R5VMtC18AD0911sQBQAA",
+	clean: "H4sIAAAAAAAC/2NgGHTA59TP/zjAz1PeECX/8YIAkJrT+NWcBKkBWiSEyxnC////ANFAtbjdCpXEqkZSkqCajD9/Ygmo8f3z//9B/GqMvwDFmvGqkX4MFNrBgk0NU2aXPIjmvwwUuciH1c2Z//8/VWNgYN0FFHgqi93vnf/BiuYAqc+GOMJH/ilI0UQg8ccbZxiqPoFGUQ6ecFZ7ClbSizcuwIrWMeGPL7X7/w9wEYpTDg0mouMdTQ0wjQkTSmPQtPqzFRwhE35iS6uwNA/SwDQHIz17gQ30PgnRi0XJz5NeaI5jnAYk5zLh8wDjdPxKQGpAFs3Bo4ThPdh+vEoYphFWwsAx9d2jSibaFj4AFnrtRhAFAAA=",
+	changes: "H4sIAAAAAAAC/2NgGHTA59TP/zjAz1PeECX/8YIAkJrT+NWcBKkBWiSEyxnC////ANFAtUiiijNnKiJxoZIoahhv/P9/gxG/GnGQE8Txq5ECqZEafmr4/v7//5cPvxqGqf//TyUQzgwMaWkMDJSbwwtyDy9+Naxv//9/y0rALtfz510x7QKmMWFCaQyaVn+2gjhME35iS6uwNA/SwDQHIz17gQ30PgnRi0XJz5NeaI5jnAYk5zLhzIhAWcbp+JWA1IAsmoNHCcN7sP14lTBMI6yEgWPqu0eVTLQtfAALJDCPEAUAAA==",
+	incomplete: "H4sIAAAAAAAC/9WUMQ6CQBBFP1ux0RgiNzCcRi08BaHxAB7A3kZNBG9iQ4megILGA2iJW40zoI3AUpnoFH8y2bc7s5ufBX4u5mdDHWHOsxohayyEudiZTBhuNO4awyd6SGa2e9bX4s8yI0fUdUWdURszOFE+AaKyjIBJTqdBkwk5H6BLolLjwEXYZCLOMfSDX00j5iJqMsOUigBYGrMEgoLSYdvMnhLVWlR5//HOFoY95vd57OVVs67uvDFtXn17XjaopOHnaXXgLKv3tiAmm34M5+xYj8p2AWdvR4SRRokFwb3qb0Ww60fgbm/Xlfru5/ME3BSogxAFAAA=",
+	failed: "H4sIAAAAAAAC/2NgGHTA59TP/zjAz1PeECX/8YIAkJrT+NWcBKkBWiSEyxnC////ANFAtbjdCpUkTU3S+/NqIFr13PskXGre/f//FKhI7en//+9wqTn/H6QIpOT/eVxqwLJPwYQqTjerPoGEyQstPP4CmwR2FG41EIMQxpBnFzFuJsbvxIQhMXFBWbwD05gwoTQGTas/W0Ecpgk/saVVWJoHaWCag5GevcAGep+E6MWi5OdJLzTHMU4DknOZ8HmAcTp+JSA1IIvm4FHC8B5sP14lDNMIK2HgmPruUSUTbQsfAM+cgJAQBQAA",
+	cancelled: "H4sIAAAAAAAC/2NgGHTA59TP/zjAz1PeECX/8YIAkJrT+NWcBKkBWiSEyxnC////ANFAtbjdCpUc0mps956Bg7222NU8Qg66R+SrIcauYRbOwDQmTCiNQdPqz1YQh2nCT2xpFZbmQRqY5mCkZy+wgd4nIXqxKPl50gvNcYzTgORcJnweYJyOXwlIDciiOXiUMLwH249XCcM0wkoYOKa+e1TJRNvCBwBVuOW/EAUAAA==",
+	advisory: "H4sIAAAAAAAC/8WUTUhUURSAx6ZmnFnolG7M0fwrQrci6mKsmFqEK2uXKdpeAmmhLoVSNyIoKkgIYrXJH4iIFoUaptkgLhT83aSg44AoYTg2ft7x3Xffe/LUpXf13XO+x7v3nXOew3FJy+t3n5dOKHo9uweEJ17dPkMJhjDWaL6NkTwST+2Nv+8dmooK+t/qPK3kLYj4p8faWXzPZsXuc7JVubkBK2XG/krVLvywnN7zC76lWJ7KX4a35kAbzHg0DDTf0eDWFjw1lMx/bKdrmHbAmowGYixdU04P1EnMirGVIHkAXuiKc5s/Ln1T+S6gY3aMrzrfg3bbrzpJ9LrERgiquDPDcBrgkcQuUAl3iH7lPIEaiUMcqeMUiiqoIpRAk+G4TWHUhUuhUWInZNo64l3Vxpkf2joNRiIAHbbOT6I+/bph1t02Tk6ML+qO3fBSYrFwrkoehFrl+PeJ+DX0RZjSP/8Ri0ZNHS3w26thRoVsv6wwVJgKkzgN31MttSpYgT5LJG0dVh+YerVGDNGEy1ri3Pl4l5cnnmxuPJ+LT0DS6T5I+hifnb/jH3qHpw8FHb5x2nTL/RnTDA7fPWOWC5tDOyK/OVafe8E/weW45HUMNUpVNhAFAAA=",
+	warning: "H4sIAAAAAAAAA7XSPSxDURQH8KOIFgkibSK+2wFpEMEmTIgYSISBRSKWGtTAYJKIRYh0sFhq0EmCxYCoj8F3wkYsYhBBkFY0Qdu/856+19e+vmcQZ3nn5PzuvefePKL/iaTfQJHH/3nWpUtKnyDEiJ7xigRfFdqkjfsz7a/AqiYxnANXKTTGskHL9HOzk8h4Cxxp3E7uCbYjsRmVzoicmSCyn4E1osoWE7WzHkxkpoGgnRzASTJtA3cZapL/DiwQ7fEWZVQfBsbVxg0ECokO2VQRLQN+SzypDAJTJBvrBzAXb9aBl5yooXngwxZLGrnlJIWx+IGlGJJ0ANykKQ1NAOFapenmTh/FmMx7wKsgKZfAhUFMN9gUi9kQZ81R44iWTY9frp8s9VpeGNl2Rx7NKGU9vLJXKlTjxV+EyOwDPFLDfno3rHyQSBHzXFtAyCoV/LBPWUJi+wRc8gHHvLZaKqpCwKSQ8D/hM8um9Q3u6EiLwIPws20Cs4pJM/IURTnvWsLfFWCv3Jo4nGxy2QxANw7F99zXI4E68dD0OZ+WCO3WSKMZCjTmMalf/0/xDSUNUlAQBQAA",
+};
+export type IconName = keyof typeof masks;
 
-function upload(id: number, rgb: number[]) {
-	const alpha = gunzipSync(Buffer.from(warningMask, "base64"));
+function upload(id: number, name: IconName, rgb: number[]) {
+	const alpha = gunzipSync(Buffer.from(masks[name], "base64"));
 	const rgba = Buffer.alloc(4 * alpha.length);
 	alpha.forEach((a, i) => {
 		rgba.set(rgb, i * 4);
@@ -25,13 +36,14 @@ function directKitty() {
 		!TMUX && !STY && !ZELLIJ && getCapabilities().images === "kitty";
 }
 
-// Upload the virtual placement without moving the cursor. Only
+// Upload each virtual placement without moving the cursor. Only
 // text belongs in setStatus: Pi treats image lines as opaque to overlays and
 // redraws the entire alternate screen whenever an image line changes.
 export function footerIcons(ui: Pick<ExtensionUIContext, "setWidget">,
 	terminal: { isTTY?: boolean; write(text: string): void } = process.stdout) {
-	const id = randomInt(65536, 0x1000000);
-	let cached: { tint: string; text: string; data: string } | undefined;
+	// Reserve an ID for each icon in each of the few status colours.
+	const firstId = randomInt(65536, 0x1000000 - Object.keys(masks).length * 8);
+	const cache = new Map<string, { id: number; tint: string; text: string; data: string }>();
 	const widget = "pi-review-icon-screen";
 
 	// Kitty stores graphics separately on the normal and alternate screens.
@@ -44,7 +56,7 @@ export function footerIcons(ui: Pick<ExtensionUIContext, "setWidget">,
 				render() {
 					if (mode !== tui.mode) {
 						mode = tui.mode;
-						if (cached) terminal.write(cached.data);
+						for (const { data } of cache.values()) terminal.write(data);
 					}
 					return [];
 				},
@@ -52,30 +64,33 @@ export function footerIcons(ui: Pick<ExtensionUIContext, "setWidget">,
 		}, { placement: "belowEditor" });
 	}
 
-	function render(theme: ExtensionUIContext["theme"]) {
+	function render(theme: ExtensionUIContext["theme"], name: IconName, fg: ThemeColor) {
 		if (!terminal.isTTY || !directKitty()) return undefined;
 
-		const tint = theme.getFgAnsi?.("warning");
+		const tint = theme.getFgAnsi?.(fg);
 		const match = tint?.match(/38;2;(\d+);(\d+);(\d+)m/);
 		if (!match) return undefined;
+		const key = `${name}:${fg}`;
+		const cached = cache.get(key);
 		// Reusing an ID recolours earlier placements, including printed statuses.
 		if (cached?.tint === tint) return cached.text;
 
-		const data = upload(id, match.slice(1).map(Number));
-		if (!cached) watchScreen();
+		const id = cached?.id ?? firstId + cache.size;
+		const data = upload(id, name, match.slice(1).map(Number));
+		if (!cache.size) watchScreen();
 		terminal.write(data);
 		// Kitty reads the 24-bit image ID from the placeholder's foreground color.
 		const idColor = `\x1b[38;2;${id >> 16};${(id >> 8) & 255};${id & 255}m`;
 		const text = idColor + "\u{10eeee}".repeat(2) + "\x1b[39m";
-		cached = { tint, text, data };
+		cache.set(key, { id, tint, text, data });
 		return text;
 	}
 
 	function clear() {
-		if (!cached) return;
+		if (!cache.size) return;
 		ui.setWidget(widget, undefined);
-		terminal.write(deleteKittyImage(id));
-		cached = undefined;
+		for (const { id } of cache.values()) terminal.write(deleteKittyImage(id));
+		cache.clear();
 	}
 	return { render, clear };
 }

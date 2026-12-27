@@ -29,9 +29,12 @@ export function toolCallCount(n: number) {
 	return `${n} tool call${n === 1 ? "" : "s"}`;
 }
 
+export function costAmount(cost: number) {
+	return cost > 0 && cost < 0.01 ? "<$0.01" : `$${cost.toFixed(2)}`;
+}
+
 export function costLabel(theme: Theme, cost: number) {
-	const amount = cost > 0 && cost < 0.01 ? "<$0.01" : `$${cost.toFixed(2)}`;
-	return theme.style(amount, { fg: "mdLink", bold: true });
+	return theme.style(costAmount(cost), { fg: "mdLink", bold: true });
 }
 
 export function duration(ms: number, live = false) {

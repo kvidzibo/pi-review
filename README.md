@@ -103,18 +103,18 @@ Open **/pi-review → Bottom bar** to choose the fields. Use ↑/↓ and Space o
 
 | Phase | Fields | Full (default) | Short format |
 | --- | --- | --- | --- |
-| During review | Elapsed time, round, finding count | `45s Round 2 3 blocking` | `0:45 R2 ⚠ 3` |
-| After review | Total time, run count, combined cost, result | `2m 15s 3 runs $1.26 Clean` | `2:15 ×3 $1.26` |
+| During review | Round, finding count, elapsed time | `Round 2 3 blocking 45s` | `R2 ⚠ 3 0:45` |
+| After review | Result, run count, total time, combined cost | `Clean 3 runs 2m 15s $1.26` | `✓ ×3 2:15 $1.26` |
 
-**Short format** reserves 12 terminal cells for the review icon, time and round or run count when all three are shown. The clock (`0:09` at nine seconds) and count are right-aligned; longer values and findings can extend the status. Short format uses the status colour alone for clean and failed reviews. If only Result is enabled, the coloured review indicator stays visible. Advisory counts are separate from blocking counts. For example, `1 blocking · 2 advisories` becomes `⚠ 1 ℹ 2` in short format. A clean review with suggestions shows `Clean 2 advisories` or `ℹ 2`. Even in full format, Pi’s built-in footer shortens `Round 2` to `R2` when the shared line would overflow.
+**Short format** shows `✓` for clean, `⚠` and a count for blocking findings and `✗` for failed. Incomplete and cancelled stay as words. The clock always includes minutes (`0:09` at nine seconds). Advisory counts are separate from blocking counts. For example, `1 blocking · 2 advisories` becomes `⚠ 1 ℹ 2` in short format. A clean review with suggestions shows `Clean 2 advisories` or `✓ ℹ 2`. Even in full format, Pi’s built-in footer shortens `Round 2` to `R2` when the shared line would overflow.
 
 In `review.json`, the optional `bottomBar` object accepts `short` (default `false`) and `round`, `elapsed`, `findings`, `result`, `runs`, `total`, `cost` (default `true`). For example, `"bottomBar": { "short": true, "runs": false }` hides the run count and shortens the other fields.
 
-The Nerd Fonts code-review bubble (U+F4AF), time and round or run count follow the review state: accent while running, success for clean, warning for blocking findings or incomplete reviews, error for failures and muted for cancellations. Set `"statusIcon": false` in `review.json` to use `[review]` instead.
+The Nerd Fonts code-review bubble (U+F4AF) and the round or result follow the review state: accent while running, success for clean, warning for blocking findings or incomplete reviews, error for failures and muted for cancellations. Time, run count and cost are always muted. Set `"statusIcon": false` in `review.json` to use `[review]` instead.
 
 #### Larger icons in Kitty
 
-In direct, true-colour Kitty sessions, Pi Review uses a custom [warning triangle](fonts/warning.svg) for short finding counts. It occupies the symbol and its following space, so the count stays put. Multiplexers and other terminals keep the text symbol.
+In direct, true-colour Kitty sessions, Pi Review draws its own icons. The bubble shows the result: [code](fonts/review.svg) while running, then [clean](fonts/review-clean.svg), [changes required](fonts/review-changes.svg), [incomplete](fonts/review-incomplete.svg), [failed](fonts/review-failed.svg) or [cancelled](fonts/review-cancelled.svg). In short format it replaces `✓`, `✗` and the `⚠` after a review. Findings also use a drawn [warning triangle](fonts/warning.svg) and [advisory circle](fonts/advisory.svg). Multiplexers and other terminals keep the text symbols.
 
 The optional **Pi Review Icons** font enlarges the bubble, ✔, ✖ and the short format’s ⚠ by using the space after each symbol. The finding count stays in the same column. If you already use the font, update both files. On Linux, run these commands from the package or checkout directory:
 
