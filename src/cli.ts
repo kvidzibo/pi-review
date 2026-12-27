@@ -10,10 +10,10 @@ import { plain } from "./history.ts";
 import { reviewReplies } from "./reply.ts";
 import { thinkingLevels, validateInput, type Input, type Progress, type Result } from "./schema.ts";
 
-const help = `Review committed changes or named files. Run the session command without options for defaults.
+const help = `Review committed changes, or named files and folders. Run the session command without options for defaults.
   --cwd PATH           Worktree (default: current directory)
   --base REF           Local Git revision (previous target or default branch)
-  --file PATH          Review a report, plan or other text file against HEAD, not code changes.
+  --file PATH          Review a report, plan, other text file or folder against HEAD, not code changes.
                        Repeat for more files or evidence. Relative to --cwd. Commit not needed; excludes --base.
   --requirements TEXT  Review criteria, not a request for approval (max 16000 characters)
   --model PROVIDER/ID --thinking LEVEL  Only when the user specifies both; no fallback.

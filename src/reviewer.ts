@@ -22,7 +22,7 @@ const fileMethodology = `Assess whether readers can rely on the files under revi
 - Claims: check references, numbers, quotes and statements about behavior against the pinned repository. Recompute totals and check that sections agree.
 - Assumptions: identify stated and unstated assumptions the conclusions depend on. Check whether evidence supports or contradicts each.
 - Reasoning: check that conclusions and recommendations follow from the evidence, and that no contrary evidence or materially better option is ignored.
-The repository is pinned to HEAD. If requirements name a file as supporting evidence, use it to check the others rather than reviewing it. Files may describe another revision, uncommitted work or a proposal. Don't treat line drift or planned changes as contradictions.
+The repository is pinned to HEAD. If requirements name a file as supporting evidence, use it to check the others rather than reviewing it. Files listed as skipped exist but have no reviewable text; don't report them as missing. Files may describe another revision, uncommitted work or a proposal. Don't treat line drift or planned changes as contradictions.
 Quote or name the claim in each finding, then give the decisive evidence. Never present an unverified claim as false.
 Combine claims you cannot check into limits, but only when a conclusion depends on them, e.g. unsupplied measurements or external sources. State what evidence is needed and set blocked to true. Do not list immaterial claims.`;
 
@@ -131,12 +131,12 @@ export async function createReviewer(events: EventBus, ctx: Pick<ExtensionContex
 			throw new Error(`${name}: ${failure.message}; fallback ${fallbackName}: ${error instanceof Error ? error.message : String(error)}`);
 		}
 	};
-	async function attempt({ cwd, run, previous, recordSession, log, signal }: Assignment,
+	async function attempt({ cwd, run, previous, skipped, recordSession, log, signal }: Assignment,
 		model: NonNullable<ExtensionContext["model"]>, thinking: typeof level) {
 		const plan = await launchOptions(events, model, cwd, signal, settings.providerExtensions, settings.contextPreset);
 		signal.throwIfAborted();
 		const brief = { cwd, target: run.target, scope: run.scope, base: run.base, head: run.head,
-			requirements: run.requirements, previous };
+			requirements: run.requirements, previous, skipped };
 		const session = reviewSession(ctx.sessionManager, sessionCwd);
 		const file = session?.getSessionFile();
 		if (session && file) {

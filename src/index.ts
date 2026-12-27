@@ -196,7 +196,7 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 		handler: (_args, ctx) => settingsMenu(ctx),
 	});
 	pi.registerCommand("review", {
-		description: "Review committed changes or a report: /review [base | file PATH | recap | history | settings | stop]",
+		description: "Review committed changes or a report, file or folder: /review [base | file PATH | recap | history | settings | stop]",
 		async handler(args, ctx) {
 			const action = args.trim();
 			try {

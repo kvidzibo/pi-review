@@ -16,7 +16,10 @@ export async function git(cwd: string, args: string[], allowOne = false, signal?
 		const pending = exec("git", [...gitOptions, ...args],
 			{ cwd, env: { ...env, ...extra.env }, signal, timeout: 15000, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" });
 		if (extra.input) pending.child.stdin!.on("error", () => {}).end(extra.input); // Git's exit reports the failure.
-		return (await pending).stdout;
+		const { stdout, stderr } = await pending;
+		// Listing files skips unreadable directories but still exits 0.
+		if (/^warning: could not open directory/m.test(stderr)) throw new Error(stderr.trim());
+		return stdout;
 	} catch (error) {
 		if (allowOne && (error as { code?: number }).code === 1) return "";
 		throw error;

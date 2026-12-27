@@ -2165,6 +2165,13 @@ test("file reviews require the whole file and use report instructions", async t 
 	answers.push(reviewDiff, finish);
 	assert.equal((await runReview(ctx, {})).details.outcome, "clean");
 	assert.doesNotMatch(JSON.stringify(requests[4].messages[0]), /unstated assumptions/);
+
+	mkdirSync(join(cwd, "audit"));
+	writeFileSync(join(cwd, "audit", "report.md"), "claim\n");
+	writeFileSync(join(cwd, "audit", "empty.md"), "");
+	answers.push(reviewDiff, finish);
+	assert.match((await runReview(ctx, { files: ["audit"] })).details.summary, /^Checked report Skipped: audit\/empty\.md \(empty\)\.$/);
+	assert.match(JSON.stringify(requests[6].messages), /HEAD · audit\/.*skipped.*audit\/empty\.md \(empty\)/);
 });
 
 test("diff pages report outstanding paths and other limits cannot hide missing diffs", async t => {

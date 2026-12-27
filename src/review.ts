@@ -8,6 +8,7 @@ export interface Assignment {
 	cwd: string;
 	run: Run;
 	previous: Run["findings"];
+	skipped?: string[]; // Files in a reviewed folder that have no text to review.
 	signal: AbortSignal;
 	restart: (model: string, thinking: string, reason: string) => void;
 	recordSession: (id: string, onFailure: (message: string) => void) => void;
@@ -34,16 +35,17 @@ export async function review({ cwd, dir, sessionCwd = cwd }: Worktree, input: In
 	return locked(dir, async runs => {
 		const pinned = await commit(cwd, "HEAD", signal);
 		const files = input.files && await snapshotFiles(cwd, dir, sessionCwd, input.files, pinned, signal);
-		const name = files ? filePrefix + JSON.stringify(files.paths) : await branch(cwd, signal);
+		const name = files ? filePrefix + JSON.stringify(files.names) : await branch(cwd, signal);
 		const head = files?.head ?? pinned;
 		// Inputs survive branch switches, but only consecutive code reviews can share a cycle.
 		const last = runs.findLast(r => r.branch === name && (name !== "detached" || r.head === head));
-		const target = files ? `HEAD · ${files.paths[0]}${files.paths.length > 1 ? ` +${files.paths.length - 1}` : ""}`
+		const target = files ? `HEAD · ${files.names[0]}${files.names.length > 1 ? ` +${files.names.length - 1}` : ""}`
 			: input.base ?? last?.target ?? await defaultTarget(cwd, signal);
 		const tip = files ? pinned : await commit(cwd, target, signal);
 		const mergeBase = files?.base ?? (await git(cwd, ["merge-base", tip, head], false, signal)).trim();
-		const continuing = last && last.tip === tip && last.mergeBase === mergeBase
-			&& (files || (last === runs.findLast(r => !reviewsFiles(r)) && await ancestor(cwd, last.head, head, signal)));
+		const continuing = last && last.tip === tip
+			// The files in a folder, and so their base, can change between rounds.
+			&& (files || (last.mergeBase === mergeBase && last === runs.findLast(r => !reviewsFiles(r)) && await ancestor(cwd, last.head, head, signal)));
 		const attempt = runs.length + 1;
 		const cycle = continuing ? last.cycle : attempt;
 		const prior = runs.filter(r => r.cycle === cycle);
@@ -66,6 +68,8 @@ export async function review({ cwd, dir, sessionCwd = cwd }: Worktree, input: In
 			status: "failed", outcome: "failed", rereview: true, summary: "Review interrupted before completion.", durationMs: 0,
 			findings: [], limits: [], partial: true,
 		};
+		const skipped = files?.skipped.slice(0, 20) ?? [];
+		if (files && files.skipped.length > skipped.length) skipped.push(`${files.skipped.length - skipped.length} more`);
 		const start = Date.now();
 		runs.push(run);
 		// Don't consume an attempt if we can't create its initial report.
@@ -78,7 +82,7 @@ export async function review({ cwd, dir, sessionCwd = cwd }: Worktree, input: In
 			catch { run.limits.push("Could not save the final error in the review session."); }
 		};
 		try {
-			const report = await reviewer({ cwd, run, signal, previous: prior.flatMap(r => r.findings),
+			const report = await reviewer({ cwd, run, signal, ...(skipped.length && { skipped }), previous: prior.flatMap(r => r.findings),
 				restart(model, thinking, reason) {
 					signal.throwIfAborted();
 					run.fallback = { from: run.model, reason, ...(run.sessionId && { sessionId: run.sessionId }) };
@@ -105,7 +109,7 @@ export async function review({ cwd, dir, sessionCwd = cwd }: Worktree, input: In
 				},
 			});
 			signal.throwIfAborted();
-			run.summary = report.summary;
+			run.summary = report.summary + (skipped.length ? ` Skipped: ${skipped.join(", ")}.` : "");
 			run.limits.push(...report.limits);
 			if (run.limits.length && (report.blocked || (continuing && last.head === head && last.partial && last.status === "completed"))) {
 				// A known blocker, or a second gap on this HEAD, needs intervention rather than a blind retry.
