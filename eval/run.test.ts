@@ -30,10 +30,10 @@ function setup(t: test.TestContext, answer: string) {
 import fs from "node:fs";
 if (process.argv[2] === "--version") { console.log("1.0.0"); process.exit(); }
 fs.appendFileSync(${JSON.stringify(calls)}, "x");
-const { out } = JSON.parse(fs.readFileSync(process.argv.at(-1).split(" ")[1], "utf8"));
+const { out, item } = JSON.parse(fs.readFileSync(process.argv.at(-1).split(" ")[1], "utf8"));
 ${answer}
 `, { mode: 0o755 });
-	const env = { ...process.env, HOME: dir, PATH: bin + delimiter + process.env.PATH, PI_CODING_AGENT_DIR: ".pi/agent" };
+	const env: NodeJS.ProcessEnv = { ...process.env, HOME: dir, PATH: bin + delimiter + process.env.PATH, PI_CODING_AGENT_DIR: ".pi/agent" };
 	return {
 		dir, env, item, cases,
 		reviews: () => existsSync(calls) ? readFileSync(calls, "utf8").length : 0,
@@ -43,10 +43,10 @@ ${answer}
 		},
 	};
 }
-const clean = `fs.writeFileSync(out, JSON.stringify({ case: "one", usd: 0.5, durationMs: 1000, result: { status: "completed", outcome: "clean", findings: [], limits: [] } }));`;
+const clean = `fs.writeFileSync(out, JSON.stringify({ case: "one", head: item.head, usd: 0.5, durationMs: 1000, result: { status: "completed", outcome: "clean", findings: [], limits: [] } }));`;
 
 test("runs every case, saves results, cleans up and rescores without another review", t => {
-	const { dir, run, reviews } = setup(t, clean);
+	const { dir, item, cases, run, reviews } = setup(t, clean);
 	const first = run("--runs", "2");
 	assert.equal(first.status, 0, first.output);
 	assert.match(first.output, /TOTAL +2 +0 .* 2\/2 +0\.50/);
@@ -58,12 +58,17 @@ test("runs every case, saves results, cleans up and rescores without another rev
 	const other = { case: "private", error: "secret" };
 	writeFileSync(saved, JSON.stringify({ attempts: [...JSON.parse(readFileSync(saved, "utf8")).attempts, other] }));
 	assert.doesNotMatch(run("--rescore", saved).output, /private|secret/);
+	writeFileSync(cases, JSON.stringify([{ ...item, head: item.base }]));
+	assert.match(run("--rescore", saved).output, /one was saved at another commit/);
 	assert.equal(reviews(), 2);
 });
 
 test("a dry run or a mistake starts no reviews", t => {
-	const { run, reviews, cases, item } = setup(t, clean);
+	const { env, run, reviews, cases, item } = setup(t, clean);
 	assert.match(run("--dry-run").output, /1 cases × 3 runs with test\/model low.*\$3\.00/);
+	env.npm_config_dry_run = "true";
+	assert.equal(run().status, 0);
+	delete env.npm_config_dry_run;
 	for (const args of [["--rescore", ""], ["--cases", ""], ["--cases", "other"], ["--runs", "0"], ["--model", "a/b"]]) assert.equal(run(...args).status, 1, args.join(" "));
 	const label = { id: "a", verdict: "real", severity: ["low"], match: "x", why: "" };
 	for (const [broken, message] of [[[item, item], /two entries named one/], [[{ ...item, labels: [{ ...label, match: "(" }] }], /Invalid regular expression/],

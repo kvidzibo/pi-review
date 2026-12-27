@@ -34,6 +34,8 @@ export interface Case {
 }
 export interface Attempt {
 	case: string;
+	/** The labels only hold for this commit. */
+	head: string;
 	result?: Pick<Result, "status" | "outcome" | "findings" | "limits" | "blocked" | "summary" | "sessionId">;
 	error?: string;
 	usd?: number;

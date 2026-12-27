@@ -89,6 +89,8 @@ async function main() {
 	const cases = loadCases();
 	if (values.rescore) {
 		const { attempts }: { attempts: Attempt[] } = read(values.rescore);
+		const moved = cases.find(item => attempts.some(attempt => attempt.case === item.id && attempt.head !== item.head));
+		if (moved) throw new Error(`${moved.id} was saved at another commit, so the current labels don't apply. Leave it out with --cases.`);
 		// Patterns can misjudge new wording, so show what each blocker counted as.
 		for (const { id, labels } of cases) for (const { result } of attempts.filter(attempt => attempt.case === id)) {
 			for (const finding of result?.findings.filter(isBlocking) ?? []) console.log(`${id}: ${finding.title} → ${matching(finding, labels)?.id ?? "unlabelled"}`);
@@ -103,7 +105,8 @@ async function main() {
 	const cache = await fetchCommits(cases);
 	const usd = cases.reduce((sum, item) => sum + item.usd, 0) * runs;
 	console.log(`${cases.length} cases × ${runs} runs with ${reviewer.model} ${reviewer.thinking}. Earlier reviews of these commits suggest about $${usd.toFixed(2)} at list price.`);
-	if (values["dry-run"]) return;
+	// `npm run eval --dry-run` without the extra `--` only sets this variable.
+	if (values["dry-run"] || process.env.npm_config_dry_run === "true") return;
 
 	const started = new Date().toISOString();
 	const out = join(here, "results", started.replaceAll(":", "-"));
