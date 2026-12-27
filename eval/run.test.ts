@@ -43,7 +43,7 @@ ${answer}
 		},
 	};
 }
-const clean = `fs.writeFileSync(out, JSON.stringify({ case: "one", head: item.head, usd: 0.5, durationMs: 1000, result: { status: "completed", outcome: "clean", findings: [], limits: [] } }));`;
+const clean = `fs.writeFileSync(out, JSON.stringify({ case: "one", usd: 0.5, durationMs: 1000, result: { status: "completed", outcome: "clean", findings: [], limits: [] } }));`;
 
 test("runs every case, saves results, cleans up and rescores without another review", t => {
 	const { dir, item, cases, run, reviews } = setup(t, clean);
@@ -58,8 +58,10 @@ test("runs every case, saves results, cleans up and rescores without another rev
 	const other = { case: "private", error: "secret" };
 	writeFileSync(saved, JSON.stringify({ attempts: [...JSON.parse(readFileSync(saved, "utf8")).attempts, other] }));
 	assert.doesNotMatch(run("--rescore", saved).output, /private|secret/);
-	writeFileSync(cases, JSON.stringify([{ ...item, head: item.base }]));
-	assert.match(run("--rescore", saved).output, /one was saved at another commit/);
+	for (const change of [{ head: item.base }, { base: item.head }, { requirements: "x" }, { previous: [{ head: item.base, findings: [] }] }]) {
+		writeFileSync(cases, JSON.stringify([{ ...item, ...change }]));
+		assert.match(run("--rescore", saved).output, /one was saved with other commits/);
+	}
 	assert.equal(reviews(), 2);
 });
 
@@ -69,6 +71,11 @@ test("a dry run or a mistake starts no reviews", t => {
 	env.npm_config_dry_run = "true";
 	assert.equal(run().status, 0);
 	delete env.npm_config_dry_run;
+	for (const name of ["rescore", "cases", "runs"]) {
+		env[`npm_config_${name}`] = "1";
+		assert.match(run().output, new RegExp(`npm took --${name}`));
+		delete env[`npm_config_${name}`];
+	}
 	for (const args of [["--rescore", ""], ["--cases", ""], ["--cases", "other"], ["--runs", "0"], ["--model", "a/b"]]) assert.equal(run(...args).status, 1, args.join(" "));
 	const label = { id: "a", verdict: "real", severity: ["low"], match: "x", why: "" };
 	for (const [broken, message] of [[[item, item], /two entries named one/], [[{ ...item, labels: [{ ...label, match: "(" }] }], /Invalid regular expression/],

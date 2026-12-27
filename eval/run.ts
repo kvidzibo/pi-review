@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
@@ -16,10 +17,11 @@ const help = `Replay pinned reviews with checked answers. Makes paid model calls
   --model PROVIDER/ID --thinking LEVEL  Reviewer (default: review.json)
   --rescore FILE     Score saved results again with the current labels, without model calls`;
 
-const { values } = parseArgs({ options: {
+const options = {
 	"dry-run": { type: "boolean" }, help: { type: "boolean" }, runs: { type: "string", default: "3" }, jobs: { type: "string", default: "3" },
 	cases: { type: "string" }, model: { type: "string" }, thinking: { type: "string" }, rescore: { type: "string" },
-} });
+} as const;
+const { values } = parseArgs({ options });
 process.umask(0o077); // The cache and results can hold private code.
 // Stop starting reviews and clean up when interrupted or when saving fails.
 const stop = new AbortController();
@@ -35,6 +37,10 @@ env.PI_CODING_AGENT_DIR = agentDir;
 env.PATH = env.PATH?.split(delimiter).filter(dir => !/node_modules[\\/]\.bin$/.test(dir)).join(delimiter);
 const git = async (cwd: string, ...args: string[]) => (await exec("git", args, { cwd, env, maxBuffer: 1 << 26, signal: stop.signal })).stdout.trim();
 const read = (path: string) => JSON.parse(readFileSync(path, "utf8"));
+
+// Labels only hold for what the reviewer was given.
+const inputs = ({ base, head, requirements, previous }: Case) =>
+	createHash("sha256").update(JSON.stringify([base, head, requirements, previous])).digest("hex");
 
 function count(name: "runs" | "jobs") {
 	const value = Number(values[name]);
@@ -86,11 +92,14 @@ async function main() {
 	// An unset shell variable must not turn --rescore or --cases into a full paid run.
 	const empty = Object.entries(values).find(([, value]) => value === "");
 	if (empty) throw new Error(`--${empty[0]} needs a value.`);
+	// npm keeps options placed before `--` for itself. Running without them could cost far more than intended.
+	const swallowed = Object.keys(options).find(name => name !== "dry-run" && process.env[`npm_config_${name}`]);
+	if (swallowed) throw new Error(`npm took --${swallowed}. Put options after --, as in: npm run eval -- --${swallowed} …`);
 	const cases = loadCases();
 	if (values.rescore) {
 		const { attempts }: { attempts: Attempt[] } = read(values.rescore);
-		const moved = cases.find(item => attempts.some(attempt => attempt.case === item.id && attempt.head !== item.head));
-		if (moved) throw new Error(`${moved.id} was saved at another commit, so the current labels don't apply. Leave it out with --cases.`);
+		const moved = cases.find(item => attempts.some(attempt => attempt.case === item.id && attempt.inputs !== inputs(item)));
+		if (moved) throw new Error(`${moved.id} was saved with other commits, requirements or earlier rounds, so the current labels don't apply. Leave it out with --cases.`);
 		// Patterns can misjudge new wording, so show what each blocker counted as.
 		for (const { id, labels } of cases) for (const { result } of attempts.filter(attempt => attempt.case === id)) {
 			for (const finding of result?.findings.filter(isBlocking) ?? []) console.log(`${id}: ${finding.title} → ${matching(finding, labels)?.id ?? "unlabelled"}`);
@@ -120,7 +129,7 @@ async function main() {
 		for (let item = queue.shift(); item; item = queue.shift()) {
 			stop.signal.throwIfAborted();
 			const attempt = await runCase(item, cache, reviewer, out);
-			attempts.push(attempt);
+			attempts.push({ ...attempt, inputs: inputs(item) });
 			atomic(join(out, "results.json"), JSON.stringify({ ...meta, attempts }, null, 2) + "\n");
 			// Failed reviews come back as results. An error means setup or storage is broken, which more paid reviews won't fix.
 			if (attempt.error || !attempt.result) throw new Error(`${item.id}: ${attempt.error}`);

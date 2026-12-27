@@ -20,7 +20,7 @@ export default function evaluation(pi: ExtensionAPI) {
 		description: "Run one pi-review accuracy case",
 		async handler(path, ctx) {
 			const { item, cwd, branch, reviewer: forced, out }: Job = JSON.parse(readFileSync(path.trim(), "utf8"));
-			const attempt: Attempt = { case: item.id, head: item.head };
+			const attempt: Attempt = { case: item.id };
 			let run: Run | undefined, toolCalls = 0;
 			try {
 				const { signal } = new AbortController();

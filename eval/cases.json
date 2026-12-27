@@ -370,7 +370,7 @@
           "low",
           "medium"
         ],
-        "match": "(empty|blank|unwritten|incomplete|interrupted|zero.byte|pid-?less|half-?written).{0,40}claim|claim.{0,80}(empty|before writing|without a pid|blank|creation)",
+        "match": "(empty|blank|unwritten|incomplete|interrupted|zero.byte|pid-?less|half-?written).{0,40}claim|claim.{0,80}(empty|before writing|without a pid|blank)|(crash|kill|interrupt|die)\\w*.{0,40}claim creation",
         "why": "Ran it: with an empty claim, every write times out with EEXIST."
       },
       {

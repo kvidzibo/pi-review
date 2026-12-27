@@ -12,7 +12,7 @@ const labels: Label[] = [
 ];
 const item: Case = { id: "a", repo: "", base: "", head: "", why: "", usd: 0, labels };
 const finding = (title: string, severity = "medium", disposition = "blocking", evidence = "x") => ({ title, severity, disposition, evidence, id: "R1-F1" });
-const attempt = (findings: object[], extra = {}) => ({ case: "a", head: "", usd: 1, durationMs: 2000,
+const attempt = (findings: object[], extra = {}) => ({ case: "a", usd: 1, durationMs: 2000,
 	result: { status: "completed", outcome: "changes_required", findings, limits: [], summary: "", ...extra } }) as Attempt;
 
 test("counts each real defect once and separates false, arguable and unlabelled blockers", () => {
@@ -33,7 +33,7 @@ test("prefers labels named in the title over ones mentioned in the evidence", ()
 test("scores the blocked result and keeps failed reviews out of accuracy", () => {
 	assert.equal(scoreAttempt({ ...item, blocked: true }, attempt([])).blocked, false);
 	assert.equal(scoreAttempt({ ...item, blocked: true }, attempt([], { blocked: true })).blocked, true);
-	const rows = score([item, { ...item, id: "unused" }], [attempt([finding("Lock")]), { case: "a", head: "", error: "boom" }, attempt([], { status: "failed" })]);
+	const rows = score([item, { ...item, id: "unused" }], [attempt([finding("Lock")]), { case: "a", error: "boom" }, attempt([], { status: "failed" })]);
 	assert.equal(rows.length, 1);
 	const { runs, failed, targets, allTargets, found, real, usd, unpriced } = rows[0];
 	assert.deepEqual({ runs, failed, targets, allTargets, found, real, usd, unpriced },
@@ -60,5 +60,6 @@ test("the pinned original findings match their own labels", () => {
 	assert.deepEqual(labelled("requirement-existing-defects", titles("Tabs after list markers make the whole prompt ambiguous")), ["tab-columns"]);
 	assert.deepEqual(labelled("requirement-existing-defects", titles("Normalization reinterprets a flush-left list fence closer as a new opener")), ["flush-left-closer"]);
 	assert.deepEqual(labelled("regression-claim-crash", titles("PID reuse prevents stale-lock recovery", "Disk quota failures duplicate events after a snapshot write fails")), ["pid-reuse", "partial-save"]);
-	assert.deepEqual(labelled("incomplete-empty-claim", titles("Interrupted appends permanently corrupt the JSONL", "Interrupted claim creation stalls all logging")), ["interrupted-append", "empty-claim"]);
+	assert.deepEqual(labelled("incomplete-empty-claim", titles("Interrupted appends permanently corrupt the JSONL", "Interrupted claim creation stalls all logging",
+		"Dead claim cleanup races with new claim creation")), ["interrupted-append", "empty-claim", "claim-race"]);
 });
