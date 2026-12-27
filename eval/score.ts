@@ -43,6 +43,22 @@ export interface Attempt {
 	preset?: string;
 }
 
+/** Find mistakes in the answers before paying for reviews. */
+export function checkCases(cases: Case[]) {
+	const unique = (ids: string[], where: string) => {
+		const repeated = ids.find((id, i) => ids.indexOf(id) !== i);
+		if (repeated) throw new Error(`${where} has two entries named ${repeated}.`);
+	};
+	unique(cases.map(item => item.id), "The eval");
+	for (const { id, labels } of cases) {
+		unique(labels.map(label => label.id), id);
+		for (const label of labels) {
+			new RegExp(label.match, "is");
+			if (label.verdict === "real" && !label.severity?.length) throw new Error(`${id}: ${label.id} needs a severity.`);
+		}
+	}
+}
+
 /** One label per finding, so a broad finding can't earn several defects. The title says what it is about; evidence often mentions others. */
 export function matching({ title, evidence }: Pick<Issue, "title" | "evidence">, labels: Label[]) {
 	const first = (text: string) => labels.find(label => new RegExp(label.match, "is").test(text));

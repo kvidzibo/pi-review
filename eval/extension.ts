@@ -44,6 +44,7 @@ export default function evaluation(pi: ExtensionAPI) {
 				await review(tree,
 					{ base: item.base, requirements: item.requirements }, { ...settings, thinking: forced.thinking, fullRounds: Infinity }, model, signal, reviewer, current => { run = current; });
 			} catch (error) { attempt.error = String(error); }
+			if (run?.reportFailed) attempt.error ??= run.summary;
 			if (run) {
 				// Keep what was paid for, even if saving the review's own history failed.
 				const { status, outcome, findings, limits, blocked, summary, sessionId, cost, durationMs } = run;

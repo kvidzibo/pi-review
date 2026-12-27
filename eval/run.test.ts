@@ -63,8 +63,12 @@ test("a dry run or a mistake starts no reviews", t => {
 	const { run, reviews, cases, item } = setup(t, clean);
 	assert.match(run("--dry-run").output, /1 cases × 3 runs with test\/model low.*\$3\.00/);
 	for (const args of [["--rescore", ""], ["--cases", ""], ["--cases", "other"], ["--runs", "0"], ["--model", "a/b"]]) assert.equal(run(...args).status, 1, args.join(" "));
-	writeFileSync(cases, JSON.stringify([item, item]));
-	assert.match(run().output, /Two cases are named one/);
+	const label = { id: "a", verdict: "real", severity: ["low"], match: "x", why: "" };
+	for (const [broken, message] of [[[item, item], /two entries named one/], [[{ ...item, labels: [{ ...label, match: "(" }] }], /Invalid regular expression/],
+		[[{ ...item, labels: [{ ...label, severity: undefined }] }], /needs a severity/], [[{ ...item, labels: [label, label] }], /two entries named a/]] as const) {
+		writeFileSync(cases, JSON.stringify(broken));
+		assert.match(run().output, message);
+	}
 	writeFileSync(cases, JSON.stringify([{ ...item, repo: "https://user:secret@127.0.0.1:1/x.git", head: "1".repeat(40) }]));
 	const failed = run();
 	assert.equal(failed.status, 1);
@@ -76,7 +80,7 @@ test("stops starting reviews when Pi, a setup step or saving fails", t => {
 	const failures: [string, RegExp][] = [
 		["process.exit(1);", /Command failed: pi/],
 		[`fs.writeFileSync(out, '{"case":"one","error":"disk full"}');`, /one: disk full/],
-		['fs.rmSync(process.argv[process.argv.indexOf("--session-dir") + 1].replace(/sessions$/, ""), { recursive: true });' + clean, /ENOENT.*results\.json/],
+		['fs.rmSync(process.argv[process.argv.indexOf("--session-dir") + 1].replace(/sessions$/, ""), { recursive: true, force: true });' + clean, /ENOENT.*results\.json/],
 	];
 	for (const [answer, message] of failures) {
 		const { run, reviews } = setup(t, answer);

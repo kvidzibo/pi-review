@@ -6,7 +6,7 @@ import { parseArgs, promisify } from "node:util";
 import { isBlocking } from "../src/findings.ts";
 import { atomic } from "../src/history.ts";
 import type { Job } from "./extension.ts";
-import { matching, score, table, type Attempt, type Case } from "./score.ts";
+import { checkCases, matching, score, table, type Attempt, type Case } from "./score.ts";
 
 const help = `Replay pinned reviews with checked answers. Makes paid model calls.
   --dry-run          Fetch the commits and show the expected cost only
@@ -46,8 +46,7 @@ function loadCases() {
 	// Private repositories stay out of this public one.
 	const files = ["cases.json", "cases.local.json"].map(name => join(here, name)).filter(existsSync);
 	const all = (files.flatMap(read) as Case[]).map(item => ({ ...item, repo: item.repo.includes(":") ? item.repo : resolve(here, item.repo) }));
-	const repeated = all.find((item, i) => all.findIndex(other => other.id === item.id) !== i);
-	if (repeated) throw new Error(`Two cases are named ${repeated.id}.`);
+	checkCases(all);
 	const wanted = values.cases?.split(",");
 	const unknown = wanted?.filter(id => !all.some(item => item.id === id));
 	if (unknown?.length) throw new Error(`Unknown cases: ${unknown.join(", ")}`);
