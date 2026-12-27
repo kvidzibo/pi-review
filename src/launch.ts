@@ -97,15 +97,12 @@ export function watchWorker(child: ChildProcess, signal: AbortSignal) {
 	const abort = () => stop(signal.reason);
 	process.once("exit", kill);
 	signal.addEventListener("abort", abort, { once: true });
-	child.once("exit", () => {
-		drain = setTimeout(() => stop(new Error("Child output streams did not close.")), 1_000);
-	});
 	// Avoid including spawn arguments in diagnostics.
 	child.on("error", (error: NodeJS.ErrnoException) => {
 		stop(new Error(error.code === "ENOENT" ? "Executable or working directory not found." : `Child process error: ${error.code ?? "unknown"}`));
 	});
 	const done = new Promise<number | string>((resolve, reject) => {
-		child.once("close", (code, termination) => {
+		function finish(code: number | null, termination: NodeJS.Signals | null) {
 			closed = true;
 			clearTimeout(deadline);
 			clearTimeout(drain);
@@ -113,6 +110,15 @@ export function watchWorker(child: ChildProcess, signal: AbortSignal) {
 			process.removeListener("exit", kill);
 			if (failure) reject(failure);
 			else resolve(termination ?? code!);
+		}
+		child.once("close", finish);
+		child.once("exit", (code, termination) => {
+			// After a parent-side IPC disconnect Node can emit exit but never close.
+			drain = setTimeout(() => {
+				stop(new Error("Child output streams did not close."));
+				child.off("close", finish);
+				finish(code, termination);
+			}, 1_000);
 		});
 	});
 	if (signal.aborted) abort();

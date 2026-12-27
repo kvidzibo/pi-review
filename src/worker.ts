@@ -18,13 +18,10 @@ function invalidLocation({ file, line }: { file?: string; line?: number }) {
 }
 
 // A missing file can be fixed by supplying it or by omitting the line too.
-// Keep the explicit retry ID requirement for ambiguous matches and other edits.
-function locationRetry(pending: Map<number, ToolCall["arguments"] | undefined>, finding: Issue) {
-	const matches = [...pending].filter(([, old]) =>
-		typeof old?.line === "number" && old.file === undefined &&
+function repairsLocation(old: ToolCall["arguments"] | undefined, finding: Issue) {
+	return typeof old?.line === "number" && old.file === undefined &&
 		old.disposition === finding.disposition && old.severity === finding.severity && old.title === finding.title && old.evidence === finding.evidence &&
-		(old.line === finding.line || (!finding.file && !finding.line)));
-	return matches.length === 1 ? matches[0][0] : undefined;
+		(old.line === finding.line || (!finding.file && !finding.line));
 }
 
 const reads: Tool[] = [
@@ -70,7 +67,7 @@ function diffProgress(remaining: Set<string>) {
 
 export type Event = { type: "ready" | "started" | "call" } | { type: "failure"; error: string }
 	| { type: "pace"; headers: Record<string, string> }
-	| { type: "bash"; command: string; id: number } | { type: "finding"; finding: Issue }
+	| { type: "bash"; command: string; id: number } | { type: "finding"; finding: Issue; id?: number }
 	| { type: "answer"; message: AssistantMessage } | { type: "report"; report: Awaited<ReturnType<Reviewer>> };
 
 function send(event: Event) { process.send!(event); }
@@ -112,7 +109,7 @@ function legacyModel(name: string, provider?: string) {
 export default async function worker(pi: ExtensionAPI) {
 	if (!process.send || !process.env.PI_REVIEW_WORKER) throw new Error("Expected review worker.");
 	process.once("disconnect", () => process.exit(1));
-	const { base, head, model: requested, thinking, bash, provider, requireProvider = !!provider, dispositions = false } = JSON.parse(process.env.PI_REVIEW_WORKER);
+	const { base, head, model: requested, thinking, bash, provider, requireProvider = !!provider, dispositions = false, checkpoint = false } = JSON.parse(process.env.PI_REVIEW_WORKER);
 	const model = typeof requested === "string" ? legacyModel(requested, provider) : requested;
 	if (!model) return send({ type: "failure", error: "Inconsistent review worker model. Check the reviewer and reload Pi." });
 	const cwd = process.cwd();
@@ -123,18 +120,33 @@ export default async function worker(pi: ExtensionAPI) {
 	const { inspect, remaining } = inspection;
 	const { inspections, tools } = reviewTools(bash, dispositions);
 	const pending = new Map<number, ToolCall["arguments"] | undefined>();
-	const logged = new Map<string, number | undefined>();
+	const logged = new Set<string>();
+	const resolved = new Map<number, string>();
 	let nextRetry = 1, corrections = 0, turns = 0, sequence = 0;
 	let calls: ToolCall[] = [];
 	let report: Awaited<ReturnType<Reviewer>> | undefined;
 
-	// Only a pre-CLI parent still running during an update supplies hooked Bash.
-	const jobs = new Map<number, (value: string | PromiseLike<string>) => void>();
-	process.on("message", ({ id, output, isError }) => {
-		const callback = jobs.get(id);
-		jobs.delete(id);
-		callback?.(isError ? Promise.reject(new Error(output)) : output);
-	});
+	// Reuse the legacy hooked Bash request channel for finding checkpoints.
+	const jobs = new Map<number, (output: string, isError: boolean) => void>();
+	process.on("message", ({ id, output, isError }) => jobs.get(id)?.(output, isError));
+	function request(event: { type: "bash"; command: string } | { type: "finding"; finding: Issue }, signal: AbortSignal) {
+		signal.throwIfAborted();
+		const id = ++sequence;
+		return new Promise<string>((resolve, reject) => {
+			const cancel = () => {
+				jobs.delete(id);
+				reject(signal.reason);
+			};
+			jobs.set(id, (output, isError) => {
+				jobs.delete(id);
+				signal.removeEventListener("abort", cancel);
+				if (isError) reject(new Error(output));
+				else resolve(output);
+			});
+			signal.addEventListener("abort", cancel, { once: true });
+			send({ ...event, id });
+		});
+	}
 	async function read(name: string, args: ReturnType<typeof validateToolArguments>, signal: AbortSignal) {
 		signal.throwIfAborted();
 		const sha = args.side === "base" ? base : head;
@@ -143,11 +155,7 @@ export default async function worker(pi: ExtensionAPI) {
 			case "grep": return grep(cwd, sha, args);
 			case "find": return listTree(cwd, sha, args.path, args.pattern);
 			case "ls": return listTree(cwd, sha, args.path);
-			case "bash": return new Promise<string>(resolve => {
-				const id = ++sequence;
-				jobs.set(id, resolve);
-				send({ type: "bash", command: args.command, id });
-			});
+			case "bash": return request({ type: "bash", command: args.command }, signal);
 			default: throw new Error("Unknown tool.");
 		}
 	}
@@ -161,12 +169,27 @@ export default async function worker(pi: ExtensionAPI) {
 					if (invalidLocation(finding)) throw new Error("Use a repository-relative file with line, or omit both.");
 					const { disposition, severity, title, evidence, file, line } = finding;
 					const key = JSON.stringify([disposition, severity, title, evidence, file, line]);
-					if (retryId !== undefined && !pending.has(retryId) && logged.get(key) !== retryId) throw new Error("Unknown retryId.");
-					// An explicit retry may confirm a finding already submitted without its ID.
-					const correction = retryId ?? (logged.has(key) ? logged.get(key) : locationRetry(pending, finding));
-					if (!logged.has(key)) send({ type: "finding", finding });
-					if (correction !== undefined) pending.delete(correction);
-					logged.set(key, correction);
+					const duplicate = logged.has(key);
+					let correction = retryId;
+					if (retryId !== undefined && resolved.get(retryId) !== key) {
+						if (!pending.has(retryId)) throw new Error("Unknown retryId.");
+						// A new submission can edit any field. A duplicate needs evidence it repairs this rejection.
+						if (duplicate && !repairsLocation(pending.get(retryId), finding)) {
+							return result(`Already logged. Resubmit the rejected finding; retryId ${retryId} is still pending.`);
+						}
+					} else if (!duplicate) {
+						const matches = [...pending].filter(([, old]) => repairsLocation(old, finding));
+						if (matches.length === 1) correction = matches[0][0];
+					}
+					if (!duplicate) {
+						if (checkpoint) await request({ type: "finding", finding }, signal);
+						else send({ type: "finding", finding }); // An open pre-checkpoint parent never replies.
+						logged.add(key);
+					}
+					if (correction !== undefined) {
+						pending.delete(correction);
+						resolved.set(correction, key);
+					}
 					return result(disposition ? `Logged ${disposition} finding` : "Logged");
 				}
 				if (name === "finish_review") {

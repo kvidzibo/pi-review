@@ -18,7 +18,7 @@ const limits = [
 	/usage_limit_(?:reached|exceeded)|billing_hard_limit_reached|(?:Go|Free)UsageLimitError/i,
 ];
 const smallerRequest = /(?:fewer|lower|reduce|decrease|smaller) (?:your |the )?(?:max[_ ]?)?(?:tokens?|request)\b/i;
-const shortWindow = /per[ _-]?(?:minute|second)|\b(?:rpm|tpm)\b/i;
+const shortWindow = /(?:per[ _-]?|\/\s*)(?:minute|second|(?:min|sec)s?\b)|\b(?:rpm|tpm)\b/i;
 const invalidRequest = /context[_ ]length|invalid[_ ]request|invalid[_ ]api[_ ]key|authentication failed|content[_ ]filter/i;
 const unavailable = /model_not_found|unknown (?:provider|model)|provider is not configured|no api key found|\bmodel\b(?: \S+)? (?:is )?(?:unavailable|not (?:found|available|supported)|does not exist|has been retired)/i;
 
