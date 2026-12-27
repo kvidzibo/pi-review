@@ -54,6 +54,7 @@ function layout(entries: readonly Entry[], live: Row[], theme: Theme, width: num
 				stats.unshift(" ".repeat(costWidth - visibleWidth(value)) + value);
 			}
 			if (r.status === "running") stats.push(muted(toolCallCount(r.toolCalls)));
+			else if (r.rereview) stats.push(theme.fg("warning", "↻ Re-review"));
 			const line = title + " ".repeat(statusWidth - visibleWidth(status)) + dot + muted(time.padStart(timeWidth)) + dot + stats.join(dot);
 			if (visibleWidth(line) <= width) lines.push(line);
 			else {

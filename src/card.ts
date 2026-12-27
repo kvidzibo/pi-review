@@ -45,10 +45,15 @@ export function duration(ms: number, live = false) {
 	return (hours ? `${hours}h ` : "") + (minutes ? `${minutes % 60}m ` : "") + `${seconds % 60}s`;
 }
 
-export function rereviewStatus(r: Result, theme: Theme) {
+export function actionLabel(r: Omit<Result, "report">, theme: Theme) {
 	const action = reviewAction(r);
+	return action && theme.fg("warning", (r.rereview ? "↻ " : "") + action);
+}
+
+export function rereviewStatus(r: Result, theme: Theme) {
+	const action = actionLabel(r, theme);
 	if (!action) return theme.fg("muted", "Re-review not required");
-	return theme.fg("warning", action) + (r.rereview ? "" : theme.fg("muted", " · No re-review requested"));
+	return action + (r.rereview ? "" : theme.fg("muted", " · No re-review requested"));
 }
 
 const cobalt = {
@@ -196,8 +201,8 @@ export function reviewCard(r: ReviewDisplay, theme: Theme, options: CardOptions)
 		if (r.outcome !== "clean" || r.findings.length) {
 			lines.push("");
 			const hint = key ? muted(`${key} ${expanded ? "collapse" : "details"}`) : "";
-			const action = options.saved ? "" : reviewAction(r);
-			row(theme.fg("text", findingCount(r.findings)) + (action ? dot + theme.fg("warning", action) : ""), hint);
+			const action = options.saved ? "" : actionLabel(r, theme) || (r.outcome === "changes_required" ? muted("Re-review not required") : "");
+			row(theme.fg("text", findingCount(r.findings)) + (action && dot + action), hint);
 		}
 		if (expanded) {
 			if (r.report) lines.push("", muted("Report  ") + theme.fg("text", plain(r.report)));

@@ -27,35 +27,35 @@ test("Kitty footer icons show each result in two cells and fall back to text whe
 	const draw = (state: Parameters<typeof statusLine>[2], settings: Parameters<typeof statusLine>[1] = short) =>
 		statusLine(theme, settings, state, render);
 	const running = { status: "running", round: 2, elapsed: "12s", count: 0 } as const;
-	const done = { status: "completed", outcome: "clean", count: 0, runs: 2, total: 5000 } as const;
+	const done = { status: "completed", outcome: "clean", rereview: false, count: 0, runs: 2, total: 5000 } as const;
 	const drawn = [
 		[running, `${cells} R2 0:12`],
 		[{ ...running, count: 5, advisoryCount: 2 }, `${cells} R2 ${cells}3 ${cells}2 0:12`],
 		[done, `${cells} ×2 0:05`],
 		[{ ...done, count: 2, advisoryCount: 2 }, `${cells} ${cells}2 ×2 0:05`],
-		[{ ...done, outcome: "changes_required", count: 12 }, `${cells} 12 ×2 0:05`],
+		[{ ...done, outcome: "changes_required", rereview: true, count: 12 }, `${cells} 12 ${cells} ×2 0:05`],
 		[{ ...done, outcome: "incomplete" }, `${cells} Incomplete ×2 0:05`],
 		[{ ...done, status: "failed", outcome: "failed" }, `${cells} ×2 0:05`],
 		[{ ...done, status: "cancelled", outcome: "failed" }, `${cells} Cancelled ×2 0:05`],
 	] as const;
 	for (const [state, expected] of drawn) assert.equal(stripTerminalSequences(draw(state)), expected);
-	// One upload each: six bubbles, the warning and the advisory. Redraws reuse them.
-	assert.equal(writes.length, 8);
+	// One upload each: six bubbles, the warning, the advisory and the re-review loop. Redraws reuse them.
+	assert.equal(writes.length, 9);
 	const ids = writes.map(s => s.match(/^\x1b_Ga=T,U=1,q=2,i=(\d+),.*c=2,r=1;/)![1]);
-	assert.equal(new Set(ids).size, 8);
-	assert.equal(new Set(writes.map(s => s.split(";")[1])).size, 8);
+	assert.equal(new Set(ids).size, 9);
+	assert.equal(new Set(writes.map(s => s.split(";")[1])).size, 9);
 	for (const [state] of drawn) draw(state);
-	assert.equal(writes.length, 8);
+	assert.equal(writes.length, 9);
 
 	// Without symbols the result must still be readable; without Result the bubble stays neutral.
 	assert.equal(draw(done, { ...short, statusIcon: false }), "[review] ✓ ×2 0:05");
 	assert.equal(stripTerminalSequences(draw(done, { bottomBar: { short: true, runs: false, total: false } })), cells);
 	assert.notEqual(draw(done, { bottomBar: { short: true, result: false } }), draw(done));
-	assert.equal(writes.length, 9);
+	assert.equal(writes.length, 10);
 
 	tui.mode = "normal";
 	widget!.render();
-	assert.deepEqual(writes.slice(9), writes.slice(0, 9));
+	assert.deepEqual(writes.slice(10), writes.slice(0, 10));
 	rgb = "65;43;21";
 	const before = writes.length;
 	draw(done);
@@ -68,5 +68,5 @@ test("Kitty footer icons show each result in two cells and fall back to text whe
 	assert.equal(draw(done), "\uf4af  ✓ ×2 0:05");
 	icons.clear();
 	assert.equal(widget, undefined);
-	assert.equal(writes.filter(s => s.startsWith("\x1b_Ga=d,d=I,")).length, 9);
+	assert.equal(writes.filter(s => s.startsWith("\x1b_Ga=d,d=I,")).length, 10);
 });

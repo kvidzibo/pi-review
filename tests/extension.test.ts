@@ -263,7 +263,7 @@ test("detailed recap gives each round its own verdict and evidence in chronologi
 	const text = render(latest);
 	assert.match(text, /\[review summary\]\s+2 reviews · 2m 22s\s+\/tmp\/tree vs main\s+Round 1 · Changes required +─+ +5 blocking/);
 	assert.match(text, /base…first · full · test\/model · 1m 25s\s+First pass.*R1-F5.*code.ts:5\s+Evidence 5\s+Round 2 · Changes required +─+ +1 blocking/s);
-	assert.match(text, /base…second · full · test\/model · 57s\s+Checked fixes.*R2-F1.*Evidence 1\s+Next +Re-review after fixes/s);
+	assert.match(text, /base…second · full · test\/model · 57s\s+Checked fixes.*R2-F1.*Evidence 1\s+Next +↻ Re-review after fixes/s);
 	assert.equal(text.match(/Next/g)?.length, 1);
 	assert.doesNotMatch(text, /Cycle|Not reported again|comment\.md/);
 	const clean: Result = { ...latest, outcome: "clean", rereview: false, findings: [] };
@@ -315,7 +315,7 @@ test("review overview aligns live and finished stats and wraps within Pi Child�
 		assert.ok(raw[4].includes(theme.bold(live.cwd)));
 		const past = lines.find(line => line.includes("Changes required"))!;
 		assert.match(lines[3], /^ R11 +● Running +· +8s +· +0 findings +· +1 tool call$/);
-		assert.match(past, /^ R9 +Changes required +· +1m 12s +· +1 blocking/);
+		assert.match(past, /^ R9 +Changes required +· +1m 12s +· +1 blocking +· +↻ Re-review/);
 		const totals = "Diff: 137 files +12,846 −3,992";
 		if (width === 78) assert.equal(lines[lines.indexOf(past) + 1].trim(), totals);
 		else assert.ok(past.endsWith("·  " + totals));
@@ -325,6 +325,9 @@ test("review overview aligns live and finished stats and wraps within Pi Child�
 		const compact = lines.join("").replaceAll(" ", "");
 		for (const text of [path, "Retry".repeat(28) + "timeout", file + ":42"]) assert.ok(compact.includes(text));
 	}
+	history.push({ ...finished, result: { ...finished.result, rereview: false } as Entry["result"] });
+	assert.equal(widget.render(142).filter(line => line.includes("↻")).length, 1);
+	history.pop();
 	live.result.elapsed = "1h 12m 15s";
 	const updated = widget.render(283).map(stripTerminalSequences);
 	assert.equal(updated[3].indexOf("0 findings"), updated.find(line => line.includes("Changes required"))!.indexOf("1 blocking"));
@@ -425,7 +428,7 @@ test("review renderer adapts to terminal width, expansion and review policy", ()
 	const columns = aligned.split("\n").filter(line => line.includes("src/auth.ts")).map(line => visibleWidth(line.split("src/auth.ts")[0]));
 	assert.equal(columns.length, 2);
 	assert.equal(columns[0], columns[1]);
-	assert.match(wide, /5 blocking · Re-review after fixes +alt\+o details/);
+	assert.match(wide, /5 blocking · ↻ Re-review after fixes +alt\+o details/);
 	assert.doesNotMatch(wide, /R3-F5|Evidence|Summary|comment.md/);
 	assert.match(view(collapsed, 44), /expired *\n +src\/auth.ts:42/);
 	assert.equal(view(collapsed), wide);
@@ -451,7 +454,8 @@ test("review renderer adapts to terminal width, expansion and review policy", ()
 	const long = reviewCard({ ...result, rereview: false, findings: [{ ...result.findings[0], evidence: "界".repeat(150), file: "dir/".repeat(50) }] },
 		theme, { expanded: true, cwd: "test\npath\x1b[2J", outputPad: 3, key: "" });
 	assert.match(view(long), /test path \[2J/);
-	assert.doesNotMatch(view(long), /collapse|Re-review/);
+	assert.match(view(long), /1 blocking · Re-review not required/);
+	assert.doesNotMatch(view(long), /collapse|↻/);
 	for (const width of [1, 8, 22, 40, 55, 56, 80, 120]) {
 		for (const line of long.render(width)) assert.ok(visibleWidth(line) <= width, `overflow at ${width}: ${line}`);
 	}
@@ -1740,7 +1744,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	assert.doesNotMatch(screen(), /● Running/);
 	assert.ok(screen().includes(cwd));
 	assert.doesNotMatch(screen(), /comment\.md/);
-	assert.match(line(), /\uf4af  1 blocking 1 run .+ \$0\.06 Tasks 2$/);
+	assert.match(line(), /\uf4af  1 blocking ↻ 1 run .+ \$0\.06 Tasks 2$/);
 	const firstFooter = line();
 	await events.agent_settled({ type: "agent_settled" }, ctx);
 	assert.equal(line(), firstFooter);
@@ -1750,7 +1754,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	assert.equal(overview, undefined);
 	answers.push([]);
 	await command.handler("", ctx);
-	assert.match(line(), / Failed 2 runs .+ \$0\.08 Tasks 2$/);
+	assert.match(line(), / Failed ↻ 2 runs .+ \$0\.08 Tasks 2$/);
 	answers.push([diff], [finish()]);
 	await command.handler("", ctx);
 	const total = history(join(cwd, ".git", "pi-review")).reduce((sum, r) => sum + r.durationMs, 0);
@@ -1860,7 +1864,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	});
 	assert.ok(reload);
 	await reload;
-	assert.match(line(), / Cancelled 8 runs .+ \$0\.28 Tasks 2$/);
+	assert.match(line(), / Cancelled ↻ 8 runs .+ \$0\.28 Tasks 2$/);
 	assert.ok(click(4)?.handled);
 	assert.match(screen(), /R7 +× Cancelled.*—.*Diff size unavailable/);
 });
@@ -1959,7 +1963,7 @@ test("worktree rounds count attempts across tasks and bases independently of rev
 	assert.equal(saved.reportFailed, true);
 	const { report: _, ...fields } = result;
 	assert.partialDeepStrictEqual(saved, fields);
-	assert.match(status, / Failed 9 runs /);
+	assert.match(status, / Failed ↻ 9 runs /);
 	rmSync(report, { recursive: true });
 	assert.equal(await run(9, first, false), result.round);
 	assert.match(status, / Clean 10 runs /);
