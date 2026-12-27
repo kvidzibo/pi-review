@@ -188,7 +188,7 @@ Use a real provider/model available in Pi. Thinking levels: `off`, `minimal`, `l
 
 ### Reviewer process and optional pi-context preset
 
-Each attempt runs the host’s bundled `pi --print` in a fresh process. Standalone reviews disable extension discovery, project context files, skills, prompt templates, MCP and built-in tools. Pi in the worker calls the provider, handles retries, runs the reviewer tools and saves its own transcript. The parent checkpoints findings and accounts for usage. The reviewer must submit a valid `finish_review`; text or a successful process exit alone never counts.
+Each attempt runs the host’s bundled `pi --print` in a fresh process. Standalone reviews disable extension discovery, project context files, skills, prompt templates, MCP and built-in tools. Pi in the worker calls the provider, handles retries, runs the reviewer tools and saves its own transcript. The parent checkpoints findings and accounts for usage. The reviewer must submit a valid `finish_review`; text or a successful process exit alone never counts. If it stops without calling a tool, the worker asks it to continue in the same session, within the shared five-correction limit.
 
 The worker must be able to load the exact model, thinking level and credentials independently. It does not inherit session-only keys or provider registrations. A missing provider extension fails the review rather than silently routing to a built-in provider with the same name.
 
