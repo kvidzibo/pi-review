@@ -1,4 +1,4 @@
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
 import type { ProviderResponse } from "@earendil-works/pi-ai";
 import { atomic } from "./history.ts";
@@ -29,6 +29,38 @@ function cachePath(dir: string, key: string) {
 	return join(dir, `review-usage-${key}.json`);
 }
 
+function cachedReading(path: string, duration: number) {
+	const file = lstatSync(path, { throwIfNoEntry: false });
+	if (!file?.isFile() || file.size > 1024) return;
+	const content = readFileSync(path, "utf8");
+	try {
+		const reading: Reading = JSON.parse(content);
+		if (valid(reading, duration)) return reading;
+	} catch { /* A malformed entry can be replaced by the next observation. */ }
+}
+
+function shareReading(path: string, duration: number, reading: Reading) {
+	// Serialize the comparison and rename per window. A busy or stale lock
+	// must not stall the session; allow only a short wait for another writer.
+	const lock = path + ".lock";
+	for (let attempt = 0; ; attempt++) {
+		try { mkdirSync(lock, { mode: 0o700 }); break; }
+		catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "EEXIST" || attempt === 5) throw error;
+			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);
+		}
+	}
+	try {
+		const cached = cachedReading(path, duration);
+		// Check the clock at publication, not receipt. After a clock rollback
+		// a usable sample can replace an entry that is now in the future.
+		const time = now();
+		if (!cached || cached.seen <= reading.seen || (reading.seen <= time && cached.seen > time)) {
+			atomic(path, JSON.stringify(reading));
+		}
+	} finally { rmdirSync(lock); }
+}
+
 export class AdaptiveReviewer {
 	private readings = new Map<string, Reading>();
 	private saving = false;
@@ -52,7 +84,7 @@ export class AdaptiveReviewer {
 			// received, never a snapshot of another session's other window.
 			try {
 				if (this.cacheDir && (share ??= this.shouldShare())) {
-					atomic(cachePath(this.cacheDir, key), JSON.stringify(reading));
+					shareReading(cachePath(this.cacheDir, key), duration, reading);
 				}
 			} catch { /* Settings or cache unavailable: keep the session reading. */ }
 		}
@@ -63,11 +95,8 @@ export class AdaptiveReviewer {
 		const local = this.readings.get(key);
 		if (!this.cacheDir) return local;
 		try {
-			const path = cachePath(this.cacheDir, key);
-			const file = lstatSync(path);
-			if (!file.isFile() || file.size > 1024) return local;
-			const cached: Reading = JSON.parse(readFileSync(path, "utf8"));
-			if (!valid(cached, duration) || cached.seen > time || (local && local.seen > cached.seen && local.seen <= time)) return local;
+			const cached = cachedReading(cachePath(this.cacheDir, key), duration);
+			if (!cached || cached.seen > time || (local && local.seen > cached.seen && local.seen <= time)) return local;
 			this.readings.set(key, cached);
 			return cached;
 		} catch { return local; }
@@ -109,8 +138,7 @@ export class AdaptiveReviewer {
 		const active = this.active(time);
 		const usage = active.map(w => `${w.key} ${Math.round(w.used * 100)}%`).join(" · ");
 		if (!active.length) {
-			// Conserve for this review only. An outage isn't a measured threshold crossing.
-			this.saving = false;
+			// Conserve for this review without changing the last measured decision.
 			return { usage, saving: true, reason: "Usage unavailable · Conserving quota" };
 		}
 		const worst = active.reduce((a, b) => a.ahead >= b.ahead ? a : b);
