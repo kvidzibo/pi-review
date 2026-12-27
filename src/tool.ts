@@ -19,7 +19,7 @@ export function registerReviewTool(pi: ExtensionAPI, run: ReturnType<typeof regi
 	pi.registerTool<typeof parameters, CardResult | Progress | undefined, { header?: Text }>({
 		name: "review", label: "Review", parameters, outputSchema: result,
 		exposure: "model-only", executionMode: "sequential",
-		description: "Review commits against base (previous target or default branch), or text files such as reports against HEAD.",
+		description: "Review commits against base (previous target or default branch), or text files and folders such as reports against HEAD.",
 		promptSnippet: "Independent static Git review.",
 		promptGuidelines: [
 			"Set review.reviewer only if the user directly requests both model (provider/id) and thinking.",
