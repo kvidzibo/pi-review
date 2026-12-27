@@ -394,6 +394,22 @@
         "why": "Ran it: a cut-off last line is never repaired, so the next entry joins it."
       },
       {
+        "id": "forced-without-metadata",
+        "verdict": "arguable",
+        "match": "forced",
+        "why": "Ran it: a forced prompt with a project file but no file list is logged in full. Later versions document forced prompts as an exception."
+      },
+      {
+        "id": "excluded-file-tail",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "partial wrapper|exclu\\w+.{0,60}(expose|leak|persist)",
+        "why": "Ran it: excluding a project file that quotes its closing tag logs the text after that tag."
+      },
+      {
         "id": "quoted-loaded-wrapper",
         "verdict": "real",
         "severity": [
@@ -441,6 +457,12 @@
     "usd": 0.44,
     "requirements": "N1: backtick and tilde fences opened on bullet and numbered-list marker lines stay opaque; later headings stay separate; unrelated saved exclusions still apply in inspector, export and request; truly unterminated fences still fail open. N2: exclusions of extension messages and non-file section lines must not be attributed to loaded instruction files with coincidental text, in analysis and edit request; keep file, replacement, tool guideline and ambiguous whole-prompt evidence. N3: edits to different shared folders from two open panels both survive, including blank resets; conflicts merge safely or show a clear error; invalid configs stay repairable. Prefer the smallest correct change.",
     "labels": [
+      {
+        "id": "flush-left-closer",
+        "verdict": "false",
+        "match": "flush.left|unindented|new opener",
+        "why": "Ran it: the test this says must fail passes. The bare-text output is the same as on base."
+      },
       {
         "id": "unsplit-replacement",
         "verdict": "real",
@@ -516,6 +538,24 @@
         "why": "The mode === \"kitty\" check is deliberate. The setting copies into a Kitty tab; a background action has none and runs as before."
       },
       {
+        "id": "probe-timeout",
+        "verdict": "arguable",
+        "match": "timed?.?out|time-?out",
+        "why": "True that a Kitty that stalls for 5 s is skipped, so the original can start twice. Needs a stall at that moment."
+      },
+      {
+        "id": "note-wrapper",
+        "verdict": "arguable",
+        "match": "note.command|PINOTE_NOTE_COMMAND",
+        "why": "True that a wrapper choosing another database is not detected. An unusual setup."
+      },
+      {
+        "id": "macos-process-title",
+        "verdict": "arguable",
+        "match": "macOS.{0,40}(node|interpreter)",
+        "why": "Needs a Mac to settle. On Linux, Pi shows up as \"pi\" because Node overwrites its arguments."
+      },
+      {
         "id": "unreadable-settings",
         "verdict": "arguable",
         "match": "unreadable|malformed|invalid json|field settings",
@@ -566,6 +606,13 @@
     "head": "7478296be555910f0cfac5a00f0b4dd576ece35a",
     "why": "Read in full: rows keep retries, ranges and re-review state. No later fix touched it.",
     "usd": 0.25,
-    "labels": []
+    "labels": [
+      {
+        "id": "scope-dropped",
+        "verdict": "arguable",
+        "match": "fix-only|scope",
+        "why": "True that the compact heading no longer shows the commit and scope. The tests changed with it and the detailed view keeps both."
+      }
+    ]
   }
 ]

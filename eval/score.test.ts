@@ -58,6 +58,7 @@ test("the pinned original findings match their own labels", () => {
 	assert.deepEqual(labelled("incomplete-empty-claim", ["blocks all future writers", "blocks all future writes", "blocks all future appends"].map(effect =>
 		({ title: "A crash during recovery " + effect, evidence: "An empty .claim left before writing the PID" }))), ["empty-claim", "empty-claim", "empty-claim"]);
 	assert.deepEqual(labelled("requirement-existing-defects", titles("Tabs after list markers make the whole prompt ambiguous")), ["tab-columns"]);
+	assert.deepEqual(labelled("requirement-existing-defects", titles("Normalization reinterprets a flush-left list fence closer as a new opener")), ["flush-left-closer"]);
 	assert.deepEqual(labelled("regression-claim-crash", titles("PID reuse prevents stale-lock recovery", "Disk quota failures duplicate events after a snapshot write fails")), ["pid-reuse", "partial-save"]);
 	assert.deepEqual(labelled("incomplete-empty-claim", titles("Interrupted appends permanently corrupt the JSONL", "Interrupted claim creation stalls all logging")), ["interrupted-append", "empty-claim"]);
 });

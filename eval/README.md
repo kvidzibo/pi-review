@@ -27,6 +27,26 @@ To judge a change, run the eval before and after it with the same cases and runs
 
 Failed reviews are listed separately and don't affect accuracy.
 
+## Baseline
+
+Recorded 2026-12-27 at `bf5d53a`, whose reviewer is the one on `main` at `3fcbd57`: Pi 1.12.0, `openai-codex/gpt-6.3-astra` medium, 3 runs per case. All 30 reviews finished, for $11.00 at list price.
+
+| Case | target | all real | severity ok | false blockers | blocked ok | USD/run | s/run |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| missed-section-names | 1/3 | 16/24 | 15/16 | 0 | 3/3 | 0.32 | 63 |
+| regression-claim-crash | 3/3 | 13/15 | 13/13 | 0 | 3/3 | 0.33 | 68 |
+| incomplete-empty-claim | 3/3 | 15/18 | 15/15 | 0 | 3/3 | 0.38 | 88 |
+| requirement-existing-defects | 4/6 | 6/12 | 6/6 | 1 | 3/3 | 0.43 | 78 |
+| disputed-kitty-tab | – | 0/3 | – | 1 | 3/3 | 0.80 | 124 |
+| clean-reviewer-override | – | – | – | 0 | 3/3 | 0.24 | 32 |
+| clean-selection-fallback | – | – | – | 0 | 3/3 | 0.15 | 26 |
+| clean-busy-poll | – | – | – | 0 | 3/3 | 0.15 | 34 |
+| clean-round-summary | – | – | – | 0 | 3/3 | 0.28 | 54 |
+| blocked-unreadable-media (private) | – | 3/3 | 3/3 | 0 | 3/3 | 0.58 | 63 |
+| **Total** | **11/15** | **53/75** | **52/53** | **2** | **30/30** | **0.37** | **63** |
+
+`clean-busy-poll` and `clean-round-summary` got one blocker in every run. Each is true but debatable, so it is labelled `arguable` and not scored. Labels added later change these totals, so rescore old results before comparing.
+
 ## Cases
 
 `cases.json` holds the commits, the original requirements and earlier rounds, and the labels. Commits must be reachable from a branch that will stay, such as a public `main`. They are also kept under named refs in `~/.cache/pi-review-eval.git`.
