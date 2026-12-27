@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import childProcess, { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import fs, { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
+import { createServer, type ServerResponse } from "node:http";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,6 +13,7 @@ import { createAgentSession, createCodemodeExtension, createEventBus, DefaultRes
 import { backgroundAnsi, Container, getKeybindings, parseColor, stripTerminalSequences, visibleWidth, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { duration, reviewCard, type ReviewDisplay } from "../src/card.ts";
 import { history } from "../src/history.ts";
+import { reviewMinutes } from "../src/launch.ts";
 import { overview, type Entry } from "../src/overview.ts";
 import { result as resultSchema, type Progress, type Result } from "../src/schema.ts";
 import { reviewNotice, taskSummary } from "../src/summary.ts";
@@ -463,7 +464,7 @@ function call(name: string, args: object) {
 }
 
 type Turn = string | ReturnType<typeof call>[];
-type Answer = Turn | (() => Turn);
+type Answer = Turn | (() => Turn) | ((res: ServerResponse) => void);
 type RequestBody = {
 	model: string;
 	reasoning_effort?: string;
@@ -487,7 +488,8 @@ async function mockProvider(t: TestContext, cwd: string, backupReasoning = false
 			requests.push({ ...body, provider });
 			for (const [key, value] of Object.entries(headers.shift() ?? {})) res.setHeader(key, value);
 			const next = answers.shift();
-			const answer = typeof next === "function" ? next() : next;
+			const answer = typeof next === "function" ? next(res) : next;
+			if (res.headersSent) return;
 			if (answer === undefined || typeof answer === "string") {
 				const message = answer ?? "Mock provider received an unscripted request";
 				if (answer === undefined) problems.push(message);
@@ -1386,6 +1388,49 @@ test("/review stop covers Git discovery and a running worker without cancelling 
 	answers.push(diff, finish);
 	await command.handler("", ctx);
 	assert.deepEqual(history(dir).map(r => [r.round, r.status]), [[1, "completed"], [2, "cancelled"], [2, "completed"]]);
+});
+
+// Small deltas keep the response alive past any idle timeout.
+function endless(res: ServerResponse, onChunk: () => void) {
+	res.writeHead(200, { "content-type": "text/event-stream" });
+	const timer = setInterval(() => {
+		res.write(`data: ${JSON.stringify({ id: "mock", choices: [{ index: 0, delta: { content: "More " } }] })}\n\n`);
+		onChunk();
+	}, 20);
+	res.once("close", () => clearInterval(timer));
+}
+
+test("a never-ending response stops at the time limit, keeps findings and does not start the fallback", { timeout: 25_000 }, async t => {
+	const { cwd, answers, run, requests, diff } = await fallbackReview(t);
+	const { setTimeout } = globalThis;
+	const limits: (() => void)[] = [];
+	// Capture only the overall limit so the test can expire it mid-response.
+	t.mock.method(globalThis, "setTimeout", ((callback: () => void, ms?: number, ...args: unknown[]) => {
+		if (ms === reviewMinutes * 60_000) limits.push(callback);
+		return setTimeout(callback, ms, ...args);
+	}) as typeof setTimeout);
+	for (const blocked of [undefined, true]) {
+		let chunks = 0;
+		let closed: Promise<unknown> | undefined;
+		answers.push([...diff, call("log_an_issue", { disposition: "advisory", severity: "low", title: "Guard", evidence: "Missing" })], res => {
+			closed = once(res, "close");
+			endless(res, () => { if (++chunks === 10) limits.at(-1)!(); });
+		});
+		const result = (await run(t.signal)).details;
+		await closed;
+		assert.equal(result.status, "completed", result.summary);
+		assert.equal(result.outcome, "incomplete");
+		assert.match(result.summary, /60-minute limit/);
+		assert.match(result.limits.join(), /Coverage unknown/);
+		assert.equal(result.findings.length, 1);
+		assert.equal(result.fallback, undefined);
+		// A second timeout on the same commit asks for intervention instead of another hour.
+		assert.equal(result.blocked, blocked);
+		assert.equal(result.rereview, !blocked);
+		assert.equal(history(join(cwd, ".git/pi-review")).at(-1)?.findings.length, 1);
+		assert.deepEqual(requests.splice(0).map(r => r.provider), ["one", "one"]);
+	}
+	assert.equal(limits.length, 2);
 });
 
 test("the provider cannot advance while a finding checkpoint is held or fails", async t => {
