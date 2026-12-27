@@ -52,7 +52,12 @@ function shareReading(path: string, duration: number, reading: Reading) {
 	}
 	try {
 		const cached = cachedReading(path, duration);
-		if (!cached || cached.seen <= reading.seen) atomic(path, JSON.stringify(reading));
+		// Check the clock at publication, not receipt. After a clock rollback
+		// a usable sample can replace an entry that is now in the future.
+		const time = now();
+		if (!cached || cached.seen <= reading.seen || (reading.seen <= time && cached.seen > time)) {
+			atomic(path, JSON.stringify(reading));
+		}
 	} finally { rmdirSync(lock); }
 }
 

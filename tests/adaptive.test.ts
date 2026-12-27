@@ -80,6 +80,7 @@ test("sessions refresh each shared window independently without extending its li
 });
 
 test("a delayed process cannot roll back a newer shared window", t => {
+	t.mock.timers.enable({ apis: ["Date"], now: now * 1000 });
 	const dir = mkdtempSync(join(tmpdir(), "pi-review-usage-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	const child = (code: string) => execFileSync(process.execPath, ["--experimental-strip-types", "--input-type=module", "-e", `
@@ -90,10 +91,11 @@ test("a delayed process cannot roll back a newer shared window", t => {
 	const newer = { headers: { [header + "5h-utilization"]: ".6", [header + "5h-reset"]: String(now + 14400) } };
 	const delayed = new AdaptiveReviewer(dir, () => {
 		// The older sample is already captured. Let another process publish first.
+		t.mock.timers.tick(1000);
 		child(`tracker.observe(${JSON.stringify(newer)}, ${now + 1});`);
 		return true;
 	});
-	delayed.observe(readings(.3, .41), now);
+	delayed.observe(readings(.3, .41));
 	const fresh = JSON.parse(child(`console.log(JSON.stringify(tracker.decide(${JSON.stringify(config)}, ${JSON.stringify(opus)}, ${now + 1})))`));
 	assert.equal(fresh.usage, "5h 60% · 7d 41%");
 	assert.equal(fresh.saving, true);
@@ -101,7 +103,8 @@ test("a delayed process cannot roll back a newer shared window", t => {
 	assert.equal(delayed.decide(config, opus, now + 1801)?.usage, "");
 });
 
-test("sharing is opt-in, stores only pacing inputs and tolerates a broken cache", t => {
+test("sharing is opt-in and repairs malformed or future-dated entries", t => {
+	t.mock.timers.enable({ apis: ["Date"], now: now * 1000 });
 	const dir = mkdtempSync(join(tmpdir(), "pi-review-usage-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
 	let enabled = false;
@@ -118,6 +121,8 @@ test("sharing is opt-in, stores only pacing inputs and tolerates a broken cache"
 		writeFileSync(path, invalid);
 		assert.equal(new AdaptiveReviewer(dir).decide(config, opus, now)?.usage, "");
 		assert.equal(tracker.decide(config, opus, now)?.saving, true);
+		tracker.observe(event);
+		assert.equal(new AdaptiveReviewer(dir).decide(config, opus, now)?.usage, "5h 80%");
 	}
 	const unavailable = new AdaptiveReviewer(path);
 	unavailable.observe(event, now);
