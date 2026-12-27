@@ -6,9 +6,11 @@ import { atomic } from "./history.ts";
 import type { Result } from "./schema.ts";
 
 function guidance(result: Result) {
-	return "Fix blocking findings even if low. Advisories are optional. " + (result.rereview
-		? "Re-review after fixes or unblocking. Never retry while blocked."
-		: "Verify locally; don't re-review. If checks pass and nothing is blocked, proceed with authorized delivery.");
+	return "Fix blocking findings even if low. Advisories are optional. " + (result.blocked
+		? "Blocked: another review can't cover the gaps in limits until they are resolved. If you can't resolve them, check them yourself and report them; this is not a clean review."
+			+ (result.rereview ? " Re-review after fixes and unblocking." : "")
+		: result.rereview ? "Re-review after fixes or unblocking."
+		: "Verify locally; don't re-review. If checks pass, proceed with authorized delivery.");
 }
 
 // Keep model-facing JSON below Bash and Codemode output limits. Never send partial findings.

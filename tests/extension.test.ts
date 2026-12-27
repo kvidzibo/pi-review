@@ -638,7 +638,7 @@ for (const only of [false, true]) test(`Pi sends only the session command and ru
 	let command = "";
 	answers.push(() => {
 		const prompt = String(requests[0].messages[0].content);
-		command = prompt.match(/Review: (node '.+?\/src\/cli\.mjs' '\/tmp\/pi-review-\w+\/cli') \[OPTIONS\]\. Run without options for defaults; --help for options\./)?.[1] ?? "";
+		command = prompt.match(/Review: (node '.+?\/src\/cli\.mjs' '\/tmp\/pi-review-\w+\/cli') \[OPTIONS\]\. Commit first, then run it alone with a long timeout\. Run without options for defaults; --help for options\./)?.[1] ?? "";
 		return [only ? call("codemode", { code: `return (await tools.bash({ command: ${JSON.stringify(command)} })).output` })
 			: call("bash", { command: command || "false" })];
 	}, reviewDiff, finishReview(), []);
@@ -1646,7 +1646,9 @@ test("Codemode batches pinned reads without Bash, diff access or report submissi
 		script('return ALL_TOOLS.map(t => t.name)'),
 		script('return "x".repeat(20000)'),
 		script('for (let i = 0; i < 17; i++) await tools.ls({});'),
-		script('text("x".repeat(20000)); throw new Error("final diagnostic")')],
+		script('text("x".repeat(20000)); throw new Error("final diagnostic")'),
+		script("return tools.grep({pattern:'text\\(',path:'code'})"),
+		script("return tools.grep({pattern:'text',path:'../secret'})")],
 		finish, diff, finish);
 	const { result } = await run();
 	assert.equal(result.outcome, "clean", result.summary);
@@ -1666,7 +1668,12 @@ test("Codemode batches pinned reads without Bash, diff access or report submissi
 	assert.equal(saved[6].isError, true);
 	assert.match(JSON.stringify(results[6]), /Truncated.*final diagnostic/);
 	assert.ok(JSON.stringify(results[6]).length < 17000);
-	assert.match(JSON.stringify(results[7]), /Missing complete git diff/);
+	// The message shows the pattern after JavaScript dropped its backslash.
+	assert.equal(saved[7].isError, true);
+	assert.match(JSON.stringify(results[7]), /Invalid regex .*text\(.*literal: true.*String\.raw/);
+	assert.match(JSON.stringify(results[8]), /Read failed/);
+	assert.doesNotMatch(JSON.stringify(results[8]), /Invalid regex|secret/);
+	assert.match(JSON.stringify(results[9]), /Missing complete git diff/);
 });
 
 test("clickable footer keeps session totals across tasks, worktrees, manual reviews, reload and resume", async t => {
@@ -2477,6 +2484,7 @@ test("agent review runs a separate Pi CLI with an isolated transcript and reject
 	assert.equal(discovered.result.status, "completed");
 	const discovery = reviewReplies(discovered.details.sessionId).slice(-5, -1);
 	assert.deepEqual(discovery.map(m => m.role === "toolResult" && m.isError), [false, false, false, true]);
+	assert.match(JSON.stringify(discovery[3]), /Invalid regex/);
 	assert.deepEqual(discovery.slice(0, 3).map(m => m.role === "toolResult" && m.content[0].type === "text" && m.content[0].text),
 		["Empty directory", "code", "code:1:feature text\n"]);
 	answers.push([call("git", { operation: "diff", path: "code", context: 0 }), call("git", { operation: "log" }),

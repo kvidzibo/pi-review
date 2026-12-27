@@ -59,7 +59,7 @@ Pi Context 0.50.0+ previews this instruction in Startup when built-in Bash is se
 
 `context:sources-v1` labels the `pi_review` section and the preview or live session rule as **CLI instructions**. Querying these labels does not open the socket or add model input. Review results remain Bash output.
 
-The CLI requires a live Pi turn and local built-in Bash on Unix. It is not a standalone shell command. If unavailable, use `/review` in Pi. Don't reuse a command from another session or before a reload. The CLI returns JSON including next steps in `guidance`. Failed and cancelled reviews exit nonzero; a completed review can still require changes. Check `/review history` before retrying a lost reply.
+The CLI requires a live Pi turn and local built-in Bash on Unix. It is not a standalone shell command. If unavailable, use `/review` in Pi. Don't reuse a command from another session or before a reload. The CLI returns JSON including next steps in `guidance`. Commit first, then run the review alone with a long Bash timeout. If Bash times out, the review is cancelled. Failed and cancelled reviews exit nonzero; a completed review can still require changes. Check `/review history` before retrying a lost reply.
 
 ### Review options and results
 

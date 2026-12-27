@@ -53,7 +53,7 @@ async function command(prompt: ReturnType<typeof bridge>["prompt"]) {
 	const { promptGuidelines } = await prompt();
 	assert.equal(promptGuidelines.length, 1);
 	const rule = promptGuidelines[0];
-	assert.match(rule, /^Review: node .* \[OPTIONS\]\. Run without options for defaults; --help for options\.$/);
+	assert.match(rule, /^Review: node .* \[OPTIONS\]\. Commit first, then run it alone with a long timeout\. Run without options for defaults; --help for options\.$/);
 	assert.doesNotMatch(rule, /reviewer|rereview|thinking|blocking/);
 	const match = rule.match(/^Review: node '(.+)' '(\/tmp\/pi-review-\w+\/cli)' /)!;
 	const client = match[1].replaceAll("'\\''", "'");
@@ -142,6 +142,14 @@ test("one private session command supports defaults, help and one-call overrides
 	assert.equal(existsSync(dirname(path)), false);
 });
 
+test("a blocked review never asks for another review or delivery", async t => {
+	const { prompt } = bridge(t, async () => ({ result: { ...result, outcome: "incomplete", limits: ["Cannot read image"], blocked: true } }));
+	const { invoke } = await command(prompt);
+	const { guidance } = JSON.parse((await invoke()).stdout);
+	assert.match(guidance, /Blocked: .*until they are resolved.*not a clean review/);
+	assert.doesNotMatch(guidance, /Re-review|proceed/);
+});
+
 test("oversized UTF-8 results keep the verdict inline and every finding readable until shutdown", async t => {
 	const findings: Result["findings"] = Array.from({ length: 4 }, (_, i) => ({
 		id: `R1-F${i + 1}`, title: `Defect ${i}`, evidence: "界".repeat(5500), severity: "high", disposition: "blocking",
@@ -153,7 +161,7 @@ test("oversized UTF-8 results keep the verdict inline and every finding readable
 	const { stdout } = await invoke();
 	assert.ok(Buffer.byteLength(stdout) < 1024);
 	const { fullResult, guidance, ...verdict } = JSON.parse(stdout);
-	assert.match(guidance, /Read fullResult in full before acting/);
+	assert.match(guidance, /Read fullResult in full before acting.*not a clean review.*Re-review after fixes and unblocking/);
 	assert.deepEqual(verdict, { base: "a", head: "b", status: "completed", outcome: "changes_required",
 		rereview: true, blocked: true, count: 4, advisoryCount: 0, limitCount: 1 });
 	assert.equal(dirname(fullResult), dirname(path));

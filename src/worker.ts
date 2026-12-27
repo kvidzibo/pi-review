@@ -5,7 +5,7 @@ import { Value } from "typebox/value";
 import { modelName, sameModel } from "./models.ts";
 import { shortThrottle } from "./fallback.ts";
 import { runCode } from "./codemode.ts";
-import { gitInspector, grep, inspectionLimit, listTree, readBlob } from "./git.ts";
+import { gitInspector, grep, inspectionLimit, InvalidPattern, listTree, readBlob } from "./git.ts";
 import { issue, text, type Issue } from "./schema.ts";
 import type { Reviewer } from "./review.ts";
 
@@ -99,7 +99,7 @@ export function reviewTools(bash: boolean, dispositions = true) {
 	const inspections = bash ? [...reads, bashTool] : reads;
 	const tools: Tool[] = [...inspections, ...direct, issueTool(dispositions), {
 		name: "codemode",
-		description: `Run async JavaScript in a fresh sandbox. Batch up to 16 reads with await tools.<name>(args) (${inspections.map(t => t.name).join(", ")}); returns text, throws on failure. Use text(value) or return. Call git and reporting tools directly.`,
+		description: `Run async JavaScript in a fresh sandbox. Batch up to 16 reads with await tools.<name>(args) (${inspections.map(t => t.name).join(", ")}); returns text, throws on failure. JS strings drop single backslashes: for grep, use literal: true or String.raw. Use text(value) or return. Call git and reporting tools directly.`,
 		parameters: Type.Object({ code: text(inspectionLimit) }, strict),
 	}];
 	return { inspections, tools };
@@ -234,7 +234,7 @@ export default async function worker(pi: ExtensionAPI) {
 					if (name === "git" && args.operation === "diff") output += `\n[${diffProgress(remaining)}]`;
 					return result(output);
 				} catch (error) {
-					if (name === "bash") throw error;
+					if (name === "bash" || error instanceof InvalidPattern) throw error;
 					throw new Error("Read failed. Check path, pattern, revision side or result size; disclose material gaps.");
 				}
 			},

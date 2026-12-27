@@ -239,13 +239,22 @@ export async function readBlob(cwd: string, sha: string, path: string, start: nu
 	const lines = blob.replace(/\n$/, "").split("\n");
 	return `${lines.length} lines. From line ${start}:\n` + lines.slice(start - 1, start + 199).map((line, i) => `${start + i}: ${line}`).join("\n");
 }
+// Safe to show the reviewer: it only contains its own pattern.
+export class InvalidPattern extends Error {}
+
 export async function grep(cwd: string, sha: string, query: { pattern: string; path?: string; literal?: boolean; ignoreCase?: boolean }) {
 	const path = scope(query.path);
 	const args = ["--literal-pathspecs", "grep", "--no-color", "--no-column", "--no-textconv", "--no-recurse-submodules", "-n", "-I"];
 	if (query.ignoreCase) args.push("-i");
 	args.push(query.literal ? "-F" : "-E", "-e", query.pattern, sha, "--");
 	if (path) args.push(path);
-	const output = await git(cwd, args, true);
+	const output = await git(cwd, args, true).catch(error => {
+		// Git reports regex errors against the option that supplied the pattern.
+		if (!query.literal && error.code === 128 && String(error.stderr).startsWith("fatal: -e option, ")) {
+			throw new InvalidPattern(`Invalid regex ${JSON.stringify(query.pattern)}. Use literal: true for plain text. In script strings, escape with two backslashes or String.raw.`);
+		}
+		throw error;
+	});
 	return output.replace(new RegExp(`^${sha}:`, "gm"), "") || "No matches";
 }
 
