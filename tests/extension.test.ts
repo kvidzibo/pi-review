@@ -13,7 +13,6 @@ import { createAgentSession, createCodemodeExtension, createEventBus, DefaultRes
 import { backgroundAnsi, Container, getKeybindings, parseColor, stripTerminalSequences, visibleWidth, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { duration, reviewCard, type ReviewDisplay } from "../src/card.ts";
 import { history } from "../src/history.ts";
-import { reviewMinutes } from "../src/launch.ts";
 import { overview, type Entry } from "../src/overview.ts";
 import { result as resultSchema, type Progress, type Result } from "../src/schema.ts";
 import { reviewNotice, taskSummary } from "../src/summary.ts";
@@ -117,7 +116,7 @@ test("/pi-review and /review settings retain the raw editor in RPC mode", async 
 	} };
 	await commands["pi-review"].handler("", ctx);
 	await commands.review.handler("settings", ctx);
-	assert.deepEqual(JSON.parse(edits[0]), { agentInterface: "cli", fullRounds: 9, mediumLimit: 2, taskSummary: "compact" });
+	assert.deepEqual(JSON.parse(edits[0]), { agentInterface: "cli", fullRounds: 9, mediumLimit: 2, timeLimitMinutes: 60, taskSummary: "compact" });
 	assert.equal(JSON.parse(edits[1]).thinking, "low");
 	assert.equal(readFileSync(join(agentDir, "review.json"), "utf8"), edits[1]);
 	assert.deepEqual(notices, [`Saved ${join(agentDir, "review.json")}`]);
@@ -125,7 +124,7 @@ test("/pi-review and /review settings retain the raw editor in RPC mode", async 
 
 test("settings are strict, optional, and cannot inject custom tools", () => {
 	assert.equal(parseSettings('{"model":"test/reviewer","thinking":"high"}').fullRounds, 9);
-	for (const bad of [{ model: "oops" }, { bashOnly: "true" }, { tools: ["bash"] }, { mediumLimit: -1 }, { thinking: "oops" }, { taskSummary: "always" },
+	for (const bad of [{ model: "oops" }, { bashOnly: "true" }, { tools: ["bash"] }, { mediumLimit: -1 }, { timeLimitMinutes: 0 }, { timeLimitMinutes: 1441 }, { thinking: "oops" }, { taskSummary: "always" },
 		{ bottomBar: false }, { bottomBar: { short: 1 } }, { bottomBar: { unknown: true } }]) {
 		assert.throws(() => parseSettings(JSON.stringify(bad)));
 	}
@@ -1401,15 +1400,19 @@ function endless(res: ServerResponse, onChunk: () => void) {
 }
 
 test("a never-ending response stops at the time limit, keeps findings and does not start the fallback", { timeout: 25_000 }, async t => {
-	const { cwd, answers, run, requests, diff } = await fallbackReview(t);
+	const { cwd, config, answers, run, requests, diff } = await fallbackReview(t);
 	const { setTimeout } = globalThis;
 	const limits: (() => void)[] = [];
+	let minutes: number;
 	// Capture only the overall limit so the test can expire it mid-response.
 	t.mock.method(globalThis, "setTimeout", ((callback: () => void, ms?: number, ...args: unknown[]) => {
-		if (ms === reviewMinutes * 60_000) limits.push(callback);
+		if (ms === minutes * 60_000) limits.push(callback);
 		return setTimeout(callback, ms, ...args);
 	}) as typeof setTimeout);
 	for (const blocked of [undefined, true]) {
+		// Cover the default, then a saved setting.
+		minutes = blocked ? 90 : 60;
+		if (blocked) config({ fallbackModel: "two/team/backup", timeLimitMinutes: minutes });
 		let chunks = 0;
 		let closed: Promise<unknown> | undefined;
 		answers.push([...diff, call("log_an_issue", { disposition: "advisory", severity: "low", title: "Guard", evidence: "Missing" })], res => {
@@ -1420,7 +1423,7 @@ test("a never-ending response stops at the time limit, keeps findings and does n
 		await closed;
 		assert.equal(result.status, "completed", result.summary);
 		assert.equal(result.outcome, "incomplete");
-		assert.match(result.summary, /60-minute limit/);
+		assert.ok(result.summary.includes(`${minutes}-minute limit`));
 		assert.match(result.limits.join(), /Coverage unknown/);
 		assert.equal(result.findings.length, 1);
 		assert.equal(result.fallback, undefined);

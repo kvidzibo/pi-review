@@ -139,7 +139,7 @@ export async function createReviewer(events: EventBus, ctx: Pick<ExtensionContex
 		let report: Awaited<ReturnType<Reviewer>> | undefined;
 		let lastError: Error | undefined;
 		let diagnostics = "", started = false;
-		const task = watchWorker(child, signal);
+		const task = watchWorker(child, signal, settings.timeLimitMinutes);
 		async function handle(event: Event) {
 			if (task.stopped) return;
 			switch (event.type) {

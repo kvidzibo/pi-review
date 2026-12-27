@@ -89,7 +89,7 @@ test("/pi-review groups settings in navigation order at regular and wide widths"
 		await run([esc]);
 		const menu = screens.at(-1)!;
 		assert.match(menu, /Review settings.*Models & thinking.*→ Reviewer model.*Adaptive model.*Fallback model/s);
-		assert.match(menu, /Fallback model.*Review policy.*Full review rounds.*Medium finding limit/s);
+		assert.match(menu, /Fallback model.*Review policy.*Full review rounds.*Medium finding limit.*Time limit \(minutes\)\s+60/s);
 		assert.match(menu, /Medium finding limit.*Results & display.*Review summary.*After-task recap.*Bottom bar/s);
 		assert.match(menu, /Bottom bar.*Configuration.*Agent interface\s+CLI.*Edit raw JSON.*Restore defaults/s);
 		assert.doesNotMatch(menu, /Pi Context|model & thinking/);
@@ -138,7 +138,7 @@ test("long model values keep thinking on a continuation line at 75 columns", asy
 test("short menus keep the selected configuration row visible", async t => {
 	const { run, terminal, screens } = setup(t);
 	terminal.rows = 18;
-	await run([...Array(10).fill(down), esc]);
+	await run([...Array(11).fill(down), esc]);
 	assert.match(screens.at(-1)!, /→ Restore defaults/);
 	for (const screen of screens) assert.ok(screen.split("\n").length <= terminal.rows);
 });
@@ -677,6 +677,16 @@ test("numeric fields enforce limits, explain the actual trigger and confirm rese
 	ui.select = async (_title, options) => options[1];
 	await run([..."reset", enter], [esc]);
 	assert.deepEqual(read(), defaults);
+});
+
+test("the time limit saves values above 100 and explains its range", async t => {
+	const { run, read, errors, screens } = setup(t);
+	await run([..."timeout", enter, ..."1441", enter, ..."120", enter], [esc]);
+	assert.deepEqual(read(), { ...defaults, timeLimitMinutes: 120 });
+	assert.ok(screens.some(s => s.includes("1–1440")));
+	assert.ok(screens.some(s => s.includes("Enter a whole number from 1 to 1440")));
+	assert.match(screens.at(-1)!, /→ Time limit \(minutes\)\s+120\b.*after 120 minutes/s);
+	assert.deepEqual(errors, []);
 });
 
 test("raw editing can repair invalid settings and does not overwrite a concurrent change", async t => {

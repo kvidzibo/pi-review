@@ -78,16 +78,13 @@ export async function launchOptions(events: EventBus, model: ModelRef, cwd: stri
 	return { args: ["--no-extensions", ...extensions.flatMap(path => ["-e", path])], env, replaceMethodology };
 }
 
-// Far above normal reviews: the longest of 926 finished in about 8 minutes, and
-// 60 turns at the 99th percentile response time (39s) would still fit.
-export const reviewMinutes = 60;
 export class ReviewTimeout extends Error {}
 
 // Kill the worker's POSIX process group if a descendant keeps its pipes open.
-export function watchWorker(child: ChildProcess, signal: AbortSignal) {
+export function watchWorker(child: ChildProcess, signal: AbortSignal, minutes: number) {
 	let failure: Error | undefined, drain: NodeJS.Timeout | undefined, closed = false;
 	const deadline = setTimeout(() => stop(new Error("Pi review worker startup timed out.")), 30_000);
-	const limit = setTimeout(() => stop(new ReviewTimeout(`Review reached the ${reviewMinutes}-minute limit.`)), reviewMinutes * 60_000);
+	const limit = setTimeout(() => stop(new ReviewTimeout(`Review reached the ${minutes}-minute limit.`)), minutes * 60_000);
 	function kill() {
 		if (!child.pid) return;
 		if (process.platform === "win32") { child.kill("SIGKILL"); return; }

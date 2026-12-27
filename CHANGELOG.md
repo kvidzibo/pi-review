@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Stop a reviewer that is still running after 60 minutes. Keep its findings and report the review as incomplete instead of waiting forever.
+- Stop a reviewer that is still running after 60 minutes. Change this with **/pi-review → Time limit (minutes)**. Keep its findings and report the review as incomplete instead of waiting forever.
 
 - Lead the bottom bar with the round or result and mute time, run count and cost. Short format now marks clean and failed reviews with `✓` and `✗`, not colour alone. In Kitty, the review bubble itself shows the result.
 
