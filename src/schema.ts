@@ -1,5 +1,6 @@
 import { StringEnum as enumSchema } from "@earendil-works/pi-ai";
 import { Type, type Static } from "typebox";
+import { Value } from "typebox/value";
 
 const StringEnum = <T extends readonly string[]>(values: T) => Type.Unsafe<T[number]>(enumSchema(values));
 const strict = { additionalProperties: false };
@@ -17,6 +18,12 @@ export const input = Type.Object({
 	}, strict)),
 }, strict);
 export type Input = Static<typeof input>;
+
+export function validateInput(args: unknown): Input {
+	if (Value.Check(input, args)) return args;
+	const [error] = Value.Errors(input, args);
+	throw new Error(`${error.instancePath} ${error.message}`);
+}
 
 export const issue = Type.Object({
 	disposition: StringEnum(["blocking", "advisory"] as const),
@@ -81,9 +88,11 @@ export interface Run extends Omit<CardResult, "report"> {
 	thinking: string;
 }
 
+export const agentInterfaces = ["cli", "tools"] as const;
 export const summaryModes = ["compact", "detailed", "issues", "off"] as const;
 export const adaptiveDefaults = { enabled: false, switchAt: 15, returnAt: 5 };
 export const settingsSchema = Type.Object({
+	agentInterface: StringEnum(agentInterfaces),
 	contextPreset: Type.Optional(Type.String({ pattern: "^(?=.*\\S)[^\\x00-\\x1f\\x7f]+$" })),
 	providerExtensions: Type.Optional(Type.Array(Type.String({ pattern: "^[^=/\\s]+=.+$" }))),
 	adaptive: Type.Optional(Type.Refine(Type.Object({
@@ -106,4 +115,4 @@ export const settingsSchema = Type.Object({
 	mediumLimit: Type.Integer({ minimum: 0, maximum: 100 }),
 }, strict);
 export type Settings = Static<typeof settingsSchema>;
-export const defaults: Settings = { fullRounds: 9, mediumLimit: 2, taskSummary: "compact" };
+export const defaults: Settings = { agentInterface: "cli", fullRounds: 9, mediumLimit: 2, taskSummary: "compact" };

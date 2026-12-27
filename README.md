@@ -22,13 +22,30 @@ Commit the change on a feature branch. Run `/review main` in that worktree, or a
 - `/review recap` opens all rounds from the most recent settled review task in this terminal session, including reviews of other worktrees. Use ←/→ to switch rounds, ↑/↓ or Page Up/Down to scroll, and Esc to close.
 - `/review history` lists attempts, saved Pi sessions and findings for this worktree, newest first.
 - `/pi-review` (also `/review settings`) opens the menu. Choose **Review summary** to read the latest saved attempt in this worktree without starting a review. Scroll with the arrow keys or Page Up/Down and press Escape to return. Settings apply across projects via `review.json` in Pi's agent directory.
-- `/review stop` cancels the current review in this Pi session, even during Git discovery. Cancelling the CLI or its Pi turn also stops that review.
+- `/review stop` cancels the current review in this Pi session, even during Git discovery. Cancelling the agent call or its Pi turn also stops that review.
 
 The reviewer starts with the worktree path and pinned review range. No patch is sent up front. Pinned reads exclude staged, unstaged and untracked changes. A `clean` review means no blocking findings or coverage limits, not that tests passed. It can still include advisory findings. Run tests separately.
 
 Choosing a reviewer? [Compare model scores and costs by thinking level](MODEL-COMPARISON.md) on FrontierCode-AA 2.0, a coding benchmark rather than a test of review accuracy.
 
-## Session CLI
+## Agent interface
+
+Choose **/pi-review → Agent interface**. The setting saves immediately for all projects. Use `/reload` or start a new session to apply it. The current session and Pi Context preview keep the loaded interface until then.
+
+- **CLI** (default, `"agentInterface": "cli"` in `review.json`) gives the agent a session command and no review tool.
+- **Direct tools** (`"agentInterface": "tools"`) registers the native `review` tool instead, with no CLI instructions or socket. It doesn't require Bash and isn't callable from Codemode scripts.
+
+Both use the same review workflow, cancellation, results and re-review policy. The choice doesn't affect manual `/review` or the reviewer's tools.
+
+### Direct tools
+
+Call `review` with `{}` for defaults. Optional inputs are `cwd` (relative to Pi’s working directory), `base`, `requirements` (up to 16,000 characters) and `reviewer` (only when the user specifies both model and thinking). For example:
+
+```json
+{ "cwd": "/tmp/feature", "base": "main", "requirements": "Check cancellation." }
+```
+
+### Session CLI
 
 Pi gets one instruction with a runnable command, not a `review` tool declaration. The agent runs it through Pi’s built-in Bash. The script path and private socket are supplied by the extension; the following examples use placeholders:
 
@@ -44,13 +61,15 @@ Pi Context 0.50.0+ previews this instruction in Startup when built-in Bash is se
 
 The CLI requires a live Pi turn and local built-in Bash on Unix. It is not a standalone shell command. If unavailable, use `/review` in Pi. Don't reuse a command from another session or before a reload. The CLI returns JSON including next steps in `guidance`. Failed and cancelled reviews exit nonzero; a completed review can still require changes. Check `/review history` before retrying a lost reply.
 
-Only pass `--model provider/model-id --thinking high` when the user specifies both. An unavailable model or unsupported level fails the review. Adaptive switching and fallback are disabled for that call. Saved settings, later calls and manual `/review` are unchanged.
+### Review options and results
+
+Only pass `--model provider/model-id --thinking high` or `"reviewer": { "model": "provider/model-id", "thinking": "high" }` when the user specifies both. An unavailable model or unsupported level fails the review. Adaptive switching and fallback are disabled for that call. Saved settings, later calls and manual `/review` are unchanged.
 
 `--cwd` defaults to the CLI's working directory. Relative paths resolve there. Use one worktree per task. If the target is omitted, pi-review reuses the last target on the same branch, then looks for a single remote's symbolic HEAD or a unique main/master branch. Specify the target if detection fails. A full review compares the merge base to HEAD (like `git diff main...HEAD` for target `main`). Empty ranges are rejected.
 
 The verdict applies only to the commits pinned at the start. Moving HEAD, switching branches or updating the target during review does not change that verdict. Review the new range separately.
 
-If the JSON exceeds 32 KiB, the CLI returns the verdict, counts and a `fullResult` path instead of risking a truncated Bash response. Read the complete, line-formatted JSON there before acting. The file stays private to the session and is removed on shutdown or reload.
+If the JSON exceeds 32 KiB, both interfaces return the verdict, counts and a `fullResult` path instead of risking truncated findings. Read the complete, line-formatted JSON there before acting. The file stays private to the session and is removed on shutdown or reload.
 
 The result includes the pinned `base` and `head` SHAs, `round`, `scope`, `model`, `status`, `outcome`, `rereview`, `summary`, `limits`, `findings` and a local `report` path. Each finding has a stable attempt-based ID, `disposition` (`blocking` or `advisory`), severity, title, evidence and optional file/line. Findings in older reports without a disposition count as blocking. After updating, use `/reload` in open Pi sessions to enable advisory findings. Inspect the evidence before acting. A review is not permission to merge or publish.
 
@@ -58,15 +77,15 @@ Pi’s terminal uses borderless cards for live reviews, results, saved summaries
 
 The `review` card shows the reviewer model and effective thinking level. While running, it shows elapsed time, reviewer tool calls and findings. The call count starts at zero for each review and includes reads, searches, issue logging, retries and the final submission. When finished, it shows the final duration and up to four findings with disposition, severity and file locations. Short previews show blocking findings first. Expand the result card (default **Ctrl+O**) to see all findings, evidence and the summary. The JSON includes the report path. Coverage limits stay visible when collapsed. The `/review` command still shows the full result as a notification.
 
-While the CLI runs, the card shows the size of the pinned diff beside the model, for example **Diff: 8 files +342 −86**. This counts files and lines added and removed, not review progress. A fix-only round counts just the fixes. Git counts a detected rename once and binary changes as files without text lines. The totals wrap together on narrow cards. If Git can't compute them, the card shows **Diff size unavailable** and the review continues.
+While an agent review runs, the card shows the size of the pinned diff beside the model, for example **Diff: 8 files +342 −86**. This counts files and lines added and removed, not review progress. A fix-only round counts just the fixes. Git counts a detected rename once and binary changes as files without text lines. The totals wrap together on narrow cards. If Git can't compute them, the card shows **Diff size unavailable** and the review continues.
 
-The after-task and saved review summaries show whether another review is required. When `rereview` is true, run the CLI again after committing fixes or resolving blockers. When it is false, fix all blocking findings and verify locally without another review. If checks pass and nothing is blocked, proceed with authorized delivery. Never retry while blocked. Requirements are retained on the same branch. With a detached HEAD, only reviews of the same commit can supply a previous target or requirements. The reviewer independently reassesses previous findings, not earlier verdicts. Even with custom checks or a fix-only diff, the reviewer must log unresolved findings again; they do not carry over automatically.
+The after-task and saved review summaries show whether another review is required. When `rereview` is true, request another review after committing fixes or resolving blockers. When it is false, fix all blocking findings and verify locally without another review. If checks pass and nothing is blocked, proceed with authorized delivery. Never retry while blocked. Requirements are retained on the same branch. With a detached HEAD, only reviews of the same commit can supply a previous target or requirements. The reviewer independently reassesses previous findings, not earlier verdicts. Even with custom checks or a fix-only diff, the reviewer must log unresolved findings again; they do not carry over automatically.
 
 ### Bash and Codemode
 
 The reviewer always has pinned inspection tools, Codemode and structured reporting. There is no separate Bash-only mode. Old boolean `bashOnly` settings are ignored.
 
-The parent agent uses Bash to start the CLI. The reviewer itself has no Bash tool: Pi’s nested Bash permission hooks are not available from session or slash-command handlers. Inspect live dependencies and run tests separately.
+Only the CLI interface needs Bash in the parent session. The reviewer itself has no Bash tool. Inspect live dependencies and run tests separately.
 
 Reviewer `codemode` runs JavaScript in a fresh QuickJS sandbox to batch and filter results from `read_file`, `grep`, `find` and `ls`. It does not inherit Pi’s other tools or script state. Each script has 30 seconds, 16 calls and 16,000 output characters. The reviewer must call `git`, `log_an_issue` and `finish_review` directly. Scripts cannot satisfy pinned diff coverage.
 
@@ -74,7 +93,7 @@ Reviewer `codemode` runs JavaScript in a fresh QuickJS sandbox to batch and filt
 
 Review cards and the **Reviews** panel show each run’s cost beside its duration. **Combined cost** in the bottom bar sums recorded review costs across this Pi session, including retries and fallback responses. Amounts are in USD, using Pi’s provider-reported cost when available or its model price estimate. Totals use unrounded amounts. Older runs, responses without pricing and usage not received before cancellation are excluded, not counted as free.
 
-Once a review starts in Pi’s terminal, its status appears alongside other extensions on the bottom line of Pi’s footer. Both the CLI and `/review` show elapsed time and the current round here. The finding count appears only when it’s greater than zero. When the review finishes, the row shows total recorded review time, number of attempts, combined cost and latest result. The finished count and time include all CLI and manual reviews across tasks and worktrees in this Pi session. Pi Review saves each attempt’s duration, worktree and result in the session, outside model context. Totals survive reload and resume, but start fresh in a new or forked session. Pi writes a new session to disk only after the conversation starts. A running review takes priority over a finished one.
+Once a review starts in Pi’s terminal, its status appears alongside other extensions on the bottom line of Pi’s footer. Both agent reviews and `/review` show elapsed time and the current round here. The finding count appears only when it’s greater than zero. When the review finishes, the row shows total recorded review time, number of attempts, combined cost and latest result. The finished count and time include all agent and manual reviews across tasks and worktrees in this Pi session. Pi Review saves each attempt’s duration, worktree and result in the session, outside model context. Totals survive reload and resume, but start fresh in a new or forked session. Pi writes a new session to disk only after the conversation starts. A running review takes priority over a finished one.
 
 Terminal round numbers count recorded attempts in each worktree, including manual reviews and retries. They continue across tasks, sessions and base changes. For example, `R4` in **Reviews** is Round 4, and its first finding is `R4-F1`. The panel only lists this session’s attempts, so numbers can have gaps or repeat for different worktrees. For older session entries without a finding ID, it shows `—` rather than guessing the review number.
 
@@ -110,7 +129,7 @@ Add `globinclude pi-review.conf` to `kitty.conf` if not already present, then re
 
 ### After Pi finishes
 
-When Pi uses the session CLI, a terminal notification shows one card per worktree once Pi finishes retries and queued follow-ups. Each verdict applies only to its reviewed range. Compact cards lead with the latest verdict. For multiple attempts, the card shows their count and total review time. Earlier reviewer gaps remain unconfirmed unless a later review covers the same pinned base and head without reviewer gaps in the same cycle. Limits repeated on the latest range appear as current limits, not new warnings.
+When the agent requests a review, a terminal notification shows one card per worktree once Pi finishes retries and queued follow-ups. Each verdict applies only to its reviewed range. Compact cards lead with the latest verdict. For multiple attempts, the card shows their count and total review time. Earlier reviewer gaps remain unconfirmed unless a later review covers the same pinned base and head without reviewer gaps in the same cycle. Limits repeated on the latest range appear as current limits, not new warnings.
 
 When a multi-round recap would overflow the terminal, Pi shows a shorter overview with the latest range and verdict, earlier coverage warnings and a link to `/review recap` for the full evidence. The recap is kept in memory until another review task settles, the session changes or Pi reloads. The notification adds nothing to model context and doesn't run another review. Manual `/review` commands don't trigger a second notification.
 
@@ -125,7 +144,7 @@ Choose **After-task recap** in `/pi-review` or set `taskSummary` in `review.json
 
 The model-facing result, reviewer session, saved worktree history and report use the review policy’s round number, not the terminal’s attempt number. Only complete passes advance the policy round; a new cycle resets it.
 
-Each attempt that reaches the reviewer gets a separate native Pi session named `Review · <commit> · Round <n> · <scope>`. From the directory where you ran the review (`--cwd` if specified), use `/resume` or copy the `pi --session <id>` command from `/review history`, the command result or the expanded review card. If you use a custom session directory, use the same directory when reopening. The CLI result and worktree history include the saved `sessionId`; the generated report does not.
+Each attempt that reaches the reviewer gets a separate native Pi session named `Review · <commit> · Round <n> · <scope>`. From the directory where you ran the review (`--cwd` if specified), use `/resume` or copy the `pi --session <id>` command from `/review history`, the command result or the expanded review card. If you use a custom session directory, use the same directory when reopening. The review result and worktree history include the saved `sessionId`; the generated report does not.
 
 Pi saves the review prompt, model replies and usage, tool calls, requested diffs and other results, and validation errors as the review runs. Failed and cancelled attempts keep their partial transcript. These files can contain sensitive source code; they use Pi's normal session storage and permissions. With `--no-session`, no reviewer transcript is saved; worktree history and reports are still written.
 
@@ -139,7 +158,7 @@ Opening a transcript doesn't restart the review loop. Any follow-up uses normal 
 - **Advisory** findings are optional cleanup, redundant tests or other nonessential suggestions. They remain visible but never block approval or trigger re-review.
 - Severity is separate from disposition. Only blocking findings count toward re-review: one critical or high, or more than `mediumLimit` mediums (default two). Address blocking findings even if `rereview` is false.
 - Failed, cancelled and transiently interrupted reviews request another pass. A completed review with coverage limits but no blocking findings is `incomplete`, even with advisories.
-- For gaps or skipped diffs, the reviewer must say whether the same tools and files could cover them on retry. Missing source or inaccessible dependencies need intervention: the CLI returns `blocked: true` and doesn't request a retry for that gap. A second consecutive partial review on the same HEAD also sets `blocked`. Serious findings can still require re-review after fixes and unblocking. These flags guide the agent; they don't disable manual reviews.
+- For gaps or skipped diffs, the reviewer must say whether the same tools and files could cover them on retry. Missing source or inaccessible dependencies need intervention: the review returns `blocked: true` and doesn't request a retry for that gap. A second consecutive partial review on the same HEAD also sets `blocked`. Serious findings can still require re-review after fixes and unblocking. These flags guide the agent; they don't disable manual reviews.
 - The first nine complete rounds cover the full diff. Later rounds review fixes since the last fully assessed head, falling back to the full range if the reviewed tree is unchanged, even on a new commit. Partial or failed attempts don't move the baseline. A branch switch, moved target, changed merge base or rewritten head lineage starts a fresh cycle.
 
 Defaults use Pi's current model and thinking level (clamped to supported levels) in a new conversation, **not** the parent transcript. Use `/pi-review` to pin a reviewer without changing your session. The menu groups settings by purpose. Use ↑/↓ or type to filter, then press Enter to open a row. Ctrl+U clears the filter. In fullscreen you can also click a row. Long model IDs and thinking levels use separate lines when needed.
@@ -194,7 +213,7 @@ For a provider-only preset like **Bundled · Reviewer**, list any extension-back
 
 In **/pi-review → Adaptive model**, select **Primary reviewer** and **Conserve quota with**, then turn on **Automatic switching**. Choose two different Claude Bridge models. The primary is the same reviewer as in **Reviewer model** and can follow the session. Changing either model here keeps your thinking and error fallback settings.
 
-Switching is off by default. It affects manual and CLI reviews, not your chat model. The quota-saving model defaults to Sonnet 5.6, including for existing settings without `adaptive.savingModel`. Example `review.json`:
+Switching is off by default. It affects manual and agent reviews, not your chat model. The quota-saving model defaults to Sonnet 5.6, including for existing settings without `adaptive.savingModel`. Example `review.json`:
 
 ```json
 {
@@ -258,7 +277,7 @@ Binary notices (including text marked `-diff`), submodule changes and possible e
 
 The reviewer can correct up to five rejected tool calls per pass. A model context overflow, missing completion call or 60-turn limit fails the pass. Reads and searches have size limits. Results are model judgments, not proof of full coverage.
 
-`$(git rev-parse --absolute-git-dir)/pi-review/` contains private `history.json` and the current cycle's generated `comment.md`. Findings are checkpointed before the next request. In version-1 history, `findings` holds defects and `advisories` holds suggestions so older sessions never pass them back as defects. The session CLI returns both in `findings`, in logging order. Inspect the final report for sensitive content before sharing. Nothing is posted automatically. The `.lock` directory excludes concurrent writers, including across Pi sessions. After a crash, verify no review is running before manually removing a stale lock. History is authoritative; a report after a crash or write failure may be stale. If the initial report cannot be written, the review does not start or consume an attempt. If the final report cannot be written, the attempt keeps its findings and reports the error without advancing the policy round.
+`$(git rev-parse --absolute-git-dir)/pi-review/` contains private `history.json` and the current cycle's generated `comment.md`. Findings are checkpointed before the next request. In version-1 history, `findings` holds defects and `advisories` holds suggestions so older sessions never pass them back as defects. Both interfaces return defects and advisories in `findings`, in logging order. Inspect the final report for sensitive content before sharing. Nothing is posted automatically. The `.lock` directory excludes concurrent writers, including across Pi sessions. After a crash, verify no review is running before manually removing a stale lock. History is authoritative; a report after a crash or write failure may be stale. If the initial report cannot be written, the review does not start or consume an attempt. If the final report cannot be written, the attempt keeps its findings and reports the error without advancing the policy round.
 
 ## Share a review on GitHub
 

@@ -9,15 +9,23 @@ import { diffSize, worktree } from "./git.ts";
 import { describe, history, plain } from "./history.ts";
 import { review } from "./review.ts";
 import { createReviewer } from "./reviewer.ts";
-import { sessionReview, type CardResult, type Input, type Progress, type Result, type Run } from "./schema.ts";
+import { defaults, sessionReview, type CardResult, type Input, type Progress, type Result, type Run, type Settings } from "./schema.ts";
 import { openSettings, readSettings } from "./settings.ts";
 import { ReviewStatus } from "./status.ts";
 import { historyNotice, notice, reviewNotice, showRecap, taskSummary, type ReviewGroup } from "./summary.ts";
+import { registerReviewTool } from "./tool.ts";
 export { parseSettings } from "./settings.ts";
 
 export default function piReview(pi: ExtensionAPI) {
 	if (process.env.PI_REVIEW_WORKER || process.env.PI_DELEGATE_CHILD === "1" || process.env.PI_REVIEW_WRAPPER_ACTIVE === "1") return;
-	registerCli(pi, registerReviews(pi));
+	// Bind the prompt, preview and tool registry together for this extension lifetime.
+	const agentDir = getAgentDir();
+	let agentInterface = defaults.agentInterface;
+	try { agentInterface = readSettings(join(agentDir, "review.json")).agentInterface; }
+	catch { /* Keep /pi-review available to repair invalid settings. Reviews still validate before running. */ }
+	const run = registerReviews(pi, agentInterface, agentDir);
+	if (agentInterface === "tools") registerReviewTool(pi, run);
+	else registerCli(pi, run);
 	pi.registerEntryRenderer("pi-review", ({ data }, options, theme) => {
 		if (!Value.Check(sessionReview, data) || !data.cli) return;
 		return reviewCard(data.result, theme, { expanded: options.expanded, outputPad: 1,
@@ -25,8 +33,7 @@ export default function piReview(pi: ExtensionAPI) {
 	});
 }
 
-export function registerReviews(pi: ExtensionAPI) {
-	const agentDir = getAgentDir();
+export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agentInterface, agentDir = getAgentDir()) {
 	const config = join(agentDir, "review.json");
 	const discovering = new Set<AbortController>();
 	const active = new Map<string, { controller: AbortController; checkpoint: () => void }>();
@@ -36,7 +43,7 @@ export function registerReviews(pi: ExtensionAPI) {
 		if (ctx.model?.provider === "claude-bridge") adaptive.observe(event);
 	});
 	const status = new ReviewStatus();
-	const settingsMenu = (ctx: ExtensionCommandContext) => openSettings(ctx, config, settings => status.configure(ctx, settings), pi.events);
+	const settingsMenu = (ctx: ExtensionCommandContext) => openSettings(ctx, config, settings => status.configure(ctx, settings), pi.events, agentInterface);
 	const lifetime = new AbortController();
 	const pending = new Map<string, ReviewGroup>();
 	let latest: ReviewGroup[] = [];
@@ -78,7 +85,7 @@ export function registerReviews(pi: ExtensionAPI) {
 	});
 
 	async function start(ctx: ExtensionContext, args: Input, signal: AbortSignal | undefined,
-		update: (line: string, details?: Progress) => void, cli = false) {
+		update: (line: string, details?: Progress) => void, via?: Settings["agentInterface"]) {
 		const settings = readSettings(config);
 		if (ctx.mode === "tui") status.configure(ctx, settings);
 		const started = performance.now();
@@ -111,7 +118,7 @@ export function registerReviews(pi: ExtensionAPI) {
 		const saveAttempt = (result: CardResult, durationMs: number) => {
 			// Keep the child link and write the working session last for --continue.
 			pi.appendEntry("pi-review", { sessionId: result.sessionId, parentId: ctx.sessionManager.getSessionId(),
-				cwd: tree.cwd, durationMs, attempt, result, ...(cli && { cli }), ...(display && { diffSize: size ?? null }) });
+				cwd: tree.cwd, durationMs, attempt, result, ...(via === "cli" && { cli: true }), ...(display && { diffSize: size ?? null }) });
 		};
 		active.set(tree.dir, { controller, checkpoint() {
 			if (!current) return;
@@ -169,7 +176,7 @@ export function registerReviews(pi: ExtensionAPI) {
 			active.delete(tree.dir);
 			if (current && shown && !lifetime.signal.aborted) {
 				const durationMs = failedDuration ?? current.durationMs;
-				if (cli && ctx.mode === "tui") {
+				if (via && ctx.mode === "tui") {
 					const key = `${tree.cwd}:${current.cycle}`;
 					const group = pending.get(key) ?? { cwd: tree.cwd, target: current.target, rounds: [] };
 					group.rounds.push({ r: shown, durationMs });
@@ -232,5 +239,5 @@ export function registerReviews(pi: ExtensionAPI) {
 	});
 
 	return (ctx: ExtensionContext, args: Input, signal?: AbortSignal, update: (line: string, details?: Progress) => void = () => {}) =>
-		start(ctx, args, signal, update, true);
+		start(ctx, args, signal, update, agentInterface);
 }
