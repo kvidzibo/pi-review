@@ -338,7 +338,7 @@ test("short fields lead with the result and keep a steady clock without truncati
 	const theme = { fg: (_: string, text: string) => text, style: (text: string) => text } as unknown as Parameters<typeof statusLine>[0];
 	const settings = { bottomBar: { short: true } };
 	const running = { status: "running", round: 1, elapsed: "9s", count: 0 } as const;
-	const finished = { status: "completed", outcome: "clean", count: 0, runs: 4, total: 9000, cost: 1.26 } as const;
+	const finished = { status: "completed", outcome: "clean", rereview: false, count: 0, runs: 4, total: 9000, cost: 1.26 } as const;
 	for (const [state, expected] of [
 		[running, "R1 0:09"],
 		[{ ...running, elapsed: "10s", round: 10 }, "R10 0:10"],
@@ -349,6 +349,8 @@ test("short fields lead with the result and keep a steady clock without truncati
 		[{ ...finished, total: 900 }, "✓ ×4 900ms $1.26"],
 		[{ ...finished, count: 2, advisoryCount: 2 }, "✓ ℹ 2 ×4 0:09 $1.26"],
 		[{ ...finished, runs: 123, outcome: "incomplete" }, "Incomplete ×123 0:09 $1.26"],
+		[{ ...finished, outcome: "changes_required", rereview: true, count: 5 }, "⚠ 5 ↻ ×4 0:09 $1.26"],
+		[{ ...finished, status: "failed", outcome: "failed", rereview: true }, "✗ ↻ ×4 0:09 $1.26"],
 	] as const) assert.equal(statusLine(theme, settings, state), "\uf4af  " + expected);
 	assert.equal(statusLine(theme, { ...settings, statusIcon: false }, running), "[review] R1 0:09");
 	assert.equal(statusLine(theme, { bottomBar: { short: true, round: false } }, running), "\uf4af  0:09");

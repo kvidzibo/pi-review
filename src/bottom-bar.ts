@@ -7,7 +7,7 @@ import type { Progress, Result, Settings } from "./schema.ts";
 
 export type BarSettings = Pick<Settings, "bottomBar" | "statusIcon">;
 type BarState = Pick<Progress, "count" | "advisoryCount"> & (Pick<Progress, "status" | "round" | "elapsed">
-	| (Pick<Result, "status" | "outcome"> & { runs: number; total: number; cost?: number }));
+	| (Pick<Result, "status" | "outcome" | "rereview"> & { runs: number; total: number; cost?: number }));
 
 const defaults = { short: false, round: true, elapsed: true, findings: true, result: true, runs: true, total: true, cost: true };
 
@@ -56,6 +56,7 @@ export function statusLine(theme: Theme, settings: BarSettings, r: BarState,
 				} else if (!drawn) fields.push(theme.fg(fg, state === "clean" ? "✓" : "✗"));
 				if (r.outcome === "clean") findings();
 			}
+			if (r.rereview) fields.push(icon?.("rereview", "warning") ?? theme.fg("warning", "↻"));
 		}
 		if (bar.runs) fields.push(muted(bar.short ? `×${r.runs}` : `${r.runs} run${r.runs === 1 ? "" : "s"}`));
 		if (bar.total) fields.push(time(duration(r.total)));
@@ -126,7 +127,7 @@ export async function editBottomBar(ctx: ExtensionContext, settings: Settings, s
 				gap();
 				for (const [i, [key, label]] of switches.entries()) {
 					if (key === "round") preview("During review", { status: "running", round: 2, elapsed: "45s", count: 3 });
-					if (key === "result") preview("After review", { status: "completed", outcome: "clean", count: 0, runs: 3, total: 135000, cost: 1.26 });
+					if (key === "result") preview("After review", { status: "completed", outcome: "clean", rereview: false, count: 0, runs: 3, total: 135000, cost: 1.26 });
 					rows[i] = lines.length;
 					const active = i === selected;
 					lines.push(theme.fg(active ? "accent" : "muted", (active ? "→ " : "  ") + label.padEnd(pad))
