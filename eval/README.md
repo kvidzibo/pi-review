@@ -9,7 +9,7 @@ npm run eval                # 3 runs per case, then print the scores
 npm run eval -- --help
 ```
 
-It uses your normal Pi setup: signed-in providers, `review.json` and the pi-context preset. The model and thinking level are fixed for the whole eval, without adaptive switching or a fallback. Results and reviewer sessions are saved in `eval/results/`.
+Requires Linux or macOS and `pi` on your PATH. It uses your normal Pi setup: signed-in providers, `review.json` and the pi-context preset. The model and thinking level are fixed for the whole eval, without adaptive switching or a fallback. Results and reviewer sessions are saved in `eval/results/`.
 
 To judge a change, run the eval before and after it with the same cases and runs. Results vary between runs, so don't read much into a difference of one or two findings.
 

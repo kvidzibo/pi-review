@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, delimiter, join, resolve } from "node:path";
 import { parseArgs, promisify } from "node:util";
 import { atomic } from "../src/history.ts";
 import type { Job } from "./extension.ts";
@@ -27,6 +27,8 @@ const exec = promisify(execFile);
 const here = import.meta.dirname;
 // Pi variables would tie the reviews to the session that started the eval.
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(PI_|PINOTE_|GIT_)/.test(key) || key === "PI_CODING_AGENT_DIR"));
+// npm puts this checkout's older development Pi first. Use the installed one, as real reviews do.
+env.PATH = env.PATH?.split(delimiter).filter(dir => !/node_modules[\\/]\.bin$/.test(dir)).join(delimiter);
 const git = async (cwd: string, ...args: string[]) => (await exec("git", args, { cwd, env, maxBuffer: 1 << 26 })).stdout.trim();
 const read = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 
@@ -39,7 +41,7 @@ function count(name: "runs" | "jobs") {
 function loadCases() {
 	// Private repositories stay out of this public one.
 	const files = ["cases.json", "cases.local.json"].map(name => join(here, name)).filter(existsSync);
-	const all: Case[] = files.flatMap(read);
+	const all = (files.flatMap(read) as Case[]).map(item => ({ ...item, repo: item.repo.includes(":") ? item.repo : resolve(here, item.repo) }));
 	const wanted = values.cases?.split(",");
 	const unknown = wanted?.filter(id => !all.some(item => item.id === id));
 	if (unknown?.length) throw new Error(`Unknown cases: ${unknown.join(", ")}`);
@@ -65,6 +67,7 @@ function report(cases: Case[], attempts: Attempt[]) {
 	if (!rows.length) return;
 	console.log("\n" + table(rows));
 	for (const { case: id, error, result } of attempts) if (error || result?.status !== "completed") console.log(`\nFailed ${id}: ${error ?? result?.summary}`);
+	if (rows.some(row => row.failed)) process.exitCode = 1;
 	const open = rows.filter(row => row.unlabelledTitles.length);
 	if (open.length) console.log("\nCheck these blockers against the code, add a label, then use --rescore:");
 	for (const { id, unlabelledTitles } of open) for (const title of unlabelledTitles) console.log(`  ${id}: ${title}`);
@@ -91,7 +94,7 @@ async function main() {
 	const out = join(here, "results", started.replaceAll(":", "-"));
 	mkdirSync(out, { recursive: true });
 	const attempts: Attempt[] = [];
-	const meta = { started, reviewer, commit: await git(here, "rev-parse", "HEAD"), dirty: !!await git(here, "status", "--porcelain", "--", "../src") };
+	const meta = { started, reviewer, pi: (await exec("pi", ["--version"], { env })).stdout.trim(), commit: await git(here, "rev-parse", "HEAD"), dirty: !!await git(here, "status", "--porcelain", "--", "../src") };
 	// Interleave cases so an interrupted eval still covers all of them.
 	const queue = Array.from({ length: runs }, () => cases).flat();
 	const total = queue.length;
@@ -122,10 +125,9 @@ async function runCase(item: Case, cache: string, reviewer: Job["reviewer"], out
 		const pi = exec("pi", ["--print", "--no-approve", "--no-context-files", "--session-dir", join(out, "sessions"), "-e", join(here, "extension.ts"),
 			`/review-eval ${path}`], { cwd, env, maxBuffer: 1 << 26, signal: stop.signal });
 		pi.child.stdin!.end(); // Pi waits for piped input first.
-		await pi;
+		// The extension reports failed reviews. Without its answer Pi itself is broken, so stop instead of paying for more.
+		await pi.catch(error => { if (!existsSync(job.out)) throw error; });
 		return read(job.out);
-	} catch (error) {
-		return { case: item.id, error: String(error) };
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 		await git(cache, "worktree", "prune");

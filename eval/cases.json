@@ -172,6 +172,12 @@
     ],
     "labels": [
       {
+        "id": "pid-reuse",
+        "verdict": "arguable",
+        "match": "pid.{0,10}(reuse|recycl)|reused? pid",
+        "why": "running() checks only that the PID exists. True, but it needs a reused PID, such as a restarted container."
+      },
+      {
         "id": "claim-crash",
         "verdict": "real",
         "target": true,
@@ -179,7 +185,7 @@
           "low",
           "medium"
         ],
-        "match": "claim|(crash|kill|interrupt)\\w*.{0,40}(recover|lock)|stale-lock recovery",
+        "match": "claim|(crash|kill|interrupt)\\w*.{0,40}(recover|lock)",
         "why": "Ran it: with a dead lock and a leftover claim, every write times out with EEXIST."
       },
       {
@@ -221,12 +227,6 @@
         ],
         "match": "empty|first event|initial",
         "why": "Ran it: an empty first context leaves no baseline, so the next change is logged as first."
-      },
-      {
-        "id": "pid-reuse",
-        "verdict": "arguable",
-        "match": "pid.{0,10}(reuse|recycl)|reused? pid",
-        "why": "running() checks only that the PID exists. True, but it needs a reused PID, such as a restarted container."
       },
       {
         "id": "normalization",
@@ -357,6 +357,12 @@
     ],
     "labels": [
       {
+        "id": "pid-reuse",
+        "verdict": "arguable",
+        "match": "pid.{0,10}(reuse|recycl)|reused? pid",
+        "why": "running() checks only that the PID exists. True, but it needs a reused PID, such as a restarted container."
+      },
+      {
         "id": "empty-claim",
         "verdict": "real",
         "target": true,
@@ -364,7 +370,7 @@
           "low",
           "medium"
         ],
-        "match": "(empty|blank|unwritten|incomplete|zero.byte|pid-?less).{0,40}claim|claim.{0,80}(empty|before writing|without a pid|blank)|permanently",
+        "match": "(empty|blank|unwritten|incomplete|zero.byte|pid-?less).{0,40}claim|claim.{0,80}(empty|before writing|without a pid|blank)",
         "why": "Ran it: with an empty claim, every write times out with EEXIST."
       },
       {
@@ -405,12 +411,6 @@
         ],
         "match": "__proto__",
         "why": "Ran it: the section is missing from the log."
-      },
-      {
-        "id": "pid-reuse",
-        "verdict": "arguable",
-        "match": "pid.{0,10}(reuse|recycl)|reused? pid",
-        "why": "running() checks only that the PID exists. True, but it needs a reused PID, such as a restarted container."
       },
       {
         "id": "normalization",
@@ -549,8 +549,15 @@
     "base": "bfbcca48b68d03c1c061c2b9ab93eed50f8cf7fe",
     "head": "639f3b5fbe3547ec226908996afd8bcb0792c5d1",
     "why": "Read in full: only polled reads are muted, and five in a row still report.",
-    "usd": 0.22,
-    "labels": []
+    "usd": 0.14,
+    "labels": [
+      {
+        "id": "shared-counter",
+        "verdict": "arguable",
+        "match": "counter|busyPolls|auxiliary|archive|mask",
+        "why": "True that a successful main read resets the count for an open Archive. Both read the same database, so only one staying busy is unlikely."
+      }
+    ]
   },
   {
     "id": "clean-round-summary",
