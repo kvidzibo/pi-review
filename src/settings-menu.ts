@@ -11,6 +11,7 @@ export interface MenuItem {
 	thinking?: string;
 	aliases?: string;
 	min?: number;
+	max?: number;
 }
 
 export interface MenuChoice {
@@ -58,7 +59,7 @@ function menuRows(theme: Theme, list: MenuItem[], active: MenuItem | undefined, 
 		let values = valueLines(item, space);
 		if (editor && selected) {
 			const input = replace ? (editor.focused ? CURSOR_MARKER : "") + renderFakeCursor(truncateToWidth(editor.getValue(), 6) || " ") : editor.render(6)[0];
-			values = [input + " ".repeat(Math.max(1, 7 - visibleWidth(input))) + `${item.min}–100`];
+			values = [input + " ".repeat(Math.max(1, 7 - visibleWidth(input))) + `${item.min}–${item.max}`];
 		}
 		if (stacked) values.unshift("");
 		if (selected) focus = body.length + (stacked && editor ? 1 : 0);
@@ -113,7 +114,7 @@ export function settingsMenu(ctx: ExtensionContext, items: MenuItem[], previous?
 			const item = list[index];
 			if (!item) return;
 			const choice = { id: item.id, query: search.getValue() };
-			if (item.min === undefined) return done(choice);
+			if (item.min === undefined || item.max === undefined) return done(choice);
 			if (!editor) {
 				editor = new Input({ prompt: "" });
 				editor.setValue(item.value);
@@ -121,8 +122,8 @@ export function settingsMenu(ctx: ExtensionContext, items: MenuItem[], previous?
 				return;
 			}
 			const value = editor.getValue().trim();
-			if (!/^\d+$/.test(value) || Number(value) < item.min || Number(value) > 100) {
-				error = `Enter a whole number from ${item.min} to 100.`;
+			if (!/^\d+$/.test(value) || Number(value) < item.min || Number(value) > item.max) {
+				error = `Enter a whole number from ${item.min} to ${item.max}.`;
 				replace = true;
 				return;
 			}
