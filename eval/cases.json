@@ -178,7 +178,7 @@
           "low",
           "medium"
         ],
-        "match": "(preset )?exclusion can leave|excluded? .{0,40}(project|tail)",
+        "match": "exclu\\w+.{0,40}(project (file|text|instruction)).{0,40}(log|history|persist|leak)",
         "why": "Ran it: excluding the opening part of a project file leaves the rest in the global log."
       },
       {
@@ -480,7 +480,7 @@
           "low",
           "medium"
         ],
-        "match": "interrupted folder save|folder save.{0,40}(permanent|block)",
+        "match": "(interrupt|kill|crash)\\w*.{0,20}folder save.{0,60}(permanent|block)",
         "why": "Ran it: killing the writer after it creates the lock blocks every later folder edit and reset."
       },
       {
@@ -502,7 +502,7 @@
           "low",
           "medium"
         ],
-        "match": "file tags quoted",
+        "match": "(tags?|wrappers?) quoted.{0,60}(disable|lose|drop)\\w* .{0,20}exclusion",
         "why": "Ran it on base and head: quoted file tags in a closed list fence now disable unrelated exclusions."
       },
       {
@@ -577,7 +577,7 @@
           "low",
           "medium"
         ],
-        "match": "without a global definition",
+        "match": "fields.{0,40}without a global definition",
         "why": "Ran it: a field saved only on the task disappears from the copy, which should be identical."
       },
       {
@@ -587,7 +587,7 @@
           "low",
           "medium"
         ],
-        "match": "agent maintenance",
+        "match": "agent maintenance.{0,60}(cop(y|ies)|values)",
         "why": "Ran it: agent-written values survive in the copy once maintenance is turned off."
       },
       {
@@ -597,7 +597,7 @@
           "low",
           "medium"
         ],
-        "match": "retrying a failed",
+        "match": "retr(y|ies|ying)\\b.{0,60}(cop(y|ies)|duplicates)",
         "why": "Ran it: each retry with a missing executable leaves another in-progress copy."
       },
       {
@@ -621,7 +621,7 @@
       {
         "id": "wayland-wording",
         "verdict": "arguable",
-        "match": "wayland",
+        "match": "(promise|documentation|setting|wording).{0,60}wayland",
         "why": "The window fallback is accepted and documented; only one sentence is imprecise."
       },
       {
@@ -677,7 +677,7 @@
       {
         "id": "slash-provider",
         "verdict": "arguable",
-        "match": "exact (reviewer )?override",
+        "match": "override.{0,60}(slash|collid|different provider)",
         "why": "Ran it: a provider name containing a slash can resolve to another provider. Needs two custom providers whose joined names collide."
       }
     ]
@@ -698,13 +698,13 @@
           "low",
           "medium"
         ],
-        "match": "neighboring kitty",
+        "match": "neighbou?ring kitty (status|image|graphic)\\w* .{0,20}(prevent|suppress|block|hid)",
         "why": "Ran it in TuiAltScreen: another extension's image on the row still prevents highlighting. The requirements include the neighboring status."
       },
       {
         "id": "neighbour-test",
         "verdict": "arguable",
-        "match": "regression test",
+        "match": "test.{0,40}neighbou?ring (kitty )?status",
         "why": "True that the test has no neighboring status, but plain-text neighbours highlight correctly."
       }
     ]
@@ -742,7 +742,7 @@
       {
         "id": "wide-terminal",
         "verdict": "false",
-        "match": "wide terminal",
+        "match": "test\\w* fails?.{0,30}wide terminal",
         "why": "Ran it: the tests pass at 100 columns."
       },
       {
