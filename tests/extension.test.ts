@@ -497,6 +497,7 @@ async function mockProvider(t: TestContext, cwd: string, backupReasoning = false
 		two: [{ id: "team/backup", reasoning: backupReasoning, cost: { input: 500, output: 1000, cacheRead: 0, cacheWrite: 0 }, thinkingLevelMap: { xhigh: "xhigh" } }],
 		"local/team": [{ id: "review", reasoning: true }],
 		local: [{ id: "team/review", reasoning: true }],
+		anthropic: [{ id: "claude-sonnet-5-6", reasoning: true, cost: { input: 100, output: 400, cacheRead: 10, cacheWrite: 125 } }],
 		"claude-bridge/team": [{ id: "saver", reasoning: true }],
 		"claude-bridge": [
 			{ id: "claude-opus-5-6", reasoning: true }, { id: "custom", reasoning: true },
@@ -817,6 +818,23 @@ function usage(five: number) {
 		"anthropic-ratelimit-unified-7d-reset": String(now + 362880),
 	};
 }
+
+test("unpriced Bridge reviews use only matching Anthropic rates", async t => {
+	const { config, answers, run, updates, diff, finish } = await fallbackReview(t);
+	config({ model: sonnet });
+	answers.push(diff, finish);
+	const { details } = await run();
+	assert.equal(details.outcome, "clean", details.summary);
+	// Each response has ten input and five output tokens.
+	assert.ok(updates.some(({ details }) => details?.cost === 0.003));
+	assert.equal(details.cost, 0.006);
+
+	config({ model: "claude-bridge/custom" });
+	answers.push(diff, finish);
+	const unpriced = await run();
+	assert.equal(unpriced.details.outcome, "clean", unpriced.details.summary);
+	assert.equal(unpriced.details.cost, undefined);
+});
 
 test("an exact reviewer bypasses pacing for one call without changing saved or session settings", async t => {
 	const { ctx, cwd, config, model, chatUsage, answers, requests, requested, run, diff, finish, runReview } = await fallbackReview(t);

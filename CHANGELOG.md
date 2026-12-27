@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Estimate unpriced Claude Bridge reviews using Pi’s matching Anthropic model rates.
+
 - Label the review CLI section and live rule via `context:sources-v1`.
 
 - Show review costs on live and saved cards and in Reviews. Toggle the session total with **Bottom bar → Combined cost** in either format.

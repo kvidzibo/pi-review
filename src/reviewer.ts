@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
-import { clampThinkingLevel, getSupportedThinkingLevels, type AssistantMessage } from "@earendil-works/pi-ai";
+import { calculateCost, clampThinkingLevel, getSupportedThinkingLevels, type AssistantMessage } from "@earendil-works/pi-ai";
 import { getPackageDir, SessionManager, type EventBus, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { modelKey, modelName, parsePin, sameModel, type ModelRef } from "./models.ts";
 import type { Input, Settings } from "./schema.ts";
@@ -147,7 +147,13 @@ export async function createReviewer(events: EventBus, ctx: Pick<ExtensionContex
 				case "started": started = true; task.started(); break;
 				case "answer": {
 					// A fallback reuses this run. Sum each response once, before rounding for display.
-					const cost = event.message.usage.cost;
+					const { provider, model, usage } = event.message;
+					let cost = usage.cost;
+					if (provider === "claude-bridge" && cost.total === 0 && !cost.totalFromProvider) {
+						const anthropic = ctx.modelRegistry.find("anthropic", model);
+						// calculateCost mutates its input. Keep Pi's usage record unchanged.
+						if (anthropic) cost = calculateCost(anthropic, { ...usage, cost: { ...cost } });
+					}
 					if (Number.isFinite(cost.total) && (cost.total > 0 || (cost.total === 0 && cost.totalFromProvider))) {
 						run.cost = (run.cost ?? 0) + cost.total;
 					}
