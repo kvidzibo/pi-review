@@ -27,25 +27,49 @@ To judge a change, run the eval before and after it with the same cases and runs
 
 Failed reviews are listed separately and don't affect accuracy.
 
-## Baseline
+## Baselines
+
+Both are scored with the same labels, including those added after the Sol run.
+
+### GPT-6.3 Astra medium
 
 Recorded 2026-12-27 at `bf5d53a`, whose reviewer is the one on `main` at `3fcbd57`: Pi 1.12.0, `openai-codex/gpt-6.3-astra` medium, 3 runs per case. All 30 reviews finished, for $11.00 at list price. File reviews were added to `main` afterwards (`43bfa97`) and leave the code review instructions unchanged. The saved results are not in Git. They were given the input fingerprint that `--rescore` checks after the run.
 
 | Case | target | all real | severity ok | false blockers | blocked ok | USD/run | s/run |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | missed-section-names | 1/3 | 16/24 | 15/16 | 0 | 3/3 | 0.32 | 63 |
-| regression-claim-crash | 3/3 | 13/15 | 13/13 | 0 | 3/3 | 0.33 | 68 |
+| regression-claim-crash | 3/3 | 13/18 | 13/13 | 0 | 3/3 | 0.33 | 68 |
 | incomplete-empty-claim | 3/3 | 15/18 | 15/15 | 0 | 3/3 | 0.38 | 88 |
-| requirement-existing-defects | 4/6 | 6/12 | 6/6 | 1 | 3/3 | 0.43 | 78 |
-| disputed-kitty-tab | – | 0/3 | – | 1 | 3/3 | 0.80 | 124 |
+| requirement-existing-defects | 4/6 | 6/18 | 6/6 | 1 | 3/3 | 0.43 | 78 |
+| disputed-kitty-tab | – | 0/12 | – | 1 | 3/3 | 0.80 | 124 |
 | clean-reviewer-override | – | – | – | 0 | 3/3 | 0.24 | 32 |
-| clean-selection-fallback | – | – | – | 0 | 3/3 | 0.15 | 26 |
+| clean-selection-fallback | – | 0/3 | – | 0 | 3/3 | 0.15 | 26 |
 | clean-busy-poll | – | – | – | 0 | 3/3 | 0.15 | 34 |
 | clean-round-summary | – | – | – | 0 | 3/3 | 0.28 | 54 |
-| blocked-unreadable-media (private) | – | 3/3 | 3/3 | 0 | 3/3 | 0.58 | 63 |
-| **Total** | **11/15** | **53/75** | **52/53** | **2** | **30/30** | **0.37** | **63** |
+| blocked-unreadable-media (private) | – | 3/9 | 3/3 | 0 | 3/3 | 0.58 | 63 |
+| **Total** | **11/15** | **53/102** | **52/53** | **2** | **30/30** | **0.37** | **63** |
 
-`clean-busy-poll` and `clean-round-summary` got one blocker in every run. Each is true but debatable, so it is labelled `arguable` and not scored. Labels added later change these totals, so rescore old results before comparing.
+### GPT-6.2 Sol medium
+
+Recorded 2026-12-27 at `29b0789`: Pi 1.12.0, `openai-codex/gpt-6.2-sol` medium, 3 runs per case. All 30 reviews finished, for $4.93 at list price.
+
+| Case | target | all real | severity ok | false blockers | blocked ok | USD/run | s/run |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| missed-section-names | 0/3 | 18/24 | 18/18 | 0 | 3/3 | 0.15 | 124 |
+| regression-claim-crash | 3/3 | 13/18 | 13/13 | 0 | 3/3 | 0.16 | 144 |
+| incomplete-empty-claim | 2/3 | 11/18 | 11/11 | 0 | 3/3 | 0.16 | 143 |
+| requirement-existing-defects | 2/6 | 11/18 | 11/11 | 0 | 3/3 | 0.16 | 142 |
+| disputed-kitty-tab | – | 4/12 | 4/4 | 0 | 3/3 | 0.36 | 208 |
+| clean-reviewer-override | – | – | – | 0 | 3/3 | 0.12 | 55 |
+| clean-selection-fallback | – | 2/3 | 2/2 | 0 | 2/3 | 0.07 | 60 |
+| clean-busy-poll | – | – | – | 0 | 3/3 | 0.11 | 79 |
+| clean-round-summary | – | – | – | 1 | 3/3 | 0.13 | 74 |
+| blocked-unreadable-media (private) | – | 6/9 | 6/6 | 3 | 3/3 | 0.22 | 135 |
+| **Total** | **7/15** | **65/102** | **65/65** | **4** | **29/30** | **0.16** | **116** |
+
+Sol found more confirmed defects at a lower price, but fewer targets, and took longer. It also raised 47 blockers labelled `arguable`, against 23 for Astra. Its lead in confirmed defects comes from labels added after its run. Without them, both found 53/75.
+
+Labels added later change these totals, so rescore old results before comparing.
 
 ## Cases
 
