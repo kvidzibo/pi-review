@@ -167,6 +167,8 @@ test("folders include their text files, honor ignore rules and list what they sk
 	}, { files: ["code", "images"] });
 	await check("docs", "docs/", docs, skipped);
 	await check(".", "./", [...docs, ".gitignore", "code"], [...skipped, ...images]);
+	const failed = await run(async () => { throw new Error("Provider down."); }, { files: ["docs"] });
+	assert.equal(failed.summary, `Review failed: Provider down. Skipped: ${skipped.join(", ")}.`);
 	const audit = ["audit/report.md", "audit/deep/key.env", ...[".gitignore", "private"].map(name => `.pi-review${cwd}/audit/clone/${name}`)];
 	await check("audit/", "audit/", audit);
 	git("add", "-f", "audit/report.md"); // A tracked file doesn't change the folder's ignore rule.

@@ -69,6 +69,7 @@ export async function review({ cwd, dir, sessionCwd = cwd }: Worktree, input: In
 			findings: [], limits: [], partial: true,
 		};
 		const skipped = files?.skipped ?? [];
+		const note = skipped.length ? ` Skipped: ${skipped.join(", ")}.` : "";
 		const start = Date.now();
 		runs.push(run);
 		// Don't consume an attempt if we can't create its initial report.
@@ -108,7 +109,7 @@ export async function review({ cwd, dir, sessionCwd = cwd }: Worktree, input: In
 				},
 			});
 			signal.throwIfAborted();
-			run.summary = report.summary + (skipped.length ? ` Skipped: ${skipped.join(", ")}.` : "");
+			run.summary = report.summary + note;
 			run.limits.push(...report.limits);
 			if (run.limits.length && (report.blocked || (continuing && last.head === head && last.partial && last.status === "completed"))) {
 				// A known blocker, or a second gap on this HEAD, needs intervention rather than a blind retry.
@@ -119,6 +120,7 @@ export async function review({ cwd, dir, sessionCwd = cwd }: Worktree, input: In
 			run.status = signal.aborted ? "cancelled" : "failed";
 			run.summary = signal.aborted ? "Review cancelled." : `Review failed: ${error instanceof Error ? error.message : String(error)}`;
 			noteFailure(run.summary);
+			run.summary += note;
 		}
 		run.durationMs = Date.now() - start;
 		decide(run, settings);

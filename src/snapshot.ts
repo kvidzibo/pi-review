@@ -73,7 +73,8 @@ async function snapshotPath(cwd: string, path: string, signal: AbortSignal, fold
 	const root = await git(folder ? path : dirname(path), ["rev-parse", "--show-toplevel"], false, signal).catch(() => "");
 	signal.throwIfAborted();
 	const local = root.replace(/\n$/, "") === cwd ? relative(await realpath(cwd), path) : undefined;
-	const name = local !== undefined && local.split(sep)[0] !== external ? local : join(external, path.slice(parse(path).root.length));
+	const { root: volume } = parse(path); // Windows drives must stay distinct, but a colon isn't allowed.
+	const name = local !== undefined && local.split(sep)[0] !== external ? local : join(external, volume.replace(":", ""), path.slice(volume.length));
 	return (folder ? `${name || "."}/` : name).split(sep).join("/");
 }
 
