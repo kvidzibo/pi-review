@@ -53,6 +53,9 @@ test("runs every case, saves results, cleans up and rescores without another rev
 	assert.equal(execFileSync("git", ["-C", cache, "branch"], { encoding: "utf8" }), "");
 	const saved = join(dir, "eval/results", readdirSync(join(dir, "eval/results"))[0], "results.json");
 	assert.match(run("--rescore", saved).output, /TOTAL +2/);
+	const other = { case: "private", error: "secret" };
+	writeFileSync(saved, JSON.stringify({ attempts: [...JSON.parse(readFileSync(saved, "utf8")).attempts, other] }));
+	assert.doesNotMatch(run("--rescore", saved).output, /private|secret/);
 	assert.equal(reviews(), 2);
 });
 
@@ -70,15 +73,16 @@ test("a dry run or a mistake starts no reviews", t => {
 });
 
 test("stops starting reviews when Pi, a setup step or saving fails", t => {
-	const failures = {
-		"no answer": "process.exit(1);",
-		"setup error": `fs.writeFileSync(out, '{"case":"one","error":"disk full"}');`,
-		"results cannot be saved": `fs.rmSync(process.argv[process.argv.indexOf("--session-dir") + 1] + "/..", { recursive: true });` + clean,
-	};
-	for (const [name, answer] of Object.entries(failures)) {
+	const failures: [string, RegExp][] = [
+		["process.exit(1);", /Command failed: pi/],
+		[`fs.writeFileSync(out, '{"case":"one","error":"disk full"}');`, /one: disk full/],
+		['fs.rmSync(process.argv[process.argv.indexOf("--session-dir") + 1].replace(/sessions$/, ""), { recursive: true });' + clean, /ENOENT.*results\.json/],
+	];
+	for (const [answer, message] of failures) {
 		const { run, reviews } = setup(t, answer);
 		const { status, output } = run("--runs", "6", "--jobs", "2");
-		assert.equal(status, 1, name);
-		assert.ok(reviews() >= 1 && reviews() <= 2, `${name}: ${reviews()} reviews\n${output}`);
+		assert.equal(status, 1);
+		assert.match(output, message);
+		assert.ok(reviews() >= 1 && reviews() <= 2, `${reviews()} reviews\n${output}`);
 	}
 });

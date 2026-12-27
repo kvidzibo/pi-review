@@ -390,7 +390,7 @@
           "low",
           "medium"
         ],
-        "match": "(interrupt|partial|crash|kill)\\w*.{0,60}(append|event|jsonl|write)|fragment|torn|unterminated|duplicate (event|entr)",
+        "match": "(interrupt|partial|crash|kill)\\w*.{0,60}(append|event|jsonl|\\bwrites?\\b)|fragment|torn|unterminated|duplicate (event|entr)",
         "why": "Ran it: a cut-off last line is never repaired, so the next entry joins it."
       },
       {

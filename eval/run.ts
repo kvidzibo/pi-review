@@ -3,9 +3,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { homedir, tmpdir } from "node:os";
 import { basename, delimiter, join, resolve } from "node:path";
 import { parseArgs, promisify } from "node:util";
+import { isBlocking } from "../src/findings.ts";
 import { atomic } from "../src/history.ts";
 import type { Job } from "./extension.ts";
-import { score, table, type Attempt, type Case } from "./score.ts";
+import { matching, score, table, type Attempt, type Case } from "./score.ts";
 
 const help = `Replay pinned reviews with checked answers. Makes paid model calls.
   --dry-run          Fetch the commits and show the expected cost only
@@ -70,6 +71,7 @@ async function fetchCommits(cases: Case[]) {
 }
 
 function report(cases: Case[], attempts: Attempt[]) {
+	attempts = attempts.filter(attempt => cases.some(item => item.id === attempt.case));
 	const rows = score(cases, attempts);
 	if (!rows.length) return;
 	console.log("\n" + table(rows));
@@ -86,7 +88,14 @@ async function main() {
 	const empty = Object.entries(values).find(([, value]) => value === "");
 	if (empty) throw new Error(`--${empty[0]} needs a value.`);
 	const cases = loadCases();
-	if (values.rescore) return report(cases, read(values.rescore).attempts);
+	if (values.rescore) {
+		const { attempts }: { attempts: Attempt[] } = read(values.rescore);
+		// Patterns can misjudge new wording, so show what each blocker counted as.
+		for (const { id, labels } of cases) for (const { result } of attempts.filter(attempt => attempt.case === id)) {
+			for (const finding of result?.findings.filter(isBlocking) ?? []) console.log(`${id}: ${finding.title} → ${matching(finding, labels)?.id ?? "unlabelled"}`);
+		}
+		return report(cases, attempts);
+	}
 	const runs = count("runs"), jobs = count("jobs");
 	if (!values.model !== !values.thinking) throw new Error("Use --model and --thinking together.");
 	const saved = values.model ? undefined : read(join(agentDir, "review.json"));
@@ -107,12 +116,12 @@ async function main() {
 	const total = queue.length;
 	async function work() {
 		for (let item = queue.shift(); item; item = queue.shift()) {
-			const attempt = await runCase(item, cache, reviewer, out);
 			stop.signal.throwIfAborted();
+			const attempt = await runCase(item, cache, reviewer, out);
 			attempts.push(attempt);
 			atomic(join(out, "results.json"), JSON.stringify({ ...meta, attempts }, null, 2) + "\n");
 			// Failed reviews come back as results. An error means setup or storage is broken, which more paid reviews won't fix.
-			if (!attempt.result) throw new Error(`${item.id}: ${attempt.error}`);
+			if (attempt.error || !attempt.result) throw new Error(`${item.id}: ${attempt.error}`);
 			console.log(`${attempts.length}/${total} ${item.id}: ${attempt.result.outcome}, ${attempt.result.findings.length} findings`);
 		}
 	}
