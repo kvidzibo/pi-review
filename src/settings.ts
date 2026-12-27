@@ -22,7 +22,7 @@ export function parseSettings(raw: string): Settings {
 	}
 	const settings = { ...defaults, ...current };
 	if (!Value.Check(settingsSchema, settings)) {
-		throw new Error("Invalid review.json. Expected optional agentInterface (cli, tools), model and fallbackModel (provider/id), contextPreset (preset name), providerExtensions (PROVIDER=PATH strings), thinking, fallbackThinking, fullRounds (1–100), mediumLimit (0–100), taskSummary (compact, detailed, issues, off), adaptive (enabled boolean, optional savingModel claude-bridge/id, integer points 0 ≤ returnAt < switchAt ≤ 100), statusIcon (boolean), bottomBar (short, round, elapsed, findings, result, runs, total, cost as booleans).");
+		throw new Error("Invalid review.json. Expected optional agentInterface (cli, tools), model and fallbackModel (provider/id), contextPreset (preset name), providerExtensions (PROVIDER=PATH strings), thinking, fallbackThinking, fullRounds (1–100), mediumLimit (0–100), timeLimitMinutes (1–1440), taskSummary (compact, detailed, issues, off), adaptive (enabled boolean, optional savingModel claude-bridge/id, integer points 0 ≤ returnAt < switchAt ≤ 100), statusIcon (boolean), bottomBar (short, round, elapsed, findings, result, runs, total, cost as booleans).");
 	}
 	return settings;
 }
@@ -62,7 +62,7 @@ const reloadHint = "Use /reload or start a new session to switch interfaces.";
 const summaryLabels = { compact: "Compact", detailed: "Detailed", issues: "Only when issues remain", off: "Off" };
 
 function menuItems(ctx: ExtensionContext, settings: Settings, active: Settings["agentInterface"], preset?: string): MenuItem[] {
-	const { model, fallbackModel, thinking, fallbackThinking, fullRounds, mediumLimit } = settings;
+	const { model, fallbackModel, thinking, fallbackThinking, fullRounds, mediumLimit, timeLimitMinutes } = settings;
 	const session = `session (${ctx.thinkingLevel ?? "off"})`;
 	const backup = fallbackThinking === "session" ? session : fallbackThinking ?? `reviewer (${thinking ?? ctx.thinkingLevel ?? "off"})`;
 	const pair = adaptiveModels(settings, ctx.model);
@@ -80,10 +80,12 @@ function menuItems(ctx: ExtensionContext, settings: Settings, active: Settings["
 			help: "Retry once on quota or availability errors. The fallback provider receives review data." },
 		...(preset === undefined ? [] : [{ group: models, id: "context", label: "Pi Context", value: plain(preset),
 			note: "Reviewer preset", help: "Choose the reviewer preset. Default follows the model assignment, if any." }]),
-		{ group: policy, id: "fullRounds", label: "Full review rounds", value: String(fullRounds), min: 1, aliases: "diff passes",
+		{ group: policy, id: "fullRounds", label: "Full review rounds", value: String(fullRounds), min: 1, max: 100, aliases: "diff passes",
 			note: "Rounds covering the full diff", help: `Review the full diff for ${fullRounds} round${fullRounds === 1 ? "" : "s"}, then focus on new changes.` },
-		{ group: policy, id: "mediumLimit", label: "Medium finding limit", value: String(mediumLimit), min: 0, aliases: "severity findings",
+		{ group: policy, id: "mediumLimit", label: "Medium finding limit", value: String(mediumLimit), min: 0, max: 100, aliases: "severity findings",
 			note: "Allowed before re-review", help: `Blocking only: review again for ${mediumLimit + 1}+ medium findings or any high or critical finding.` },
+		{ group: policy, id: "timeLimitMinutes", label: "Time limit (minutes)", value: String(timeLimitMinutes), min: 1, max: 1440, aliases: "timeout duration",
+			note: "Stops a stuck reviewer", help: `Stop a reviewer still running after ${timeLimitMinutes} minute${timeLimitMinutes === 1 ? "" : "s"}. Findings are kept and the review is incomplete.` },
 		{ group: results, id: "summary", label: "Review summary", value: "View latest", aliases: "history report recap",
 			note: "This worktree only", help: "Open the latest saved review in this worktree without running a new one." },
 		{ group: results, id: "taskSummary", label: "After-task recap", value: summaryLabels[settings.taskSummary], aliases: "after task summary recap issues",
@@ -261,7 +263,7 @@ async function change(ctx: ExtensionContext, key: string, settings: Settings, ra
 		return edited === undefined ? undefined : parseSettings(edited);
 	}
 	if (key === "reset") {
-		const summary = `Use the CLI agent interface, reset the Pi Context preset to Default and clear provider extension mappings. Use session settings, turn off adaptive switching and the fallback model, and use ${defaults.fullRounds} full rounds, a limit of ${defaults.mediumLimit} blocking medium findings, compact task summaries and all bottom bar fields in full format.`;
+		const summary = `Use the CLI agent interface, reset the Pi Context preset to Default and clear provider extension mappings. Use session settings, turn off adaptive switching and the fallback model, and use ${defaults.fullRounds} full rounds, a limit of ${defaults.mediumLimit} blocking medium findings, a ${defaults.timeLimitMinutes}-minute time limit, compact task summaries and all bottom bar fields in full format.`;
 		const choice = await ctx.ui.select(`Restore review defaults for all projects?\n${summary}`, ["Keep current settings", "Restore defaults"]);
 		return choice === "Restore defaults" ? defaults : undefined;
 	}

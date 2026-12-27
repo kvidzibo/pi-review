@@ -10,7 +10,7 @@ import type { Input, Settings } from "./schema.ts";
 import { defaultSavingModel, type AdaptiveReviewer } from "./adaptive.ts";
 import type { Assignment, Reviewer } from "./review.ts";
 import { providerFailure, ProviderFailure, quota } from "./fallback.ts";
-import { launchOptions, watchWorker } from "./launch.ts";
+import { launchOptions, ReviewTimeout, watchWorker } from "./launch.ts";
 import { reviewTools, type Event } from "./worker.ts";
 
 const defaultMethodology = `Assess the entire review range for concrete correctness, security and regression risks. Inspect relevant callers, guards and tests before reporting. For a fix-only patch, check the fixes and regressions they introduce. Ignore style, speculation and unrelated pre-existing issues.
@@ -139,7 +139,7 @@ export async function createReviewer(events: EventBus, ctx: Pick<ExtensionContex
 		let report: Awaited<ReturnType<Reviewer>> | undefined;
 		let lastError: Error | undefined;
 		let diagnostics = "", started = false;
-		const task = watchWorker(child, signal);
+		const task = watchWorker(child, signal, settings.timeLimitMinutes);
 		async function handle(event: Event) {
 			if (task.stopped) return;
 			switch (event.type) {
@@ -171,7 +171,13 @@ export async function createReviewer(events: EventBus, ctx: Pick<ExtensionContex
 		child.stderr!.setEncoding("utf8").on("data", chunk => { diagnostics = (diagnostics + chunk).slice(-2048); });
 		child.on("message", event => { void handle(event as Event).catch(task.stop); });
 		child.stdin!.on("error", task.stop);
-		const code = await task.done;
+		let code: number | string;
+		try { code = await task.done; }
+		catch (error) {
+			if (!(error instanceof ReviewTimeout)) throw error;
+			// Keep logged findings and record a coverage gap. A fallback could run just as long.
+			return report ?? { summary: error.message, limits: ["Stopped at the time limit before finish_review. Coverage unknown."] };
+		}
 		if (lastError) throw lastError;
 		const error = stripVTControlCharacters(diagnostics).trim();
 		if (!started && code !== 0 && error.split("\n").includes(`No API key found for ${model.provider}.`)) {

@@ -163,7 +163,7 @@ Opening a transcript doesn't restart the review loop. Any follow-up uses normal 
 
 Defaults use Pi's current model and thinking level (clamped to supported levels) in a new conversation, **not** the parent transcript. Use `/pi-review` to pin a reviewer without changing your session. The menu groups settings by purpose. Use ↑/↓ or type to filter, then press Enter to open a row. Ctrl+U clears the filter. In fullscreen you can also click a row. Long model IDs and thinking levels use separate lines when needed.
 
-Edit **Full review rounds** and **Medium finding limit** in place. Type a new number, then press Enter to save it for all projects or Esc to discard the edit. A second Esc closes the menu.
+Edit **Full review rounds**, **Medium finding limit** and **Time limit (minutes)** in place. Type a new number, then press Enter to save it for all projects or Esc to discard the edit. A second Esc closes the menu.
 
 In **Reviewer model** or **Fallback model**, choose the model first, then its thinking level. Confirming the level saves both choices together. Escape cancels the pair. To change just the level, confirm the current model. The reviewer can follow the `session` model and thinking level independently.
 
@@ -179,11 +179,12 @@ The model picker works like Pi's `/model`: it opens on your scoped models, Tab s
   "fallbackThinking": "low",
   "fullRounds": 9,
   "mediumLimit": 2,
+  "timeLimitMinutes": 60,
   "taskSummary": "compact"
 }
 ```
 
-Use a real provider/model available in Pi. Thinking levels: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (provider support varies). `fullRounds` accepts 1–100, `mediumLimit` 0–100. Nested usage is recorded in Pi.
+Use a real provider/model available in Pi. Thinking levels: `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` (provider support varies). `fullRounds` accepts 1–100, `mediumLimit` 0–100 and `timeLimitMinutes` 1–1440. Nested usage is recorded in Pi.
 
 ### Reviewer process and optional pi-context preset
 
@@ -275,7 +276,7 @@ For both full and path-specific diffs, pi-review keeps the Git headers but repla
 
 Binary notices (including text marked `-diff`), submodule changes and possible encoding errors don't automatically make a review incomplete. The reviewer is asked to inspect the relevant content using the available tools and report material gaps. If a format needs a decoder, inspect it separately.
 
-The reviewer can correct up to five rejected tool calls per pass. A model context overflow, missing completion call or 60-turn limit fails the pass. Reads and searches have size limits. Results are model judgments, not proof of full coverage.
+The reviewer can correct up to five rejected tool calls per pass. A model context overflow, missing completion call or 60-turn limit fails the pass. Each reviewer process also stops after `timeLimitMinutes` (default 60, well above normal review times). Its findings are kept and the unfinished coverage is recorded as a limit, so the result is `incomplete`, or `changes_required` with blocking findings. It does not trigger the fallback. A second timeout on the same HEAD sets `blocked`. Reads and searches have size limits. Results are model judgments, not proof of full coverage.
 
 `$(git rev-parse --absolute-git-dir)/pi-review/` contains private `history.json` and the current cycle's generated `comment.md`. Findings are checkpointed before the next request. In version-1 history, `findings` holds defects and `advisories` holds suggestions so older sessions never pass them back as defects. Both interfaces return defects and advisories in `findings`, in logging order. Inspect the final report for sensitive content before sharing. Nothing is posted automatically. The `.lock` directory excludes concurrent writers, including across Pi sessions. After a crash, verify no review is running before manually removing a stale lock. History is authoritative; a report after a crash or write failure may be stale. If the initial report cannot be written, the review does not start or consume an attempt. If the final report cannot be written, the attempt keeps its findings and reports the error without advancing the policy round.
 

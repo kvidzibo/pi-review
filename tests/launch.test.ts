@@ -159,6 +159,6 @@ test("the worker process group is stopped if a descendant holds stderr open", { 
 			stdio: ["ignore", "ignore", "inherit"],
 		}).unref();
 	`], { detached: true, stdio: ["ignore", "ignore", "pipe"] });
-	await assert.rejects(watchWorker(child, new AbortController().signal).done, /output streams did not close/);
+	await assert.rejects(watchWorker(child, new AbortController().signal, 60).done, /output streams did not close/);
 	assert.ok(kill.mock.calls.some(({ arguments: [pid, signal], error }) => pid === -child.pid! && signal === "SIGKILL" && !error));
 });
