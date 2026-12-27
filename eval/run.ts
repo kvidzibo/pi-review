@@ -27,6 +27,9 @@ const exec = promisify(execFile);
 const here = import.meta.dirname;
 // Pi variables would tie the reviews to the session that started the eval.
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(PI_|PINOTE_|GIT_)/.test(key) || key === "PI_CODING_AGENT_DIR"));
+// Reviews start in other directories, so a relative path would change meaning.
+const agentDir = resolve(env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent"));
+env.PI_CODING_AGENT_DIR = agentDir;
 // npm puts this checkout's older development Pi first. Use the installed one, as real reviews do.
 env.PATH = env.PATH?.split(delimiter).filter(dir => !/node_modules[\\/]\.bin$/.test(dir)).join(delimiter);
 const git = async (cwd: string, ...args: string[]) => (await exec("git", args, { cwd, env, maxBuffer: 1 << 26 })).stdout.trim();
@@ -42,6 +45,8 @@ function loadCases() {
 	// Private repositories stay out of this public one.
 	const files = ["cases.json", "cases.local.json"].map(name => join(here, name)).filter(existsSync);
 	const all = (files.flatMap(read) as Case[]).map(item => ({ ...item, repo: item.repo.includes(":") ? item.repo : resolve(here, item.repo) }));
+	const repeated = all.find((item, i) => all.findIndex(other => other.id === item.id) !== i);
+	if (repeated) throw new Error(`Two cases are named ${repeated.id}.`);
 	const wanted = values.cases?.split(",");
 	const unknown = wanted?.filter(id => !all.some(item => item.id === id));
 	if (unknown?.length) throw new Error(`Unknown cases: ${unknown.join(", ")}`);
@@ -53,10 +58,12 @@ async function fetchCommits(cases: Case[]) {
 	const cache = join(homedir(), ".cache", "pi-review-eval.git");
 	mkdirSync(cache, { recursive: true });
 	await git(cache, "init", "--quiet", "--bare");
-	for (const { repo, base, head, previous = [] } of cases) {
+	for (const { id, repo, base, head, previous = [] } of cases) {
 		for (const sha of [base, head, ...previous.map(round => round.head)]) {
 			const pinned = await git(cache, "rev-parse", "--quiet", "--verify", `refs/eval/${sha}`).catch(() => "");
-			if (pinned !== sha) await git(cache, "fetch", "--quiet", "--no-tags", repo, `${sha}:refs/eval/${sha}`);
+			if (pinned !== sha) await git(cache, "fetch", "--quiet", "--no-tags", repo, `${sha}:refs/eval/${sha}`)
+				// The full command could print credentials from a private URL.
+				.catch(error => { throw new Error(`Could not fetch ${sha} for ${id}. ${error.stderr ?? ""}`.trim()); });
 		}
 	}
 	return cache;
@@ -82,7 +89,7 @@ async function main() {
 	if (values.rescore) return report(cases, read(values.rescore).attempts);
 	const runs = count("runs"), jobs = count("jobs");
 	if (!values.model !== !values.thinking) throw new Error("Use --model and --thinking together.");
-	const saved = values.model ? undefined : read(join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "review.json"));
+	const saved = values.model ? undefined : read(join(agentDir, "review.json"));
 	const reviewer = { model: values.model ?? saved.model, thinking: values.thinking ?? saved.thinking } as Job["reviewer"];
 	if (!reviewer.model || !reviewer.thinking) throw new Error("Set a reviewer model and thinking level in /pi-review, or use --model and --thinking.");
 	const cache = await fetchCommits(cases);

@@ -21,6 +21,7 @@ export default function evaluation(pi: ExtensionAPI) {
 		async handler(path, ctx) {
 			const { item, cwd, branch, reviewer: forced, out }: Job = JSON.parse(readFileSync(path.trim(), "utf8"));
 			const attempt: Attempt = { case: item.id };
+			let run: Run | undefined;
 			try {
 				const { signal } = new AbortController();
 				const agentDir = getAgentDir();
@@ -37,14 +38,15 @@ export default function evaluation(pi: ExtensionAPI) {
 				}
 				const launch = await launchOptions(pi.events, parsePin(forced.model), cwd, signal, settings.providerExtensions, settings.contextPreset);
 				attempt.preset = launch.env.PI_CONTEXT_FINGERPRINT ?? "none";
-				let run: Run | undefined, toolCalls = 0;
+				let toolCalls = 0;
 				const { reviewer, model } = await createReviewer(pi.events, ctx, settings, cwd, () => {}, () => { toolCalls++; },
 					new Set(), new AdaptiveReviewer(agentDir, () => false), signal, forced);
 				// Labels cover the whole range, so later rounds must not narrow to the fix.
 				const { status, outcome, findings, limits, blocked, summary, sessionId } = await review(tree,
 					{ base: item.base, requirements: item.requirements }, { ...settings, thinking: forced.thinking, fullRounds: Infinity }, model, signal, reviewer, current => { run = current; });
-				Object.assign(attempt, { result: { status, outcome, findings, limits, blocked, summary, sessionId }, usd: run?.cost, durationMs: run?.durationMs, toolCalls });
+				Object.assign(attempt, { result: { status, outcome, findings, limits, blocked, summary, sessionId }, durationMs: run?.durationMs, toolCalls });
 			} catch (error) { attempt.error = String(error); }
+			attempt.usd = run?.cost; // A failed review can still have cost money.
 			writeFileSync(out, JSON.stringify(attempt));
 		},
 	});

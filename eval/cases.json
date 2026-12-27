@@ -370,7 +370,7 @@
           "low",
           "medium"
         ],
-        "match": "(empty|blank|unwritten|incomplete|zero.byte|pid-?less).{0,40}claim|claim.{0,80}(empty|before writing|without a pid|blank)",
+        "match": "(empty|blank|unwritten|incomplete|interrupted|zero.byte|pid-?less|half-?written).{0,40}claim|claim.{0,80}(empty|before writing|without a pid|blank|creation)",
         "why": "Ran it: with an empty claim, every write times out with EEXIST."
       },
       {
@@ -390,7 +390,7 @@
           "low",
           "medium"
         ],
-        "match": "interrupt|fragment|torn|unterminated|partial|crash.{0,60}(append|event|jsonl)|duplicate",
+        "match": "(interrupt|partial|crash|kill)\\w*.{0,60}(append|event|jsonl|write)|fragment|torn|unterminated|duplicate (event|entr)",
         "why": "Ran it: a cut-off last line is never repaired, so the next entry joins it."
       },
       {
