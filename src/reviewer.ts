@@ -123,7 +123,7 @@ export async function createReviewer(events: EventBus, ctx: Pick<ExtensionContex
 			recordSession(session.getSessionId(), message => SessionManager.open(file).appendCustomMessageEntry("pi-review", message, true));
 		}
 		const requireProvider = ctx.modelRegistry.getRegisteredProviderIds().includes(model.provider);
-		const setup = { base: run.base, head: run.head, model: { provider: model.provider, id: model.id }, thinking, requireProvider, dispositions: true };
+		const setup = { base: run.base, head: run.head, model: { provider: model.provider, id: model.id }, thinking, requireProvider, dispositions: true, checkpoint: true };
 		const { tools } = reviewTools(false);
 		const cli = join(getPackageDir(), "dist", "bundle", "cli.js");
 		// Pi loads extensions before reading stdin. Only the reviewer can request the brief.
@@ -159,7 +159,10 @@ export async function createReviewer(events: EventBus, ctx: Pick<ExtensionContex
 				}
 				case "pace": adaptive.observe(event); break;
 				case "call": onToolCall(); break;
-				case "finding": log(event.finding); break;
+				case "finding":
+					log(event.finding);
+					if (event.id !== undefined && !task.stopped) child.send({ id: event.id, output: "" });
+					break;
 				case "report": report = event.report; break;
 				case "failure": task.stop(new Error(event.error)); break;
 				case "bash": throw new Error("Bash unavailable.");

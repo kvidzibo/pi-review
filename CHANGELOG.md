@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Keep rejected findings pending when an unrelated issue is repeated. Wait for each finding to be saved before the next provider request.
+
+- Retry abbreviated short-window throttles such as `requests/min` or `requests/sec` without skipping the primary for the rest of the session.
+
 - Returning to a branch restores its review target and requirements while starting a fresh review cycle. Detached reviews reuse inputs only for the same commit.
 
 - Keep the quota-saving reviewer after a failed refresh until both windows recover from measured pressure. Delayed updates no longer overwrite newer shared quota readings.

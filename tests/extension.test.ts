@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import childProcess, { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import fs, { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
+import { Worker } from "node:worker_threads";
 import { createAgentSession, createCodemodeExtension, createEventBus, DefaultResourceLoader, FooterComponent, initTheme, type ExtensionContext, ModelRegistry, ModelRuntime, SessionManager, SettingsManager, Theme } from "@earendil-works/pi-coding-agent";
 import { backgroundAnsi, Container, getKeybindings, parseColor, stripTerminalSequences, visibleWidth, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { duration, reviewCard, type ReviewDisplay } from "../src/card.ts";
@@ -702,7 +705,7 @@ test("review isolates defaults, suppresses compaction and exits despite an expli
 });
 
 // Change only the worker's catalog, leaving the parent's resolved model intact.
-function editWorkerPrimary(cwd: string, edit: (primary: { apiKey?: string; models: { id: string }[] }) => void) {
+function editWorkerPrimary(cwd: string, edit: (primary: { baseUrl: string; apiKey?: string; models: { id: string }[] }) => void) {
 	const path = join(cwd, "models.json");
 	const models = JSON.parse(readFileSync(path, "utf8"));
 	edit(models.providers.one);
@@ -730,7 +733,7 @@ test("an already-running parent can use an updated worker without reloading", as
 	const preset = join(cwd, "legacy.ts");
 	writeFileSync(preset, `export default pi => {
 		${verifyPreset}
-		const { model, requireProvider, dispositions, ...setup } = JSON.parse(process.env.PI_REVIEW_WORKER);
+		const { model, requireProvider, dispositions, checkpoint, ...setup } = JSON.parse(process.env.PI_REVIEW_WORKER);
 		process.env.PI_REVIEW_WORKER = JSON.stringify({ ...setup, model: model.provider + "/" + model.id,
 			provider: requireProvider ? model.provider : undefined });
 	};`);
@@ -1167,6 +1170,23 @@ test("per-minute usage limits and quotas both retry the failed turn on the prima
 	}
 });
 
+test("abbreviated throttles retry the failed turn and leave the primary eligible after exhaustion", async t => {
+	const { answers, run, requests, diff, finish } = await fallbackReview(t);
+	for (const [first, second] of [["/min", " per min"], ["/sec", " per sec"]]) {
+		answers.push(diff, "429 quota exceeded: 60 requests" + first, "429 usage limit exceeded: 60 requests" + second, diff, finish);
+		const result = (await run()).details;
+		assert.equal(result.outcome, "clean", result.summary);
+		assert.equal(result.fallback?.reason, "provider retries exhausted");
+		assert.deepEqual(requests[1], requests[2]);
+		assert.deepEqual(requests.splice(0).map(r => r.provider), ["one", "one", "one", "two", "two"]);
+	}
+
+	answers.push("429 daily quota exceeded: 1000 requests/day", diff, finish, diff, finish);
+	assert.equal((await run()).details.fallback?.reason, "quota exhausted");
+	assert.equal((await run()).details.model, "two/team/backup");
+	assert.deepEqual(requests.map(r => r.provider), ["one", "two", "two", "two", "two"]);
+});
+
 test("short-window quota wording takes priority over billing text and does not mark a model exhausted", async t => {
 	const { answers, run, requests, diff, finish } = await fallbackReview(t);
 	const first = "429 You exceeded your current quota, check billing details. Quota exceeded for GenerateRequestsPerMinute";
@@ -1236,6 +1256,86 @@ test("/review stop covers Git discovery and a running worker without cancelling 
 	answers.push(diff, finish);
 	await command.handler("", ctx);
 	assert.deepEqual(history(dir).map(r => [r.round, r.status]), [[1, "completed"], [2, "cancelled"], [2, "completed"]]);
+});
+
+test("the provider cannot advance while a finding checkpoint is held or fails", async t => {
+	const { cwd, answers, run, requests, diff, finish } = await fallbackReview(t);
+	// The normal mock endpoint shares the parent's event loop and would not see
+	// a premature request during renameSync. Count arrivals in a separate thread.
+	const arrivals = new Int32Array(new SharedArrayBuffer(4));
+	const endpoint = new URL(JSON.parse(readFileSync(join(cwd, "models.json"), "utf8")).providers.one.baseUrl);
+	const proxy = new Worker(`
+		const { parentPort, workerData: { arrivals, origin } } = require("node:worker_threads");
+		const http = require("node:http");
+		const server = http.createServer((req, res) => {
+			Atomics.add(arrivals, 0, 1);
+			Atomics.notify(arrivals, 0);
+			req.pipe(http.request(origin + req.url, { method: req.method, headers: req.headers }, upstream => {
+				res.writeHead(upstream.statusCode, upstream.headers);
+				upstream.pipe(res);
+			}));
+		});
+		server.listen(0, "127.0.0.1", () => parentPort.postMessage(server.address().port));
+	`, { eval: true, workerData: { arrivals, origin: endpoint.origin } });
+	t.after(async () => { await proxy.terminate(); });
+	[endpoint.port] = await once(proxy, "message");
+	editWorkerPrimary(cwd, primary => { primary.baseUrl = endpoint.href; });
+	const dir = join(cwd, ".git/pi-review");
+	const rename = fs.renameSync;
+	let during: number | undefined, fail: boolean;
+	const mock = t.mock.method(fs, "renameSync", (from: string, to: string) => {
+		if (during === undefined && to === join(dir, "history.json") && JSON.parse(readFileSync(from, "utf8")).runs.at(-1).findings.length) {
+			Atomics.wait(arrivals, 0, 1, 300);
+			during = Atomics.load(arrivals, 0);
+			if (fail) throw new Error("Checkpoint failed");
+		}
+		rename(from, to);
+	});
+	syncBuiltinESMExports();
+	t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+	for (fail of [false, true]) {
+		during = undefined;
+		Atomics.store(arrivals, 0, 0);
+		answers.push([...diff, call("log_an_issue", { disposition: "blocking", severity: "high", title: "Guard", evidence: "Missing" })]);
+		if (!fail) answers.push(finish);
+		const result = (await run()).details;
+		assert.equal(during, 1);
+		assert.equal(result.status, fail ? "failed" : "completed", result.summary);
+		if (fail) assert.match(result.summary, /Checkpoint failed/);
+		else assert.match(JSON.stringify(requests[1].messages.at(-1)), /Logged blocking finding/);
+		assert.equal(requests.splice(0).length, fail ? 1 : 2);
+		assert.equal(Atomics.load(arrivals, 0), fail ? 1 : 2);
+		assert.equal(history(dir).at(-1)?.findings.length, 1);
+	}
+});
+
+test("cancellation and IPC disconnect end a worker waiting for its checkpoint", { timeout: 25_000 }, async t => {
+	const { answers, run, requests, diff } = await fallbackReview(t);
+	const { fork } = childProcess;
+	for (const cancel of [true, false]) {
+		const controller = new AbortController();
+		let waiting = false;
+		const mock = t.mock.method(childProcess, "fork", (...args: Parameters<typeof fork>) => {
+			const child = fork(...args);
+			child.send = () => {
+				waiting = true;
+				if (cancel) controller.abort();
+				else child.disconnect();
+				return true;
+			};
+			return child;
+		});
+		syncBuiltinESMExports();
+		answers.push([...diff, call("log_an_issue", { disposition: "blocking", severity: "high", title: "Guard", evidence: "Missing" })]);
+		const result = (await run(AbortSignal.any([controller.signal, t.signal])).finally(() => {
+			mock.mock.restore();
+			syncBuiltinESMExports();
+		})).details;
+		assert.equal(waiting, true);
+		assert.equal(result.status, cancel ? "cancelled" : "failed", result.summary);
+		assert.equal(result.findings.length, 1);
+		assert.equal(requests.splice(0).length, 1);
+	}
 });
 
 test("an unwritable initial report consumes no attempt and never starts a reviewer", async t => {
@@ -1917,6 +2017,22 @@ test("advisories survive worker logging, structured results, cards and summaries
 	assert.match(view(mixed), /Changes required.*R2-F2 +blocking +low.*R2-F1 +advisory +low.*1 blocking · 1 advisory/s);
 });
 
+test("a duplicate advisory cannot resolve a rejected blocker with its retry ID", async t => {
+	const { answers, run, requests, diff, finish } = await fallbackReview(t);
+	const advisory = { disposition: "advisory", severity: "low", title: "Cleanup", evidence: "Redundant" };
+	const blocker = { disposition: "blocking", severity: "critical", title: "Data loss", evidence: "Overwrite", line: 1 };
+	const corrected = { ...blocker, file: "code", evidence: "Overwrites existing data" };
+	const log = (args: object) => call("log_an_issue", args);
+	answers.push([...diff, log(advisory), log(blocker)], [log({ ...advisory, retryId: 1 })], finish,
+		[log({ ...corrected, retryId: 1 }), log({ ...corrected, retryId: 1 })], finish);
+	const result = (await run()).details;
+	assert.equal(result.status, "completed", result.summary);
+	assert.equal(result.outcome, "changes_required");
+	assert.equal(result.rereview, true);
+	assert.match(JSON.stringify(requests[3].messages.at(-1)), /pending retryId before finishing: 1/);
+	assert.deepEqual(result.findings, [{ ...advisory, id: "R1-F1" }, { ...corrected, id: "R1-F2" }]);
+});
+
 test("a missing-file correction without a retry ID counts once at the medium limit", async t => {
 	const { cwd, config, answers, run, requests, diff, finish } = await fallbackReview(t);
 	config({ mediumLimit: 1 });
@@ -1945,6 +2061,30 @@ test("corrections resolve only the matching rejection, even when an explicit ret
 	assert.equal(result.status, "completed", result.summary);
 	assert.match(JSON.stringify(requests[3].messages.at(-1)), /pending retryId before finishing: 1(?!,)/);
 	assert.deepEqual(result.findings.map(f => f.line), [3, 2, 1]);
+});
+
+test("a title correction logged without an ID can be confirmed after finish reports the pending retry", async t => {
+	const { answers, run, requests, diff, finish } = await fallbackReview(t);
+	const issue = { disposition: "blocking", severity: "medium", title: "Missing guard", evidence: "Unprotected write" };
+	const log = (args: object) => call("log_an_issue", { ...issue, ...args });
+	const unrelated = { title: "Other issue", evidence: "Different trigger" };
+	answers.push([...diff, log({ title: "x".repeat(181) })], [log(unrelated), log({})],
+		[log({ ...unrelated, retryId: 1 })], finish, [log({ retryId: 1 })], finish);
+	const result = (await run()).details;
+	assert.equal(result.status, "completed", result.summary);
+	assert.match(JSON.stringify(requests[4].messages.at(-1)), /pending retryId before finishing: 1/);
+	assert.deepEqual(result.findings, [{ ...issue, ...unrelated, id: "R1-F1" }, { ...issue, id: "R1-F2" }]);
+});
+
+test("explicit retries disambiguate identical missing-file rejections without logging twice", async t => {
+	const { answers, run, diff, finish } = await fallbackReview(t);
+	const issue = { disposition: "blocking", severity: "medium", title: "Guard", evidence: "Missing", line: 1 };
+	const log = (args: object) => call("log_an_issue", { ...issue, ...args });
+	answers.push([...diff, log({}), log({})], [log({ file: "code" })],
+		[1, 2, 1].map(retryId => log({ file: "code", retryId })), finish);
+	const result = (await run()).details;
+	assert.equal(result.status, "completed", result.summary);
+	assert.deepEqual(result.findings, [{ ...issue, file: "code", id: "R1-F1" }]);
 });
 
 test("review limits stop provider requests even before the parent receives the failure", async t => {
