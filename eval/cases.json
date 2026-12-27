@@ -174,7 +174,7 @@
       {
         "id": "pid-reuse",
         "verdict": "arguable",
-        "match": "pid.{0,10}(reuse|recycl)|reused? pid",
+        "match": "pid.{0,10}(reuse|recycl)|(reused?|recycled?) pid",
         "why": "running() checks only that the PID exists. True, but it needs a reused PID, such as a restarted container."
       },
       {
@@ -185,7 +185,7 @@
           "low",
           "medium"
         ],
-        "match": "claim|(crash|kill|interrupt)\\w*.{0,40}(recover|lock)",
+        "match": "\\bclaim|(crash|kill|interrupt)\\w*.{0,40}(recover|lock)",
         "why": "Ran it: with a dead lock and a leftover claim, every write times out with EEXIST."
       },
       {
@@ -359,7 +359,7 @@
       {
         "id": "pid-reuse",
         "verdict": "arguable",
-        "match": "pid.{0,10}(reuse|recycl)|reused? pid",
+        "match": "pid.{0,10}(reuse|recycl)|(reused?|recycled?) pid",
         "why": "running() checks only that the PID exists. True, but it needs a reused PID, such as a restarted container."
       },
       {
@@ -406,7 +406,7 @@
           "low",
           "medium"
         ],
-        "match": "partial wrapper|exclu\\w+.{0,60}(expose|leak|persist)|(expose|leak|persist)\\w*.{0,60}(exclu|project (file|text|instruction))",
+        "match": "partial wrapper|exclu\\w+.{0,60}(expose|leak|persist|logs?\\b)|(expose|leak|persist)\\w*.{0,60}(exclu|project (file|text|instruction))",
         "why": "Ran it: excluding a project file that quotes its closing tag logs the text after that tag."
       },
       {

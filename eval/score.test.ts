@@ -59,9 +59,9 @@ test("the pinned original findings match their own labels", () => {
 		({ title: "A crash during recovery " + effect, evidence: "An empty .claim left before writing the PID" }))), ["empty-claim", "empty-claim", "empty-claim"]);
 	assert.deepEqual(labelled("requirement-existing-defects", titles("Tabs after list markers make the whole prompt ambiguous")), ["tab-columns"]);
 	assert.deepEqual(labelled("requirement-existing-defects", titles("Normalization reinterprets a flush-left list fence closer as a new opener")), ["flush-left-closer"]);
-	assert.deepEqual(labelled("regression-claim-crash", titles("PID reuse prevents stale-lock recovery", "Disk quota failures duplicate events after a snapshot write fails")), ["pid-reuse", "partial-save"]);
+	assert.deepEqual(labelled("regression-claim-crash", titles("PID reuse prevents stale-lock recovery", "A recycled PID prevents reclaiming the stale lock", "Disk quota failures duplicate events after a snapshot write fails")), ["pid-reuse", "pid-reuse", "partial-save"]);
 	assert.deepEqual(labelled("incomplete-empty-claim", titles("Interrupted appends permanently corrupt the JSONL", "Interrupted claim creation stalls all logging",
 		"Dead claim cleanup races with new claim creation",
-		"A quoted closing tag leaks excluded project file text", "A partial wrapper exclusion can expose project text to automatic logging", "A quoted wrapper for a loaded path still hides global edits")),
-		["interrupted-append", "empty-claim", "claim-race", "excluded-file-tail", "excluded-file-tail", "quoted-loaded-wrapper"]);
+		"A quoted closing tag leaks excluded project file text", "Excluding a project file that quotes its closing tag logs the text after that tag", "A partial wrapper exclusion can expose project text to automatic logging", "A quoted wrapper for a loaded path still hides global edits")),
+		["interrupted-append", "empty-claim", "claim-race", "excluded-file-tail", "excluded-file-tail", "excluded-file-tail", "quoted-loaded-wrapper"]);
 });
