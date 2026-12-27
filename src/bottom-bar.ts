@@ -1,7 +1,8 @@
-import { DynamicBorder, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
+import { DynamicBorder, type ExtensionContext, type Theme, type ThemeColor } from "@earendil-works/pi-coding-agent";
 import { matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
-import { costLabel, duration, verdictColor, verdictLabel } from "./card.ts";
+import { costAmount, duration, verdictColor, verdictLabel } from "./card.ts";
 import { findingCount } from "./findings.ts";
+import type { IconName } from "./footer-icon.ts";
 import type { Progress, Result, Settings } from "./schema.ts";
 
 export type BarSettings = Pick<Settings, "bottomBar" | "statusIcon">;
@@ -10,54 +11,61 @@ type BarState = Pick<Progress, "count" | "advisoryCount"> & (Pick<Progress, "sta
 
 const defaults = { short: false, round: true, elapsed: true, findings: true, result: true, runs: true, total: true, cost: true };
 
-// Live progress already carries duration() text.
-function clock(time: string, padded: boolean) {
-	return time.replace(/^(?:(\d+)h )?(?:(\d+)m )?(\d+)s$/, (_, h, m, s) => {
-		if (h) return `${h}:${(m ?? "0").padStart(2, "0")}:${s.padStart(2, "0")}`;
-		return m || padded ? `${m ?? "0"}:${s.padStart(2, "0")}` : time;
-	});
+// Live progress already carries duration() text. Always show minutes so the
+// status keeps its width until ten minutes.
+function clock(time: string) {
+	return time.replace(/^(?:(\d+)h )?(?:(\d+)m )?(\d+)s$/, (_, h, m = "0", s) =>
+		(h ? `${h}:${m.padStart(2, "0")}` : m) + ":" + s.padStart(2, "0"));
 }
 
+// Lead with the round or result; keep supporting numbers muted.
 export function statusLine(theme: Theme, settings: BarSettings, r: BarState,
-	icon?: () => string | undefined) {
+	icon?: (name: IconName, fg: ThemeColor) => string | undefined) {
 	const bar = { ...defaults, ...settings.bottomBar };
-	const fg = r.status === "running" ? "accent" : r.status === "cancelled" ? "muted" : verdictColor(r);
-	const padded = bar.short && settings.statusIcon !== false && (r.status === "running"
-		? bar.elapsed && bar.round : bar.total && bar.runs);
-	// Minimum widths: longer values still fit, and Pi folds ordinary spaces in statuses.
-	const field = (value: string, width: number) => theme.fg(fg, padded ? value.padStart(width, "\u00a0") : value);
-	const timer = (value: string) => field(bar.short ? clock(value, padded) : value, 5);
-	const findings = () => {
-		const advisory = r.advisoryCount ?? 0;
-		const blocking = r.count - advisory;
-		if (!bar.short) return theme.fg(blocking ? "warning" : "muted", findingCount(r));
-		const parts = [];
-		if (blocking) parts.push((icon?.() ?? theme.fg("warning", "⚠ ")) + theme.fg("warning", String(blocking)));
-		if (advisory) parts.push(theme.fg("muted", `ℹ ${advisory}`));
-		return parts.join(" ");
-	};
+	const running = r.status === "running";
+	const fg = running ? "accent" : r.status === "cancelled" ? "muted" : verdictColor(r);
+	const state = running || !bar.result ? "review" : r.status !== "completed" ? r.status
+		: r.outcome === "changes_required" ? "changes" : r.outcome;
+	const drawn = settings.statusIcon === false ? undefined : icon?.(state, fg);
+	const advisory = r.advisoryCount ?? 0;
+	const blocking = r.count - advisory;
+	const muted = (value: string) => theme.fg("muted", value);
+	const time = (value: string) => muted(bar.short ? clock(value) : value);
+	const symbol = (name: IconName, text: string, color: ThemeColor, count: number) =>
+		(icon?.(name, color) ?? theme.fg(color, text + " ")) + theme.fg(color, String(count));
 	const fields: string[] = [];
-	if (r.status === "running") {
-		if (bar.elapsed) fields.push(timer(r.elapsed));
-		if (bar.round) fields.push(field(bar.short ? `R${r.round}` : `Round ${r.round}`, 3));
-		if (bar.findings && r.count > 0) fields.push(findings());
-	} else {
-		if (bar.total) fields.push(timer(duration(r.total)));
-		if (bar.runs) fields.push(field(bar.short ? `×${r.runs}` : `${r.runs} run${r.runs === 1 ? "" : "s"}`, 3));
-		if (bar.cost && r.cost !== undefined) fields.push(costLabel(theme, r.cost));
-		if (bar.result) {
-			if (r.status === "completed" && r.outcome === "changes_required") fields.push(findings());
-			else if (!bar.short || r.status === "cancelled" || r.outcome === "incomplete") {
-				fields.push(theme.style(verdictLabel(r, false), { fg, bold: true }));
-			}
-			if (r.outcome === "clean" && r.advisoryCount) fields.push(findings());
+	const findings = () => {
+		if (!bar.short) {
+			if (r.count) fields.push(theme.fg(blocking ? "warning" : "mdLink", findingCount(r)));
+			return;
 		}
+		// The drawn result bubble already contains the warning mark.
+		if (blocking) fields.push(drawn && state === "changes" ? theme.fg("warning", String(blocking)) : symbol("warning", "⚠", "warning", blocking));
+		if (advisory) fields.push(symbol("advisory", "ℹ", "mdLink", advisory));
+	};
+	if (r.status === "running") {
+		if (bar.round) fields.push(theme.fg(fg, bar.short ? `R${r.round}` : `Round ${r.round}`));
+		if (bar.findings) findings();
+		if (bar.elapsed) fields.push(time(r.elapsed));
+	} else {
+		if (bar.result) {
+			if (r.status === "completed" && r.outcome === "changes_required") findings();
+			else {
+				if (!bar.short || state === "cancelled" || state === "incomplete") {
+					fields.push(theme.style(verdictLabel(r, false), { fg, bold: true }));
+				} else if (!drawn) fields.push(theme.fg(fg, state === "clean" ? "✓" : "✗"));
+				if (r.outcome === "clean") findings();
+			}
+		}
+		if (bar.runs) fields.push(muted(bar.short ? `×${r.runs}` : `${r.runs} run${r.runs === 1 ? "" : "s"}`));
+		if (bar.total) fields.push(time(duration(r.total)));
+		if (bar.cost && r.cost !== undefined) fields.push(muted(costAmount(r.cost)));
 	}
-	// A short clean or failed result can be just the coloured mark.
-	if (!fields.length && (r.status === "running" || !bar.result)) return "";
+	// A short clean or failed result can be just the drawn bubble.
+	if (!fields.length && (running || !bar.result)) return "";
 	// Style the bubble's extra space so Pi's footer doesn't collapse it with the separator.
-	const mark = theme.fg(fg, settings.statusIcon === false ? "[review]" : "\uf4af ");
-	return fields.length ? mark + " " + fields.join(" ") : mark;
+	const mark = drawn ?? theme.fg(fg, settings.statusIcon === false ? "[review]" : "\uf4af ");
+	return [mark, ...fields].join(" ");
 }
 
 const switches = [
