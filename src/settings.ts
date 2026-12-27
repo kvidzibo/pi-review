@@ -11,7 +11,7 @@ import { atomic, history, plain, reportPath } from "./history.ts";
 import { contextRequest } from "./launch.ts";
 import { modelKey, modelName, parsePin, sameModel } from "./models.ts";
 import { settingsMenu, type MenuChoice, type MenuItem } from "./settings-menu.ts";
-import { defaults, settingsSchema, summaryModes, thinkingLevels, type Settings } from "./schema.ts";
+import { agentInterfaces, defaults, settingsSchema, summaryModes, thinkingLevels, type Settings } from "./schema.ts";
 
 export function parseSettings(raw: string): Settings {
 	const obj = JSON.parse(raw);
@@ -22,7 +22,7 @@ export function parseSettings(raw: string): Settings {
 	}
 	const settings = { ...defaults, ...current };
 	if (!Value.Check(settingsSchema, settings)) {
-		throw new Error("Invalid review.json. Expected optional model and fallbackModel (provider/id), contextPreset (preset name), providerExtensions (PROVIDER=PATH strings), thinking, fallbackThinking, fullRounds (1–100), mediumLimit (0–100), taskSummary (compact, detailed, issues, off), adaptive (enabled boolean, optional savingModel claude-bridge/id, integer points 0 ≤ returnAt < switchAt ≤ 100), statusIcon (boolean), bottomBar (short, round, elapsed, findings, result, runs, total, cost as booleans).");
+		throw new Error("Invalid review.json. Expected optional agentInterface (cli, tools), model and fallbackModel (provider/id), contextPreset (preset name), providerExtensions (PROVIDER=PATH strings), thinking, fallbackThinking, fullRounds (1–100), mediumLimit (0–100), taskSummary (compact, detailed, issues, off), adaptive (enabled boolean, optional savingModel claude-bridge/id, integer points 0 ≤ returnAt < switchAt ≤ 100), statusIcon (boolean), bottomBar (short, round, elapsed, findings, result, runs, total, cost as booleans).");
 	}
 	return settings;
 }
@@ -57,9 +57,11 @@ function modelLabel(ctx: ExtensionContext, model?: string) {
 	return model ? plain(model) : `session (${sessionModel(ctx.model)})`;
 }
 
+const interfaceLabels = { cli: "CLI", tools: "Direct tools" };
+const reloadHint = "Use /reload or start a new session to switch interfaces.";
 const summaryLabels = { compact: "Compact", detailed: "Detailed", issues: "Only when issues remain", off: "Off" };
 
-function menuItems(ctx: ExtensionContext, settings: Settings, preset?: string): MenuItem[] {
+function menuItems(ctx: ExtensionContext, settings: Settings, active: Settings["agentInterface"], preset?: string): MenuItem[] {
 	const { model, fallbackModel, thinking, fallbackThinking, fullRounds, mediumLimit } = settings;
 	const session = `session (${ctx.thinkingLevel ?? "off"})`;
 	const backup = fallbackThinking === "session" ? session : fallbackThinking ?? `reviewer (${thinking ?? ctx.thinkingLevel ?? "off"})`;
@@ -88,6 +90,10 @@ function menuItems(ctx: ExtensionContext, settings: Settings, preset?: string): 
 			note: "When Pi finishes", help: "Show a terminal recap when Pi finishes. Issues include advisories, limits and failed reviews." },
 		{ group: results, id: "bottomBar", label: "Bottom bar", value: bottomBarLabel(settings), aliases: "fields format footer status cost",
 			note: "Review status in the footer", help: "Choose the fields and format shown during and after a review." },
+		{ group: config, id: "agentInterface", label: "Agent interface", value: interfaceLabels[settings.agentInterface],
+			aliases: "cli direct tools", note: "How Pi calls review", help: settings.agentInterface === active
+				? "Choose how the agent requests reviews. Manual /review is unchanged."
+				: `Active: ${interfaceLabels[active]}. ${reloadHint}` },
 		{ group: config, id: "json", label: "Edit raw JSON", value: "review.json", aliases: "file",
 			note: "Open in Pi’s editor", help: "Open the global review.json file in Pi’s editor." },
 		{ group: config, id: "reset", label: "Restore defaults", value: "Confirm…", aliases: "reset",
@@ -239,18 +245,23 @@ async function change(ctx: ExtensionContext, key: string, settings: Settings, ra
 		await showSummary(ctx);
 		return;
 	}
-	if (key === "taskSummary") {
-		const options = summaryModes.map(mode => (mode === settings.taskSummary ? "✓ " : "  ") + summaryLabels[mode]);
-		const choice = await ctx.ui.select("Review summary after Pi finishes", options);
-		const taskSummary = choice && summaryModes[options.indexOf(choice)];
-		return taskSummary && taskSummary !== settings.taskSummary ? { ...settings, taskSummary } : undefined;
+	if (key === "agentInterface" || key === "taskSummary") {
+		const select = async <T extends string>(title: string, modes: readonly T[], labels: Record<T, string>) => {
+			const options = modes.map(mode => (mode === settings[key] ? "✓ " : "  ") + labels[mode]);
+			const choice = await ctx.ui.select(title, options);
+			return choice && modes[options.indexOf(choice)];
+		};
+		const value = key === "agentInterface"
+			? await select(`Agent interface · ${reloadHint}`, agentInterfaces, interfaceLabels)
+			: await select("Review summary after Pi finishes", summaryModes, summaryLabels);
+		return value && value !== settings[key] ? { ...settings, [key]: value } : undefined;
 	}
 	if (key === "json") {
 		const edited = await ctx.ui.editor("Review settings · review.json", raw);
 		return edited === undefined ? undefined : parseSettings(edited);
 	}
 	if (key === "reset") {
-		const summary = `Reset the Pi Context preset to Default and clear provider extension mappings. Use session settings, turn off adaptive switching and the fallback model, and use ${defaults.fullRounds} full rounds, a limit of ${defaults.mediumLimit} blocking medium findings, compact task summaries and all bottom bar fields in full format.`;
+		const summary = `Use the CLI agent interface, reset the Pi Context preset to Default and clear provider extension mappings. Use session settings, turn off adaptive switching and the fallback model, and use ${defaults.fullRounds} full rounds, a limit of ${defaults.mediumLimit} blocking medium findings, compact task summaries and all bottom bar fields in full format.`;
 		const choice = await ctx.ui.select(`Restore review defaults for all projects?\n${summary}`, ["Keep current settings", "Restore defaults"]);
 		return choice === "Restore defaults" ? defaults : undefined;
 	}
@@ -265,7 +276,8 @@ async function change(ctx: ExtensionContext, key: string, settings: Settings, ra
 	}
 }
 
-export async function openSettings(ctx: ExtensionContext, path: string, onSave?: (settings: Settings) => void, events?: EventBus) {
+export async function openSettings(ctx: ExtensionContext, path: string, onSave?: (settings: Settings) => void, events?: EventBus,
+	active = defaults.agentInterface) {
 	const report = (error: unknown) => ctx.ui.notify(plain(error instanceof Error ? error.message : String(error)), "error");
 	let names: string[] | undefined;
 	try {
@@ -283,7 +295,7 @@ export async function openSettings(ctx: ExtensionContext, path: string, onSave?:
 				catch (error) { report(error); names = []; }
 			}
 			const current = menuSettings?.contextPreset ?? "Default";
-			previous = menuSettings ? await settingsMenu(ctx, menuItems(ctx, menuSettings, names?.length ? current : undefined), previous, saved) : { id: "json", query: "" };
+			previous = menuSettings ? await settingsMenu(ctx, menuItems(ctx, menuSettings, active, names?.length ? current : undefined), previous, saved) : { id: "json", query: "" };
 			if (!previous) return;
 			const key = previous.id;
 			saved = undefined;
@@ -291,6 +303,7 @@ export async function openSettings(ctx: ExtensionContext, path: string, onSave?:
 			const save = (next: Settings) => {
 				snapshot = saveSettings(path, snapshot, next);
 				onSave?.(next);
+				if (next.agentInterface !== active && next.agentInterface !== settings?.agentInterface) ctx.ui.notify(reloadHint);
 			};
 			if (key === "context" && settings && names) {
 				const options = names.map(value => ({ value, label: plain(value) }));

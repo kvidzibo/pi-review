@@ -25,8 +25,7 @@ delete process.env.PI_DELEGATE_CHILD;
 delete process.env.PI_REVIEW_WRAPPER_ACTIVE;
 
 test("manifest loads in an isolated Pi instance", async t => {
-	const agentDir = mkdtempSync(join(tmpdir(), "pi-review-load-"));
-	t.after(() => rmSync(agentDir, { recursive: true, force: true }));
+	const agentDir = isolatedAgentDir(t);
 	const root = fileURLToPath(new URL("../", import.meta.url));
 	const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 	const loader = new DefaultResourceLoader({
@@ -42,9 +41,9 @@ test("manifest loads in an isolated Pi instance", async t => {
 	assert.deepEqual([...extensions[0].tools.keys()], []);
 });
 
-for (const mode of ["on", "only"] as const) test(`codemode ${mode}: review is unavailable to both the model and scripts`, async t => {
-	const cwd = mkdtempSync(join(tmpdir(), "pi-review-codemode-"));
-	t.after(() => rmSync(cwd, { recursive: true, force: true }));
+for (const mode of ["on", "only"] as const) for (const agentInterface of ["cli", "tools"]) test(`codemode ${mode}: ${agentInterface} never exposes review to scripts`, async t => {
+	const cwd = isolatedAgentDir(t);
+	writeFileSync(join(cwd, "review.json"), JSON.stringify({ agentInterface }));
 	const settingsManager = SettingsManager.inMemory({ packages: [] });
 	const resourceLoader = new DefaultResourceLoader({
 		cwd, agentDir: cwd, settingsManager, noExtensions: true,
@@ -66,8 +65,34 @@ for (const mode of ["on", "only"] as const) test(`codemode ${mode}: review is un
 	assert.ok(message.role === "system");
 	const declared = new Set(message.toolsAdded?.map(tool => tool.name));
 	assert.ok(declared.has("codemode"));
-	assert.ok(!declared.has("review"));
+	assert.equal(declared.has("review"), agentInterface === "tools");
 	assert.equal(declared.has("read"), mode === "on");
+});
+
+test("native review keeps compact, strict parameters and rejects invalid input before Git", async t => {
+	const cwd = isolatedAgentDir(t);
+	writeFileSync(join(cwd, "review.json"), '{"agentInterface":"tools"}');
+	let tool: any;
+	extension({ registerTool(value: any) { tool = value; }, on() {}, registerCommand() {}, registerEntryRenderer() {} } as any);
+	const { name, description, parameters, promptSnippet, promptGuidelines } = tool;
+	assert.equal(name, "review");
+	assert.equal(tool.executionMode, "sequential");
+	assert.equal(tool.exposure, "model-only");
+	assert.equal(tool.reachesTools, undefined);
+	assert.equal(tool.outputSchema, resultSchema);
+	const declaration = JSON.stringify({ name, description, parameters });
+	assert.ok(declaration.length + promptSnippet.length + promptGuidelines.join(" ").length < 900);
+	assert.doesNotMatch(declaration, /pattern|maxLength/);
+	assert.match(promptGuidelines.join(" "), /review\.reviewer only if the user directly requests both/);
+	const reviewer = { model: "local/team/id", thinking: "high" };
+	assert.ok(Value.Check(parameters, { cwd: ".", base: "main", requirements: "check", reviewer }));
+	for (const args of [{ reviewer: { model: reviewer.model } }, { reviewer: { thinking: "high" } },
+		{ reviewer: { ...reviewer, thinking: "auto" } }, { reviewer: { ...reviewer, fallback: true } },
+		{ validation: [] }, { tools: ["bash"] }]) assert.ok(!Value.Check(parameters, args));
+	await assert.rejects(tool.execute("id", { requirements: "x".repeat(16001) }), /requirements.*16000/);
+	await assert.rejects(tool.execute("id", { reviewer: { ...reviewer, model: "bare" } }), /reviewer\/model/);
+	await assert.rejects(tool.execute("id", { cwd: " " }), /cwd/);
+	await assert.rejects(tool.execute("id", { base: "" }), /base/);
 });
 
 test("/pi-review and /review settings retain the raw editor in RPC mode", async t => {
@@ -91,7 +116,7 @@ test("/pi-review and /review settings retain the raw editor in RPC mode", async 
 	} };
 	await commands["pi-review"].handler("", ctx);
 	await commands.review.handler("settings", ctx);
-	assert.deepEqual(JSON.parse(edits[0]), { fullRounds: 9, mediumLimit: 2, taskSummary: "compact" });
+	assert.deepEqual(JSON.parse(edits[0]), { agentInterface: "cli", fullRounds: 9, mediumLimit: 2, taskSummary: "compact" });
 	assert.equal(JSON.parse(edits[1]).thinking, "low");
 	assert.equal(readFileSync(join(agentDir, "review.json"), "utf8"), edits[1]);
 	assert.deepEqual(notices, [`Saved ${join(agentDir, "review.json")}`]);
@@ -556,7 +581,7 @@ function onLaunch(events: ReturnType<typeof createEventBus>, plan: (request: Lau
 
 const verifyPreset = `pi.events.on("pi-context:active-v1", ({ reply }) => reply(process.env.PI_CONTEXT_FINGERPRINT));`;
 
-for (const only of [false, true]) test(`Pi sends only the session command and runs it via ${only ? "Codemode" : "built-in Bash"}`, async t => {
+async function parentSession(t: TestContext, only = false) {
 	const { cwd } = featureRepo(t);
 	const { model, requests, answers } = await mockProvider(t, cwd);
 	const settingsManager = SettingsManager.inMemory({ packages: [] });
@@ -580,10 +605,14 @@ for (const only of [false, true]) test(`Pi sends only the session command and ru
 		const replies: string[] = [];
 		eventBus.emit("system-prompt:preview-v1", { selectedTools: session.getActiveToolNames(),
 			reply: ({ promptGuidelines }: { promptGuidelines: string[] }) => replies.push(...promptGuidelines) });
-		assert.equal(replies.length, 1);
-		return replies[0];
+		return replies;
 	};
-	const startup = preview();
+	return { cwd, answers, requests, session, sessionManager, eventBus, preview };
+}
+
+for (const only of [false, true]) test(`Pi sends only the session command and runs it via ${only ? "Codemode" : "built-in Bash"}`, async t => {
+	const { answers, requests, session, sessionManager, preview } = await parentSession(t, only);
+	const [startup] = preview();
 	assert.match(startup, /<session-dir>\/cli/);
 	let command = "";
 	answers.push(() => {
@@ -608,9 +637,66 @@ for (const only of [false, true]) test(`Pi sends only the session command and ru
 	const renderer = session.extensionRunner.getEntryRenderer("pi-review")!;
 	const card = renderer(entry, { expanded: true, keyText: () => "" } as any, theme);
 	assert.match(card!.render(96).map(stripTerminalSequences).join("\n"), /fake\/test · thinking: high/);
-	assert.ok(prompt.includes(preview()));
+	assert.ok(prompt.includes(preview()[0]));
 	await session.reload();
-	assert.equal(preview(), startup);
+	assert.deepEqual(preview(), [startup]);
+});
+
+test("reload switches the parent request and Pi Context preview together, without stale instructions or schemas", async t => {
+	const { cwd, answers, requests, session, sessionManager, eventBus, preview } = await parentSession(t);
+	const sources = () => {
+		const replies: unknown[] = [];
+		eventBus.emit("context:sources-v1", { reply: (value: unknown) => replies.push(value) });
+		return replies;
+	};
+	const config = (agentInterface: string) => writeFileSync(join(cwd, "review.json"), JSON.stringify({ agentInterface }));
+	answers.push([]);
+	await session.prompt("First turn");
+	const [live] = preview();
+	assert.ok(String(requests[0].messages[0].content).includes(live));
+	config("tools");
+	assert.deepEqual(preview(), [live]);
+	assert.ok(!session.getAllTools().some(t => t.name === "review"));
+	await session.reload();
+	assert.deepEqual(preview(), []);
+	assert.deepEqual(sources(), []);
+	const tool = session.getAllTools().find(t => t.name === "review")!;
+	assert.ok(session.getActiveToolNames().includes(tool.name));
+	assert.ok(tool.promptGuidelines?.every(line => session.systemPrompt.includes(line)));
+	assert.doesNotMatch(session.systemPrompt, /cli\.mjs|pi_review/);
+
+	answers.push([call("review", { base: "main", requirements: "Check this change", reviewer: { model: "fake/test", thinking: "low" } })],
+		reviewDiff, finishReview(), []);
+	await session.prompt("Direct review");
+	const [, parent, worker, , followup] = requests;
+	const prompt = String(parent.messages[0].content);
+	assert.match(prompt, /Independent static Git review/);
+	assert.doesNotMatch(prompt, /cli\.mjs|pi_review/);
+	assert.equal(parent.tools.filter(t => t.function.name === "review").length, 1);
+	assert.deepEqual(worker.tools.map(t => t.function.name).sort(), ["codemode", "find", "finish_review", "git", "grep", "log_an_issue", "ls", "read_file"]);
+	assert.equal(worker.reasoning_effort, "low");
+	assert.match(JSON.stringify(worker.messages), /Check this change/);
+	const { guidance, ...result } = JSON.parse(String(followup.messages.find(m => m.role === "tool")?.content));
+	assert.match(guidance, /don't re-review/);
+	assert.equal(result.outcome, "clean");
+	assert.ok(Value.Check(resultSchema, result));
+	const entry = sessionManager.getBranch().find(e => e.type === "custom" && e.customType === "pi-review");
+	assert.ok(entry?.type === "custom");
+	assert.equal(session.extensionRunner.getEntryRenderer("pi-review")!(entry, {} as any, theme), undefined);
+
+	config("cli");
+	await session.reload();
+	assert.equal(sources().length, 1);
+	assert.match(preview()[0], /<session-dir>\/cli/);
+	assert.ok(!session.getAllTools().some(t => t.name === "review"));
+	answers.push([]);
+	await session.prompt("Back to CLI");
+	const last = requests.at(-1)!;
+	assert.ok(!last.tools.some(t => t.function.name === "review"));
+	const restored = String(last.messages[0].content);
+	assert.ok(restored.includes(preview()[0]));
+	assert.ok(!restored.includes(live));
+	assert.doesNotMatch(restored, /review\.reviewer|Independent static Git review/);
 });
 
 async function fallbackReview(t: TestContext, backupReasoning = false) {
@@ -1220,6 +1306,50 @@ test("disabled retries switch without a wait and credit errors switch once", asy
 	assert.equal(r.outcome, "clean", r.summary);
 	assert.equal(r.fallback?.reason, "quota exhausted");
 	assert.deepEqual(requests.map(r => r.provider), ["one", "two", "two", "one", "two", "two"]);
+});
+
+test("native review streams cards, cancels the worker, records one result and shares the recap", async t => {
+	const { cwd } = featureRepo(t);
+	writeFileSync(join(cwd, "review.json"), '{"agentInterface":"tools"}');
+	const { answers, model, modelRegistry } = await mockProvider(t, cwd);
+	const notices: string[] = [], entries: unknown[] = [], updates: unknown[] = [];
+	const handlers: Record<string, Function> = {};
+	let tool: any;
+	extension({ registerTool(value: any) { tool = value; }, registerCommand() {}, registerEntryRenderer() {},
+		on(name: string, fn: Function) { handlers[name] = fn; }, events: createEventBus(),
+		appendUsage() {}, appendEntry(_name: string, entry: unknown) { entries.push(entry); } } as any);
+	const ctx = { cwd, mode: "tui", model: model(), modelRegistry, sessionManager: SessionManager.inMemory(cwd),
+		ui: { theme, notify(message: string) { notices.push(stripTerminalSequences(message)); }, setStatus() {}, setWidget() {} } };
+	const controller = new AbortController();
+	answers.push(reviewDiff, () => { controller.abort(); return finishReview(); });
+	const result = await tool.execute("id", {}, controller.signal, (value: unknown) => updates.push(value), ctx);
+	assert.ok(result.isError);
+	assert.ok(Value.Check(tool.outputSchema, result.structuredContent));
+	assert.equal(result.structuredContent.status, "cancelled");
+	assert.match(JSON.parse(result.content[0].text).guidance, /Re-review after fixes/);
+	assert.equal(history(join(cwd, ".git", "pi-review"))[0].status, "cancelled");
+	assert.equal(entries.length, 1);
+	const render = (value: unknown, isPartial: boolean) => tool.renderResult(value, { expanded: false, isPartial }, theme,
+		{ state: {}, keyText: () => "", outputPad: 1 }).render(96).map(stripTerminalSequences).join("\n");
+	assert.match(render(updates.at(-1), true), /Round 1/);
+	assert.match(render(result, false), /Cancelled/);
+	handlers.agent_settled({}, ctx);
+	assert.match(notices[0], /Cancelled/);
+
+	// The model gets a bounded reply even though structured output and the card keep all findings.
+	const issues = Array.from({ length: 3 }, (_, i) => call("log_an_issue", {
+		disposition: "blocking", severity: "high", title: `Issue ${i}`, evidence: "界".repeat(4000),
+	}));
+	answers.push(reviewDiff, issues, finishReview());
+	const retry = await tool.execute("retry", {}, undefined, undefined, ctx);
+	assert.equal(retry.isError, false);
+	assert.equal(retry.details.round, 2);
+	assert.equal(retry.structuredContent.round, 1);
+	const { fullResult, guidance } = JSON.parse(retry.content[0].text);
+	assert.match(guidance, /Read fullResult.*Re-review after fixes/);
+	assert.deepEqual(JSON.parse(readFileSync(fullResult, "utf8")).findings, retry.structuredContent.findings);
+	handlers.session_shutdown();
+	assert.ok(!fs.existsSync(fullResult));
 });
 
 test("/review stop covers Git discovery and a running worker without cancelling the next review", async t => {

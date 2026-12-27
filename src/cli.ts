@@ -1,15 +1,14 @@
 import { once } from "node:events";
-import { mkdtempSync, rmdirSync, unlinkSync } from "node:fs";
+import { mkdtempSync, rmdirSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Value } from "typebox/value";
 import { reviewCard } from "./card.ts";
-import { findingStats } from "./findings.ts";
-import { atomic, plain } from "./history.ts";
-import { input, thinkingLevels, type Input, type Progress, type Result } from "./schema.ts";
+import { plain } from "./history.ts";
+import { reviewReplies } from "./reply.ts";
+import { thinkingLevels, validateInput, type Input, type Progress, type Result } from "./schema.ts";
 
 const help = `Review committed changes. Run the session command without options for defaults.
   --cwd PATH           Worktree (default: current directory)
@@ -28,31 +27,11 @@ export function parseReviewArgs(args: string[]): Input {
 	if (tokens.length !== Object.keys(values).length) throw new Error("Specify each option once.");
 	const { model, thinking, ...options } = values;
 	const parsed = model === undefined && thinking === undefined ? options : { ...options, reviewer: { model, thinking } };
-	if (Value.Check(input, parsed)) return parsed;
-	const [error] = Value.Errors(input, parsed);
-	throw new Error(`${error.instancePath} ${error.message}`);
+	return validateInput(parsed);
 }
 
 type Run = (ctx: ExtensionContext, args: Input, signal: AbortSignal,
 	update: (line: string, progress?: Progress) => void) => Promise<{ result: Result }>;
-
-function guidance(result: Result) {
-	return "Fix blocking findings even if low. Advisories are optional. " + (result.rereview
-		? "Re-review after fixes or unblocking. Never retry while blocked."
-		: "Verify locally; don't re-review. If checks pass and nothing is blocked, proceed with authorized delivery.");
-}
-
-// Leave room below both Bash's 50 KiB tail and Codemode's default output budget.
-// Never send a partial findings array that could be mistaken for a complete review.
-function reply(result: Result, file: string, saved: Set<string>) {
-	const full = { ...result, guidance: guidance(result) };
-	if (Buffer.byteLength(JSON.stringify(full)) <= 32 * 1024) return full;
-	atomic(file, JSON.stringify(full, null, 2) + "\n");
-	saved.add(file);
-	const { status, outcome, rereview, blocked, base, head } = result;
-	return { status, outcome, rereview, blocked, base, head, ...findingStats(result.findings), limitCount: result.limits.length,
-		fullResult: file, guidance: "Read fullResult in full before acting. " + full.guidance };
-}
 
 async function listen(handle: (line: string, signal: AbortSignal) => Promise<unknown>, lifetime: AbortSignal) {
 	const directory = mkdtempSync("/tmp/pi-review-");
@@ -99,7 +78,7 @@ export function registerCli(pi: ExtensionAPI, run: Run) {
 	const client = fileURLToPath(new URL("./cli.mjs", import.meta.url));
 	if (process.platform === "win32" || /[\x00-\x1f\x7f]/.test(client)) return;
 	const lifetime = new AbortController();
-	const saved = new Set<string>();
+	const reply = reviewReplies(lifetime.signal);
 	let path: string | undefined, sequence = 0;
 	const hasBash = (tools: readonly string[]) => tools.includes("bash") &&
 		pi.getAllTools().some(t => t.name === "bash" && t.sourceInfo.source === "builtin");
@@ -124,12 +103,7 @@ export function registerCli(pi: ExtensionAPI, run: Run) {
 		const rule = currentRule();
 		reply(customPrompt ? { path: entry, section: "pi_review", content: rule } : { path: entry, promptGuidelines: [rule] });
 	});
-	pi.on("session_shutdown", () => {
-		for (const file of saved) {
-			try { unlinkSync(file); } catch { /* Already removed or inaccessible. */ }
-		}
-		lifetime.abort();
-	});
+	pi.on("session_shutdown", () => lifetime.abort());
 	pi.on("before_agent_start", async ({ systemPromptOptions: options }, ctx) => {
 		if (!hasBash(options.selectedTools)) return;
 		// Pi context getters track the current turn, model and thinking level across calls.
@@ -152,8 +126,7 @@ export function registerCli(pi: ExtensionAPI, run: Run) {
 					else if (tui) ctx.ui.setWidget(key, [line]);
 					else if (ctx.hasUI) ctx.ui.setStatus(key, line);
 				});
-				lifetime.signal.throwIfAborted();
-				return { result: reply(result, `${path}.${key}.json`, saved) };
+				return { result: reply(result, `${path}.${key}.json`) };
 			} finally {
 				if (!lifetime.signal.aborted) {
 					if (tui) ctx.ui.setWidget(key, undefined);

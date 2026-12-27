@@ -91,9 +91,34 @@ test("/pi-review groups settings in navigation order at regular and wide widths"
 		assert.match(menu, /Review settings.*Models & thinking.*→ Reviewer model.*Adaptive model.*Fallback model/s);
 		assert.match(menu, /Fallback model.*Review policy.*Full review rounds.*Medium finding limit/s);
 		assert.match(menu, /Medium finding limit.*Results & display.*Review summary.*After-task recap.*Bottom bar/s);
-		assert.match(menu, /Bottom bar.*Configuration.*Edit raw JSON.*Restore defaults/s);
+		assert.match(menu, /Bottom bar.*Configuration.*Agent interface\s+CLI.*Edit raw JSON.*Restore defaults/s);
 		assert.doesNotMatch(menu, /Pi Context|model & thinking/);
 	}
+});
+
+test("Agent interface saves immediately, indicates a pending switch and respects cancel and reset", async t => {
+	const { path, run, read, ui, saved, screens } = setup(t);
+	assert.equal(read().agentInterface, "cli");
+	assert.equal(parseSettings('{"fullRounds":5}').agentInterface, "cli");
+	assert.throws(() => parseSettings('{"agentInterface":"tool"}'), /agentInterface/);
+	const notices: string[] = [];
+	ui.notify = message => notices.push(message);
+	const open = [..."interface", enter];
+	ui.select = async () => undefined;
+	await run(open, [esc]);
+	assert.ok(!existsSync(path));
+
+	const choices: string[][] = [];
+	ui.select = async (_title, options) => { choices.push(options); return options[1]; };
+	await run(open, [enter], [esc]);
+	assert.deepEqual(choices, [["✓ CLI", "  Direct tools"], ["  CLI", "✓ Direct tools"]]);
+	assert.deepEqual(saved, [{ ...defaults, agentInterface: "tools" }]);
+	assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), saved[0]);
+	assert.match(screens.at(-1)!, /Agent interface\s+Direct tools.*Active: CLI.*\/reload.*new session/s);
+	assert.match(notices[0], /\/reload.*new session/);
+	await run([..."reset", enter], [esc]);
+	assert.deepEqual(read(), defaults);
+	assert.equal(notices.length, 1);
 });
 
 test("long model values keep thinking on a continuation line at 75 columns", async t => {
@@ -113,7 +138,7 @@ test("long model values keep thinking on a continuation line at 75 columns", asy
 test("short menus keep the selected configuration row visible", async t => {
 	const { run, terminal, screens } = setup(t);
 	terminal.rows = 18;
-	await run([...Array(9).fill(down), esc]);
+	await run([...Array(10).fill(down), esc]);
 	assert.match(screens.at(-1)!, /→ Restore defaults/);
 	for (const screen of screens) assert.ok(screen.split("\n").length <= terminal.rows);
 });

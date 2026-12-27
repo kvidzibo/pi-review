@@ -18,7 +18,7 @@
 
 - Preview the review CLI instruction in Pi Context Startup without opening the session socket.
 
-- **Breaking:** Replace the model-facing `review` tool with a session CLI. Pi now gets one runnable command; `--help` explains flags and JSON results carry next steps. The reviewer uses pinned reads, not live Bash. Use `/reload` to switch existing sessions. Manual commands are unchanged.
+- **Breaking default:** Pi now gets a session CLI instead of the model-facing `review` tool. Choose **Direct tools** in **/pi-review → Agent interface** to use the native tool. Changes save immediately and apply after `/reload` or in a new session. Both interfaces use pinned reviewer reads, not live Bash. Manual commands are unchanged.
 
 - Show the re-review decision in review summaries. When no re-review is requested, direct the agent to fix blockers, verify locally and proceed with authorized delivery if checks pass and nothing is blocked.
 
