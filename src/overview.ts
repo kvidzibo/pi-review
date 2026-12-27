@@ -1,6 +1,6 @@
 import type { ExtensionUIContext, Theme } from "@earendil-works/pi-coding-agent";
 import { Container, isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { diffLabel, duration, findingRows, paceLine, type ReviewDisplay, toolCallCount, verdict } from "./card.ts";
+import { costLabel, diffLabel, duration, findingRows, paceLine, type ReviewDisplay, toolCallCount, verdict } from "./card.ts";
 import { findingCount } from "./findings.ts";
 import { plain } from "./history.ts";
 import type { Progress } from "./schema.ts";
@@ -15,38 +15,44 @@ export interface Entry {
 
 function row(entry: Entry, theme: Theme) {
 	const { result: r, attempt } = entry;
+	const cost = r.cost === undefined ? "" : costLabel(theme, r.cost);
 	if (r.status === "running") {
-		return { entry, id: "R" + r.round, status: theme.style("● Running", { fg: "accent", bold: true }), time: plain(r.elapsed) };
+		return { entry, cost, id: "R" + r.round, status: theme.style("● Running", { fg: "accent", bold: true }), time: plain(r.elapsed) };
 	}
 	// Older sessions saved a task-local round. Only a finding can recover its worktree ID.
 	const id = attempt ? "R" + attempt : r.findings[0]?.id.match(/^R\d+(?=-F\d+$)/)?.[0] ?? "—";
-	return { entry, id, status: verdict(r, theme), time: duration(entry.durationMs ?? 0) };
+	return { entry, cost, id, status: verdict(r, theme), time: duration(entry.durationMs ?? 0) };
 }
 
 type Row = ReturnType<typeof row>;
 
 function layout(entries: readonly Entry[], live: Row[], theme: Theme, width: number) {
 	const finished = [...entries].reverse().map(entry => row(entry, theme));
-	let idWidth = 0, statusWidth = 0, timeWidth = 0;
-	for (const { id, status, time } of [...live, ...finished]) {
+	let idWidth = 0, statusWidth = 0, timeWidth = 0, costWidth = 0;
+	for (const { id, status, time, cost } of [...live, ...finished]) {
 		idWidth = Math.max(idWidth, id.length);
 		statusWidth = Math.max(statusWidth, visibleWidth(status));
 		timeWidth = Math.max(timeWidth, time.length);
+		costWidth = Math.max(costWidth, visibleWidth(cost));
 	}
-	const fits = ({ id, status, time }: Row) =>
-		id.length <= idWidth && visibleWidth(status) <= statusWidth && time.length <= timeWidth;
+	const fits = ({ id, status, time, cost }: Row) =>
+		id.length <= idWidth && visibleWidth(status) <= statusWidth && time.length <= timeWidth && visibleWidth(cost) <= costWidth;
 	const muted = (text: string) => theme.fg("muted", text);
 	const divider = theme.fg("dim", "─".repeat(width));
 	const dot = muted("  ·  ");
 	function render(rows: Row[]) {
 		const lines: string[] = [];
 		const wrap = (text: string) => lines.push(...wrapTextWithAnsi(text, width));
-		for (const { entry: { cwd, result: r, diffSize }, id, status, time } of rows) {
+		for (const { entry: { cwd, result: r, diffSize }, id, status, time, cost } of rows) {
 			if (lines.length) lines.push(divider);
 			const title = muted(id.padEnd(idWidth)) + "  " + status;
 			const count = r.status === "running" ? r.count : r.findings.length;
 			const findings = findingCount(r.status === "running" ? r : r.findings);
 			const stats = [count ? findings : muted(findings)];
+			if (costWidth) {
+				const value = cost || muted("—");
+				stats.unshift(" ".repeat(costWidth - visibleWidth(value)) + value);
+			}
 			if (r.status === "running") stats.push(muted(toolCallCount(r.toolCalls)));
 			const line = title + " ".repeat(statusWidth - visibleWidth(status)) + dot + muted(time.padStart(timeWidth)) + dot + stats.join(dot);
 			if (visibleWidth(line) <= width) lines.push(line);

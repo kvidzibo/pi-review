@@ -29,6 +29,11 @@ export function toolCallCount(n: number) {
 	return `${n} tool call${n === 1 ? "" : "s"}`;
 }
 
+export function costLabel(theme: Theme, cost: number) {
+	const amount = cost > 0 && cost < 0.01 ? "<$0.01" : `$${cost.toFixed(2)}`;
+	return theme.style(amount, { fg: "mdLink", bold: true });
+}
+
 export function duration(ms: number, live = false) {
 	if (!live && ms < 1000) return `${Math.round(ms)}ms`;
 	const seconds = Math.floor(ms / 1000);
@@ -154,8 +159,9 @@ export function reviewCard(r: ReviewDisplay, theme: Theme, options: CardOptions)
 		const status = r.status === "running" ? theme.style("● Running", { fg: "accent", bold: true }) : verdict(r, theme);
 		const title = label(theme, options.saved ? "review summary" : "review") + " " + status;
 		const round = `Round ${r.round} · ${r.scope}`;
+		const cost = r.cost === undefined ? [] : [costLabel(theme, r.cost)];
 		if (r.status === "running") {
-			const stats = [muted(plain(r.elapsed)), theme.fg("text", toolCallCount(r.toolCalls)),
+			const stats = [muted(plain(r.elapsed)), ...cost, theme.fg("text", toolCallCount(r.toolCalls)),
 				theme.fg(r.count > (r.advisoryCount ?? 0) ? "warning" : "muted", findingCount(r))];
 			const progress = stats.join(dot);
 			if (visibleWidth(progress) <= width) fields([title, muted(round), progress]);
@@ -164,7 +170,7 @@ export function reviewCard(r: ReviewDisplay, theme: Theme, options: CardOptions)
 				fields(stats);
 			}
 		} else {
-			fields([title, muted(round + (durationMs === undefined ? "" : ` · ${duration(durationMs)}`))]);
+			fields([title, muted(round + (durationMs === undefined ? "" : ` · ${duration(durationMs)}`)), ...cost]);
 		}
 
 		const metadata = [muted(plain(r.head.slice(0, 10))), muted(plain(r.model))];

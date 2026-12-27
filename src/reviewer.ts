@@ -145,12 +145,18 @@ export async function createReviewer(events: EventBus, ctx: Pick<ExtensionContex
 			switch (event.type) {
 				case "ready": child.stdin!.end(JSON.stringify(brief)); break;
 				case "started": started = true; task.started(); break;
-				case "answer":
+				case "answer": {
+					// A fallback reuses this run. Sum each response once, before rounding for display.
+					const cost = event.message.usage.cost;
+					if (Number.isFinite(cost.total) && (cost.total > 0 || (cost.total === 0 && cost.totalFromProvider))) {
+						run.cost = (run.cost ?? 0) + cost.total;
+					}
 					account(event.message);
 					lastError = providerFailure(event.message);
 					// Pi owns transient retries on every attempt, including the backup.
 					if (lastError && (!(lastError instanceof ProviderFailure) || lastError.reason !== "provider retries exhausted")) task.stop(lastError);
 					break;
+				}
 				case "pace": adaptive.observe(event); break;
 				case "call": onToolCall(); break;
 				case "finding": log(event.finding); break;

@@ -383,7 +383,10 @@ test("review renderer adapts to terminal width, expansion and review policy", ()
 		}
 	}
 	assert.match(view(withDiff(null)), /Diff size unavailable/);
-	assert.doesNotMatch(progress + wide, /Diff/);
+	assert.doesNotMatch(progress + wide, /Diff|\$/);
+	assert.match(view(reviewCard({ ...details, cost: 0.001 }, theme, cardOptions)), /1m 21s · <\$0\.01/);
+	assert.match(view(reviewCard({ ...result, cost: 1.259 }, theme, { ...cardOptions, saved: true, durationMs: 32000 })),
+		/Round 3 · fix · 32s · \$1\.26/);
 	for (const [durationMs, expected] of [[372, "372ms"], [9500, "9s"], [81400, "1m 21s"], [3723000, "1h 2m 3s"]] as const) {
 		assert.ok(view(reviewCard(result, theme, { ...cardOptions, durationMs })).includes(`Round 3 · fix · ${expected}`));
 	}
@@ -489,8 +492,9 @@ async function mockProvider(t: TestContext, cwd: string, backupReasoning = false
 	assert.ok(address && typeof address === "object");
 	const definitions = {
 		fake: [{ id: "test", reasoning: true }],
-		one: [{ id: "main", reasoning: true }],
-		two: [{ id: "team/backup", reasoning: backupReasoning, thinkingLevelMap: { xhigh: "xhigh" } }],
+		// Ten input + five output tokens per response: $0.02 on one, $0.01 on two.
+		one: [{ id: "main", reasoning: true, cost: { input: 1000, output: 2000, cacheRead: 0, cacheWrite: 0 } }],
+		two: [{ id: "team/backup", reasoning: backupReasoning, cost: { input: 500, output: 1000, cacheRead: 0, cacheWrite: 0 }, thinkingLevelMap: { xhigh: "xhigh" } }],
 		"local/team": [{ id: "review", reasoning: true }],
 		local: [{ id: "team/review", reasoning: true }],
 		"claude-bridge/team": [{ id: "saver", reasoning: true }],
@@ -1070,6 +1074,9 @@ test("quota fallback starts fresh against the same commits, records both session
 	const runs = history(join(cwd, ".git/pi-review"));
 	assert.equal(runs.length, 1);
 	assert.equal(runs[0].interruptedFindings?.[0].title, "Interrupted");
+	assert.equal(runs[0].cost, 0.05);
+	assert.equal(result.details.cost, 0.05);
+	assert.ok(updates.some(({ details }) => details?.cost === 0.02));
 	assert.equal(runs[0].model, r.model);
 	assert.match(readFileSync(r.report, "utf8"), /two\/team\/backup · off.*Fallback from one\/main: quota exhausted/s);
 	const open = (id: string) => SessionManager.open(SessionManager.findById(cwd, id, ctx.sessionManager.getSessionDir())!);
@@ -1085,7 +1092,7 @@ test("quota fallback starts fresh against the same commits, records both session
 	}
 	answers.push(diff, finish);
 	await command.handler("", ctx);
-	assert.match(notices.at(-1)!, /Round 2.*Fallback from one\/main/s);
+	assert.match(notices.at(-1)!, /Round 2.*\$0\.02.*Fallback from one\/main/s);
 	assert.deepEqual(accounted.slice(5), ["two", "two"]);
 });
 
@@ -1426,7 +1433,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	const finish = () => call("finish_review", { summary: "Checked", limits: [] });
 	const { answers, modelRegistry, model } = await mockProvider(t, cwd);
 	answers.push([diff], [call("log_an_issue", { disposition: "blocking", title: "Missing timeout", severity: "high", file: "code", line: 1, evidence: "Never expires" })], [finish()]);
-	const ctx = { cwd, ui, mode: "tui", sessionManager: parent, model: model(), modelRegistry };
+	const ctx = { cwd, ui, mode: "tui", sessionManager: parent, model: model("one"), modelRegistry };
 	let runReview = load();
 	await events.session_start({ type: "session_start", reason: "startup" }, ctx);
 	const live: string[] = [];
@@ -1450,12 +1457,12 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	assert.match(live[0], liveHeader);
 	assert.match(live[0], /R1 +● Running.*0 findings.*0 tool calls/);
 	assert.doesNotMatch(live[0], /Diff/);
-	assert.match(live.at(-1)!, /R1 +● Running.*1 blocking.*3 tool calls.*Diff: 1 file \+1 −0.*high\s+Missing timeout/s);
+	assert.match(live.at(-1)!, /R1 +● Running.*\$0\.06.*1 blocking.*3 tool calls.*Diff: 1 file \+1 −0.*high\s+Missing timeout/s);
 	assert.match(screen(), /Reviews +1 +finished\b.*R1 +Changes required.*high\s+Missing timeout/s);
 	assert.doesNotMatch(screen(), /● Running/);
 	assert.ok(screen().includes(cwd));
 	assert.doesNotMatch(screen(), /comment\.md/);
-	assert.match(line(), /\uf4af  .+ 1 run 1 blocking Tasks 2$/);
+	assert.match(line(), /\uf4af  .+ 1 run \$0\.06 1 blocking Tasks 2$/);
 	const firstFooter = line();
 	await events.agent_settled({ type: "agent_settled" }, ctx);
 	assert.equal(line(), firstFooter);
@@ -1465,12 +1472,12 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	assert.equal(overview, undefined);
 	answers.push([]);
 	await command.handler("", ctx);
-	assert.match(line(), / 2 runs Failed Tasks 2$/);
+	assert.match(line(), / 2 runs \$0\.08 Failed Tasks 2$/);
 	answers.push([diff], [finish()]);
 	await command.handler("", ctx);
 	const total = history(join(cwd, ".git", "pi-review")).reduce((sum, r) => sum + r.durationMs, 0);
 	statuses.set("first", "New");
-	assert.equal(line(), `New \uf4af  ${duration(total)} 3 runs Clean Tasks 2`);
+	assert.equal(line(), `New \uf4af  ${duration(total)} 3 runs $0.12 Clean Tasks 2`);
 	line(7); // The review is entirely clipped.
 	assert.equal(click(4, "left", 2, 7), undefined);
 	line(18);
@@ -1480,7 +1487,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	writeFileSync(join(cwd, "review.json"), JSON.stringify({ statusIcon: false }));
 	answers.push([diff], [finish()]);
 	await command.handler("", ctx);
-	assert.match(line(), /^New \[review\] .+ 4 runs Clean Tasks 2$/);
+	assert.match(line(), /^New \[review\] .+ 4 runs \$0\.16 Clean Tasks 2$/);
 	assert.equal(line(9), "New [r...");
 	assert.equal(click(6, "left", 2, 9), undefined); // The truncation marker is not part of the status.
 	assert.ok(click(5, "left", 2, 9)?.handled); // Only the beginning of [review] is visible.
@@ -1489,7 +1496,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	writeFileSync(join(cwd, "review.json"), JSON.stringify({ bottomBar: { short: true, total: false } }));
 	answers.push([diff], [finish()]);
 	await command.handler("", ctx);
-	assert.equal(line(), "New \uf4af  ×5 Tasks 2");
+	assert.equal(line(), "New \uf4af  ×5 $0.20 Tasks 2");
 	assert.match(screen(), /Reviews +5 +finished\b.*high\s+Missing timeout/s); // No timer is needed to stay open.
 
 	const other = join(cwd, "second-worktree");
@@ -1511,7 +1518,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	const otherGitDir = git("-C", other, "rev-parse", "--absolute-git-dir").toString().trim();
 	const elapsed = [...history(join(cwd, ".git", "pi-review")), ...history(join(otherGitDir, "pi-review"))]
 		.reduce((sum, run) => sum + run.durationMs, 0);
-	const fullFooter = `New \uf4af  ${duration(elapsed)} 6 runs Clean Tasks 2`;
+	const fullFooter = `New \uf4af  ${duration(elapsed)} 6 runs $0.24 Clean Tasks 2`;
 	assert.equal(line(), fullFooter);
 	await events.agent_settled({ type: "agent_settled" }, ctx);
 	assert.equal(line(), fullFooter);
@@ -1519,6 +1526,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	const checkFinishedReviews = () => {
 		const list = screen();
 		assert.match(list, /Reviews +6 +finished\b/);
+		assert.deepEqual(list.match(/\$[\d.]+/g), ["$0.04", "$0.04", "$0.04", "$0.04", "$0.02", "$0.06"]);
 		const rows = reviewRows(list);
 		assert.deepEqual(rows, [["R1", other], ...[5, 4, 3, 2, 1].map(n => [`R${n}`, cwd])]);
 		assert.deepEqual(list.match(/Diff: [^\n]+/g), ["Diff: 1 file +3 −0", ...Array(5).fill("Diff: 1 file +1 −0")]);
@@ -1566,7 +1574,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	writeFileSync(join(cwd, "review.json"), "{}");
 	answers.push([diff], [finish()]);
 	await runReview(ctx as unknown as ExtensionContext, {});
-	assert.match(line(), / 7 runs Clean Tasks 2$/);
+	assert.match(line(), / 7 runs \$0\.28 Clean Tasks 2$/);
 
 	let reload: Promise<void> | undefined;
 	await runReview(ctx as unknown as ExtensionContext, {}, undefined, (_line, details) => {
@@ -1574,9 +1582,9 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	});
 	assert.ok(reload);
 	await reload;
-	assert.match(line(), / 8 runs Cancelled Tasks 2$/);
+	assert.match(line(), / 8 runs \$0\.28 Cancelled Tasks 2$/);
 	assert.ok(click(4)?.handled);
-	assert.match(screen(), /R7 +× Cancelled.*Diff size unavailable/);
+	assert.match(screen(), /R7 +× Cancelled.*—.*Diff size unavailable/);
 });
 
 test("worktree rounds count attempts across tasks and bases independently of review policy", async t => {

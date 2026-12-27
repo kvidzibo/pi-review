@@ -14,6 +14,7 @@ export class ReviewStatus {
 	private active = new Set<Entry>();
 	private finished: Entry[] = [];
 	private total = 0;
+	private cost?: number;
 	private mounted = false;
 	private current?: Entry;
 	private text = "";
@@ -42,9 +43,16 @@ export class ReviewStatus {
 		return bar.round === false && bar.findings === false ? undefined : "Starting review";
 	}
 
+	private addTotals(item: Entry) {
+		this.total += item.durationMs ?? 0;
+		if (item.result.cost !== undefined) this.cost = (this.cost ?? 0) + item.result.cost;
+	}
+
 	restore(ctx: ExtensionContext, finished: Entry[], settings: BarSettings) {
 		this.finished = finished;
-		this.total = finished.reduce((sum, item) => sum + (item.durationMs ?? 0), 0);
+		this.total = 0;
+		this.cost = undefined;
+		for (const item of finished) this.addTotals(item);
 		this.current = finished.at(-1);
 		this.configure(ctx, settings);
 	}
@@ -60,7 +68,7 @@ export class ReviewStatus {
 			else {
 				this.active.delete(item);
 				this.finished.push(item);
-				this.total += durationMs ?? 0;
+				this.addTotals(item);
 			}
 			this.current = [...this.active].at(-1) ?? this.finished.at(-1);
 			this.publish(ctx);
@@ -71,7 +79,7 @@ export class ReviewStatus {
 		if (!this.current) return;
 		const { result } = this.current;
 		this.text = statusLine(ctx.ui.theme, this.settings, result.status === "running" ? result : {
-			status: result.status, outcome: result.outcome, ...findingStats(result.findings), runs: this.finished.length, total: this.total,
+			status: result.status, outcome: result.outcome, ...findingStats(result.findings), runs: this.finished.length, total: this.total, cost: this.cost,
 		}, ctx.mode !== "tui" ? undefined : () => (this.icons ??= footerIcons(ctx.ui)).render(ctx.ui.theme));
 		if (this.text && !this.mounted) this.mount(ctx);
 		ctx.ui.setStatus("pi-review", this.label(this.text));

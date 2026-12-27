@@ -1,14 +1,14 @@
 import { DynamicBorder, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import { matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
-import { duration, verdictColor, verdictLabel } from "./card.ts";
+import { costLabel, duration, verdictColor, verdictLabel } from "./card.ts";
 import { findingCount } from "./findings.ts";
 import type { Progress, Result, Settings } from "./schema.ts";
 
 export type BarSettings = Pick<Settings, "bottomBar" | "statusIcon">;
 type BarState = Pick<Progress, "count" | "advisoryCount"> & (Pick<Progress, "status" | "round" | "elapsed">
-	| (Pick<Result, "status" | "outcome"> & { runs: number; total: number }));
+	| (Pick<Result, "status" | "outcome"> & { runs: number; total: number; cost?: number }));
 
-const defaults = { short: false, round: true, elapsed: true, findings: true, result: true, runs: true, total: true };
+const defaults = { short: false, round: true, elapsed: true, findings: true, result: true, runs: true, total: true, cost: true };
 
 // Live progress already carries duration() text.
 function clock(time: string, padded: boolean) {
@@ -44,6 +44,7 @@ export function statusLine(theme: Theme, settings: BarSettings, r: BarState,
 	} else {
 		if (bar.total) fields.push(timer(duration(r.total)));
 		if (bar.runs) fields.push(field(bar.short ? `×${r.runs}` : `${r.runs} run${r.runs === 1 ? "" : "s"}`, 3));
+		if (bar.cost && r.cost !== undefined) fields.push(costLabel(theme, r.cost));
 		if (bar.result) {
 			if (r.status === "completed" && r.outcome === "changes_required") fields.push(findings());
 			else if (!bar.short || r.status === "cancelled" || r.outcome === "incomplete") {
@@ -61,7 +62,7 @@ export function statusLine(theme: Theme, settings: BarSettings, r: BarState,
 
 const switches = [
 	["short", "Short format"], ["round", "Round"], ["elapsed", "Elapsed time"], ["findings", "Finding count"],
-	["result", "Result"], ["runs", "Run count"], ["total", "Total time"],
+	["result", "Result"], ["runs", "Run count"], ["total", "Total time"], ["cost", "Combined cost"],
 ] as const;
 
 export function bottomBarLabel(settings: BarSettings) {
@@ -117,7 +118,7 @@ export async function editBottomBar(ctx: ExtensionContext, settings: Settings, s
 				gap();
 				for (const [i, [key, label]] of switches.entries()) {
 					if (key === "round") preview("During review", { status: "running", round: 2, elapsed: "45s", count: 3 });
-					if (key === "result") preview("After review", { status: "completed", outcome: "clean", count: 0, runs: 3, total: 135000 });
+					if (key === "result") preview("After review", { status: "completed", outcome: "clean", count: 0, runs: 3, total: 135000, cost: 1.26 });
 					rows[i] = lines.length;
 					const active = i === selected;
 					lines.push(theme.fg(active ? "accent" : "muted", (active ? "→ " : "  ") + label.padEnd(pad))
