@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Tell the parent agent to commit first, then run the review alone with a long timeout. Agents sometimes started a review alongside the commit and reviewed the old code.
+
+- When a review is blocked, tell the agent that another review won't help until the gaps are resolved, and that the result is not a clean review.
+
+- Explain invalid `grep` patterns to the reviewer, including backslashes dropped by JavaScript strings in Codemode. Previously these failed with a generic read error.
+
 - Ask the reviewer to continue when it stops without calling `finish_review`, for example after printing its report as text. Previously the whole review failed.
 
 - Show whether each round required re-review in the compact and detailed review summaries. The compact summary now lists one round per row.

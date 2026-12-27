@@ -82,7 +82,7 @@ export function registerCli(pi: ExtensionAPI, run: Run) {
 	let path: string | undefined, sequence = 0;
 	const hasBash = (tools: readonly string[]) => tools.includes("bash") &&
 		pi.getAllTools().some(t => t.name === "bash" && t.sourceInfo.source === "builtin");
-	const instruction = (socket: string) => `Review: node '${client.replaceAll("'", "'\\''")}' '${socket}' [OPTIONS]. Run without options for defaults; --help for options.`;
+	const instruction = (socket: string) => `Review: node '${client.replaceAll("'", "'\\''")}' '${socket}' [OPTIONS]. Commit first, then run it alone with a long timeout. Run without options for defaults; --help for options.`;
 	const currentRule = () => instruction(path ?? "<session-dir>/cli");
 	const entry = fileURLToPath(new URL("./index.ts", import.meta.url));
 	pi.events.on("context:sources-v1", data => {

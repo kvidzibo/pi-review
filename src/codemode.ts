@@ -1,6 +1,6 @@
 import { validateToolArguments, type Tool, type ToolCall } from "@earendil-works/pi-ai";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
-import { inspectionLimit } from "./git.ts";
+import { inspectionLimit, InvalidPattern } from "./git.ts";
 
 // Only expose contextual reads. A script could discard a diff without delivering it to the reviewer.
 export async function runCode(code: string, tools: Tool[], read: (name: string, args: Record<string, unknown>, signal: AbortSignal) => Promise<string>, signal: AbortSignal) {
@@ -17,7 +17,7 @@ export async function runCode(code: string, tools: Tool[], read: (name: string, 
 				try {
 					return await read(tool.name, args, ctx.signal);
 				} catch (error) {
-					if (tool.name === "bash") throw error;
+					if (tool.name === "bash" || error instanceof InvalidPattern) throw error;
 					throw new Error("Read failed. Check path, pattern, revision side or result size.");
 				}
 			},
