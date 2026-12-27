@@ -30,15 +30,17 @@ async function snapshotPath(cwd: string, path: string, signal: AbortSignal) {
 // Pin the named files on top of HEAD without touching the index, worktree or refs.
 // The base is the same tree without them, so the diff is their entire content.
 export async function snapshotFiles(cwd: string, dir: string, from: string, files: string[], commit: string, signal: AbortSignal) {
-	const documents = new Map<string, Buffer>();
+	const documents = new Map<string, { path: string; content: Buffer }>();
 	let size = 0;
 	for (const file of files) {
 		const path = await realpath(resolve(from, file));
 		const content = await readDocument(path);
 		const name = await snapshotPath(cwd, path, signal);
-		if (documents.has(name)) continue;
+		const known = documents.get(name);
+		if (known?.path === path) continue;
+		if (known) throw new Error(`Review these files separately; both map to ${name}: ${known.path}, ${path}`);
 		if ((size += content.length) > maxBytes) throw new Error("Review files exceed 256 KiB in total.");
-		documents.set(name, content);
+		documents.set(name, { path, content });
 	}
 	const paths = [...documents.keys()].sort();
 	const temp = mkdtempSync(join(dir, "snapshot-"));
@@ -50,15 +52,16 @@ export async function snapshotFiles(cwd: string, dir: string, from: string, file
 		])),
 	};
 	const run = async (args: string[], input?: Buffer) =>
-		(await git(cwd, ["-c", "core.splitIndex=false", ...args], false, signal, { env, input })).trim();
+		(await git(cwd, ["-c", "core.splitIndex=false", "-c", "core.hooksPath=/dev/null", ...args], false, signal, { env, input })).trim();
 	// Partial clones can lack unrelated blobs.
 	const commitTree = async (parent: string) =>
 		run(["commit-tree", await run(["write-tree", "--missing-ok"]), "-p", parent, "-m", "Review files"]);
 	try {
 		await run(["read-tree", commit]);
-		for (const path of paths) {
-			const blob = await run(["hash-object", "-w", "--stdin"], documents.get(path));
-			await run(["update-index", "--add", "--replace", "--cacheinfo", `100644,${blob},${path}`]);
+		for (const [path, { content }] of documents) {
+			const blob = await run(["hash-object", "-w", "--stdin"], content);
+			// Without --replace, Git refuses a file/directory conflict instead of dropping evidence from HEAD.
+			await run(["update-index", "--add", "--cacheinfo", `100644,${blob},${path}`]);
 		}
 		const tree = await run(["write-tree", "--missing-ok"]);
 		await run(["update-index", "--force-remove", "--", ...paths]);

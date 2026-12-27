@@ -72,6 +72,7 @@ test("named files are pinned whole against HEAD without changing the repository"
 	writeFileSync(join(cwd, "code"), "feature text\nlive text\n");
 	const state = () => [git("status", "--porcelain"), git("for-each-ref"), git("ls-files", "-s"), git("rev-parse", "HEAD")];
 	const before = state();
+	writeFileSync(join(cwd, ".git", "hooks", "post-index-change"), "#!/bin/sh\ntouch hook-ran\n", { mode: 0o755 });
 	const external = `.pi-review${outside}/plan.md`, nested = `.pi-review${cwd}/nested/notes.md`;
 	const files = ["ignored.md", "link.md", "code", "nested/notes.md", join(outside, "plan.md")];
 	const r = await run(async ({ inspection, run }) => {
@@ -85,6 +86,8 @@ test("named files are pinned whole against HEAD without changing the repository"
 		return done;
 	}, { files });
 	assert.equal(r.outcome, "clean", r.summary);
+	assert.equal(existsSync(join(cwd, "hook-ran")), false);
+	rmSync(join(cwd, ".git", "hooks", "post-index-change"));
 	assert.deepEqual(state(), before);
 	assert.deepEqual(readdirSync(tree.dir).sort(), ["comment.md", "history.json"]);
 });
@@ -96,9 +99,20 @@ test("unusable review files are rejected before recording an attempt", async t =
 	writeFileSync(join(cwd, "empty"), "\n");
 	writeFileSync(join(cwd, "half"), "x".repeat(200 * 1024));
 	writeFileSync(join(cwd, "other"), "y".repeat(200 * 1024));
+	// Replacing a tracked file with a directory would drop it from the evidence.
+	rmSync(join(cwd, "code"));
+	mkdirSync(join(cwd, "code"));
+	writeFileSync(join(cwd, "code", "report.md"), "report\n");
+	const outside = mkdtempSync(join(tmpdir(), "pi-review-outside-"));
+	t.after(() => rmSync(outside, { force: true, recursive: true }));
+	const external = join(outside, "a.md"), copy = join(cwd, ".pi-review", external);
+	mkdirSync(join(copy, ".."), { recursive: true });
+	writeFileSync(external, "one\n");
+	writeFileSync(copy, "two\n");
 	const reviewer = t.mock.fn(async () => done);
 	for (const [files, error] of [[["binary"], /UTF-8/], [["latin"], /UTF-8/], [["empty"], /Empty/], [["."], /regular file/],
-		[["missing"], /ENOENT/], [["half", "other"], /256 KiB/]] as const) {
+		[["missing"], /ENOENT/], [["half", "other"], /256 KiB/],
+		[["code/report.md"], /file and as a directory|cannot add/], [[external, copy], /separately/]] as const) {
 		await assert.rejects(run(reviewer, { files: [...files] }), error);
 	}
 	assert.equal(reviewer.mock.callCount(), 0);
@@ -117,6 +131,11 @@ test("file and code reviews keep separate rounds, findings and requirements", as
 		return done;
 	}, { files, requirements: "report criteria" });
 	writeFileSync(join(cwd, "report.md"), "second\n");
+	writeFileSync(join(cwd, "other.md"), "other\n");
+	await run(async ({ run, previous }) => {
+		assert.deepEqual([run.round, run.requirements, previous.length], [1, "", 0]);
+		return done;
+	}, { files: ["other.md"] });
 	await run(async ({ run, previous }) => {
 		// Past fullRounds, a report is still reviewed in full.
 		assert.deepEqual([run.round, run.scope, run.requirements], [2, "full", "report criteria"]);
@@ -132,7 +151,7 @@ test("file and code reviews keep separate rounds, findings and requirements", as
 	const gap = async () => ({ summary: "Unverified", limits: ["Benchmark not supplied"] });
 	assert.equal((await run(gap, { files })).blocked, undefined);
 	assert.equal((await run(gap, { files })).blocked, true, "an unchanged snapshot has the same SHA");
-	assert.equal(history(tree.dir).length, 6);
+	assert.equal(history(tree.dir).length, 7);
 });
 
 test("reviewer Git stays within the pinned range, including when HEAD moves", async t => {

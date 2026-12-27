@@ -36,15 +36,14 @@ export async function review({ cwd, dir, sessionCwd = cwd }: Worktree, input: In
 		const files = input.files && await snapshotFiles(cwd, dir, sessionCwd, input.files, pinned, signal);
 		const name = files ? filePrefix + JSON.stringify(files.paths) : await branch(cwd, signal);
 		const head = files?.head ?? pinned;
-		const peers = runs.filter(r => reviewsFiles(r) === !!files);
-		// Inputs survive branch switches, but only consecutive reviews can share a cycle.
+		// Inputs survive branch switches, but only consecutive code reviews can share a cycle.
 		const last = runs.findLast(r => r.branch === name && (name !== "detached" || r.head === head));
 		const target = files ? `HEAD · ${files.paths[0]}${files.paths.length > 1 ? ` +${files.paths.length - 1}` : ""}`
 			: input.base ?? last?.target ?? await defaultTarget(cwd, signal);
 		const tip = files ? pinned : await commit(cwd, target, signal);
 		const mergeBase = files?.base ?? (await git(cwd, ["merge-base", tip, head], false, signal)).trim();
-		const continuing = last && last === peers.at(-1) && last.tip === tip && last.mergeBase === mergeBase
-			&& (files || await ancestor(cwd, last.head, head, signal));
+		const continuing = last && last.tip === tip && last.mergeBase === mergeBase
+			&& (files || (last === runs.findLast(r => !reviewsFiles(r)) && await ancestor(cwd, last.head, head, signal)));
 		const attempt = runs.length + 1;
 		const cycle = continuing ? last.cycle : attempt;
 		const prior = runs.filter(r => r.cycle === cycle);
