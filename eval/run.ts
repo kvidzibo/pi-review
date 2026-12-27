@@ -111,7 +111,9 @@ async function main() {
 			stop.signal.throwIfAborted();
 			attempts.push(attempt);
 			atomic(join(out, "results.json"), JSON.stringify({ ...meta, attempts }, null, 2) + "\n");
-			console.log(`${attempts.length}/${total} ${item.id}: ${attempt.error ?? `${attempt.result!.outcome}, ${attempt.result!.findings.length} findings`}`);
+			// Failed reviews come back as results. An error means setup or storage is broken, which more paid reviews won't fix.
+			if (!attempt.result) throw new Error(`${item.id}: ${attempt.error}`);
+			console.log(`${attempts.length}/${total} ${item.id}: ${attempt.result.outcome}, ${attempt.result.findings.length} findings`);
 		}
 	}
 	await Promise.all(Array.from({ length: jobs }, () => work().catch(error => stop.abort(error))));

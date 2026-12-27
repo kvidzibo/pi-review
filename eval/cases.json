@@ -449,7 +449,7 @@
           "low",
           "medium"
         ],
-        "match": "replacement|unsplit|whole.prompt",
+        "match": "replacement|unsplit",
         "why": "Ran it on base and head: replacementSource needs a file node, so an unsplit prompt loses the active replacement. N2 asks to keep it."
       },
       {

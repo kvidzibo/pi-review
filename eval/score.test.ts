@@ -61,6 +61,7 @@ test("the pinned original findings match their own labels", () => {
 	// The first round's code has these defects too.
 	assert.deepEqual(labelled("missed-section-names", [later.previous![1].findings[1], later.previous![1].findings[3]]), ["section-names", "partial-save"]);
 	const titles = (...list: string[]) => list.map(title => ({ title, evidence: "" }));
+	assert.deepEqual(labelled("requirement-existing-defects", titles("Tabs after list markers make the whole prompt ambiguous")), ["tab-columns"]);
 	assert.deepEqual(labelled("regression-claim-crash", titles("PID reuse prevents stale-lock recovery")), ["pid-reuse"]);
 	assert.deepEqual(labelled("incomplete-empty-claim", titles("Interrupted appends permanently corrupt the JSONL", "Interrupted claim creation stalls all logging")), ["interrupted-append", "empty-claim"]);
 });

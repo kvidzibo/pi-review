@@ -11,17 +11,17 @@ const root = join(import.meta.dirname, "..");
 function setup(t: test.TestContext, answer: string) {
 	const dir = mkdtempSync(join(tmpdir(), "eval-test-"));
 	t.after(() => rmSync(dir, { recursive: true, force: true }));
-	const [repo, bin, calls] = ["repo", "bin", "calls"].map(name => join(dir, name));
-	for (const path of [repo, bin, join(dir, "eval"), join(dir, ".pi/agent")]) mkdirSync(path, { recursive: true });
+	const [bin, calls] = ["bin", "calls"].map(name => join(dir, name));
+	for (const path of [bin, join(dir, "eval"), join(dir, ".pi/agent")]) mkdirSync(path, { recursive: true });
 	for (const file of ["run.ts", "score.ts", "extension.ts"]) cpSync(join(import.meta.dirname, file), join(dir, "eval", file));
 	cpSync(join(root, "src"), join(dir, "src"), { recursive: true });
 	symlinkSync(join(root, "node_modules"), join(dir, "node_modules"));
 	writeFileSync(join(dir, "package.json"), '{"type":"module"}');
 	writeFileSync(join(dir, ".pi/agent/review.json"), '{"model":"test/model","thinking":"low"}');
-	const git = (...args: string[]) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { encoding: "utf8" }).trim();
+	const git = (...args: string[]) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { encoding: "utf8" }).trim();
 	git("init", "-q", "-b", "work");
 	const commit = (name: string) => { git("commit", "-q", "--allow-empty", "-m", name); return git("rev-parse", "HEAD"); };
-	const item = { id: "one", repo: "../repo", base: commit("base"), head: commit("head"), why: "", usd: 1, labels: [] };
+	const item = { id: "one", repo: "..", base: commit("base"), head: commit("head"), why: "", usd: 1, labels: [] };
 	const cases = join(dir, "eval/cases.json");
 	writeFileSync(cases, JSON.stringify([item]));
 	writeFileSync(join(bin, "pi"), `#!${process.execPath}
@@ -69,8 +69,16 @@ test("a dry run or a mistake starts no reviews", t => {
 	assert.equal(reviews(), 0);
 });
 
-test("stops starting reviews when Pi gives no answer", t => {
-	const { run, reviews } = setup(t, "process.exit(1);");
-	assert.equal(run("--runs", "5", "--jobs", "1").status, 1);
-	assert.equal(reviews(), 1);
+test("stops starting reviews when Pi, a setup step or saving fails", t => {
+	const failures = {
+		"no answer": "process.exit(1);",
+		"setup error": `fs.writeFileSync(out, '{"case":"one","error":"disk full"}');`,
+		"results cannot be saved": `fs.rmSync(process.argv[process.argv.indexOf("--session-dir") + 1] + "/..", { recursive: true });` + clean,
+	};
+	for (const [name, answer] of Object.entries(failures)) {
+		const { run, reviews } = setup(t, answer);
+		const { status, output } = run("--runs", "6", "--jobs", "2");
+		assert.equal(status, 1, name);
+		assert.ok(reviews() >= 1 && reviews() <= 2, `${name}: ${reviews()} reviews\n${output}`);
+	}
 });

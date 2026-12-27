@@ -17,8 +17,8 @@ To judge a change, run the eval before and after it with the same cases and runs
 
 | Column | Meaning |
 | --- | --- |
-| target | Runs that found the defect the case exists for |
-| all real | All confirmed defects found as blocking findings |
+| target | Defects the case exists for, found across its runs. A case can have more than one |
+| all real | The same for every confirmed defect. Only blocking findings count |
 | severity ok | Found defects with a severity the code supports |
 | false blockers | Blocking findings confirmed to be wrong |
 | unlabelled | Blocking findings nobody has checked yet. They count neither for nor against the reviewer |
