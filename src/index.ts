@@ -7,7 +7,7 @@ import { registerCli } from "./cli.ts";
 import { disposition, findingCount, findingStats } from "./findings.ts";
 import { diffSize, worktree } from "./git.ts";
 import { describe, history, plain } from "./history.ts";
-import { review } from "./review.ts";
+import { review, reviewsFiles } from "./review.ts";
 import { createReviewer } from "./reviewer.ts";
 import { defaults, sessionReview, type CardResult, type Input, type Progress, type Result, type Run, type Settings } from "./schema.ts";
 import { openSettings, readSettings } from "./settings.ts";
@@ -178,7 +178,8 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 				const durationMs = failedDuration ?? current.durationMs;
 				if (via && ctx.mode === "tui") {
 					const key = `${tree.cwd}:${current.cycle}`;
-					const group = pending.get(key) ?? { cwd: tree.cwd, target: current.target, rounds: [] };
+					const group = pending.get(key) ?? { cwd: tree.cwd, target: current.target, rounds: [],
+						...(reviewsFiles(current) && { files: current.branch }) };
 					group.rounds.push({ r: shown, durationMs });
 					pending.set(key, group);
 				}
@@ -195,7 +196,7 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 		handler: (_args, ctx) => settingsMenu(ctx),
 	});
 	pi.registerCommand("review", {
-		description: "Review committed changes: /review [base | recap | history | settings | stop]",
+		description: "Review committed changes or a report: /review [base | file PATH | recap | history | settings | stop]",
 		async handler(args, ctx) {
 			const action = args.trim();
 			try {
@@ -218,10 +219,11 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 						...r.findings.map(f => `  ${plain(f.id)} ${disposition(f)} ${f.severity} ${plain(f.title)}${f.resolution ? ` — ${plain(f.resolution)}` : ""}`)]);
 					ctx.ui.notify(rows.join("\n"));
 				} else {
+					const file = /^file\s+(.+)$/s.exec(action)?.[1];
 					const statusKey = ctx.mode === "tui" ? "pi-review-starting" : "pi-review";
 					let textStatus = false;
 					try {
-						const { details, durationMs } = await start(ctx, { base: action || undefined }, undefined, (line, progress) => {
+						const { details, durationMs } = await start(ctx, file ? { files: [file] } : { base: action || undefined }, undefined, (line, progress) => {
 							// Keep the text status for Git setup and non-TUI clients only.
 							if (!progress || textStatus) ctx.ui.setStatus(statusKey, progress ? undefined : ctx.mode === "tui" ? status.starting(line) : line);
 							textStatus = !progress;

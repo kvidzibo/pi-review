@@ -1,6 +1,7 @@
 import { isBlocking } from "./findings.ts";
 import { ancestor, branch, commit, defaultTarget, git } from "./git.ts";
 import { locked, save, writeReport } from "./history.ts";
+import { snapshotFiles } from "./snapshot.ts";
 import type { Input, Issue, Result, Run, Settings } from "./schema.ts";
 
 export interface Assignment {
@@ -13,7 +14,11 @@ export interface Assignment {
 	log: (finding: Issue) => void;
 }
 export type Reviewer = (task: Assignment) => Promise<{ summary: string; limits: string[]; blocked?: boolean }>;
-export interface Worktree { cwd: string; dir: string }
+export interface Worktree { cwd: string; dir: string; sessionCwd?: string }
+
+// Keeps report rounds separate from every branch's code review rounds. Refs can't contain a colon.
+const filePrefix = "files:";
+export const reviewsFiles = (run: Run) => run.branch.startsWith(filePrefix);
 
 function decide(run: Run, settings: Settings) {
 	const failed = run.status !== "completed";
@@ -24,25 +29,29 @@ function decide(run: Run, settings: Settings) {
 	run.outcome = failed ? "failed" : blocking.length ? "changes_required" : run.limits.length ? "incomplete" : "clean";
 }
 
-export async function review({ cwd, dir }: Worktree, input: Input, settings: Settings, model: string,
+export async function review({ cwd, dir, sessionCwd = cwd }: Worktree, input: Input, settings: Settings, model: string,
 	signal: AbortSignal, reviewer: Reviewer, progress?: (run: Run, attempt: number) => void): Promise<Result> {
 	return locked(dir, async runs => {
-		const name = await branch(cwd, signal);
-		const head = await commit(cwd, "HEAD", signal);
-		// Inputs survive branch switches, but only consecutive reviews can share a cycle.
+		const pinned = await commit(cwd, "HEAD", signal);
+		const files = input.files && await snapshotFiles(cwd, dir, sessionCwd, input.files, pinned, signal);
+		const name = files ? filePrefix + JSON.stringify(files.paths) : await branch(cwd, signal);
+		const head = files?.head ?? pinned;
+		// Inputs survive branch switches, but only consecutive code reviews can share a cycle.
 		const last = runs.findLast(r => r.branch === name && (name !== "detached" || r.head === head));
-		const target = input.base ?? last?.target ?? await defaultTarget(cwd, signal);
-		const tip = await commit(cwd, target, signal);
-		const mergeBase = (await git(cwd, ["merge-base", tip, head], false, signal)).trim();
-		const continuing = last && last === runs.at(-1) && last.tip === tip && last.mergeBase === mergeBase
-			&& await ancestor(cwd, last.head, head, signal);
+		const target = files ? `HEAD · ${files.paths[0]}${files.paths.length > 1 ? ` +${files.paths.length - 1}` : ""}`
+			: input.base ?? last?.target ?? await defaultTarget(cwd, signal);
+		const tip = files ? pinned : await commit(cwd, target, signal);
+		const mergeBase = files?.base ?? (await git(cwd, ["merge-base", tip, head], false, signal)).trim();
+		const continuing = last && last.tip === tip && last.mergeBase === mergeBase
+			&& (files || (last === runs.findLast(r => !reviewsFiles(r)) && await ancestor(cwd, last.head, head, signal)));
 		const attempt = runs.length + 1;
 		const cycle = continuing ? last.cycle : attempt;
 		const prior = runs.filter(r => r.cycle === cycle);
 		// Older runs could record coverage limits without setting partial.
 		const completed = prior.filter(r => r.status === "completed" && !r.partial && !r.limits.length);
 		const round = completed.length + 1;
-		const previous = round > settings.fullRounds ? completed.at(-1) : undefined;
+		// Claims depend on each other, so always review files in full.
+		const previous = !files && round > settings.fullRounds ? completed.at(-1) : undefined;
 		// A new commit can still have the last reviewed tree. Only narrow a nonempty fix diff.
 		const trees = [`${mergeBase}^{tree}`, `${head}^{tree}`];
 		if (previous) trees.push(`${previous.head}^{tree}`);
