@@ -104,6 +104,16 @@ export function registerCli(pi: ExtensionAPI, run: Run) {
 	const hasBash = (tools: readonly string[]) => tools.includes("bash") &&
 		pi.getAllTools().some(t => t.name === "bash" && t.sourceInfo.source === "builtin");
 	const instruction = (socket: string) => `Review: node '${client.replaceAll("'", "'\\''")}' '${socket}' [OPTIONS]. Run without options for defaults; --help for options.`;
+	const currentRule = () => instruction(path ?? "<session-dir>/cli");
+	const entry = fileURLToPath(new URL("./index.ts", import.meta.url));
+	pi.events.on("context:sources-v1", data => {
+		if (!data || typeof data !== "object" || !("reply" in data) || typeof data.reply !== "function") return;
+		data.reply({
+			id: "pi-review", name: "pi-review", path: entry,
+			sections: { pi_review: "CLI instructions" },
+			rules: { [currentRule()]: "CLI instructions" },
+		});
+	});
 	pi.events.on("system-prompt:preview-v1", data => {
 		const { selectedTools, customPrompt, reply } = data as {
 			selectedTools: readonly string[];
@@ -111,8 +121,7 @@ export function registerCli(pi: ExtensionAPI, run: Run) {
 			reply(value: { path: string } & ({ promptGuidelines: string[] } | { section: string; content: string })): void;
 		};
 		if (!hasBash(selectedTools)) return;
-		const entry = fileURLToPath(new URL("./index.ts", import.meta.url));
-		const rule = instruction(path ?? "<session-dir>/cli");
+		const rule = currentRule();
 		reply(customPrompt ? { path: entry, section: "pi_review", content: rule } : { path: entry, promptGuidelines: [rule] });
 	});
 	pi.on("session_shutdown", () => {

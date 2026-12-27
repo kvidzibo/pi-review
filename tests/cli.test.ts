@@ -46,7 +46,7 @@ function bridge(t: TestContext, run: Parameters<typeof registerCli>[1]) {
 	};
 	const shutdown = () => handlers.session_shutdown();
 	t.after(shutdown);
-	return { preview, prompt, ctx, turn, bash, shutdown, disable: () => { active = []; } };
+	return { events, preview, prompt, ctx, turn, bash, shutdown, disable: () => { active = []; } };
 }
 
 async function command(prompt: ReturnType<typeof bridge>["prompt"]) {
@@ -62,6 +62,26 @@ async function command(prompt: ReturnType<typeof bridge>["prompt"]) {
 		{ env: { ...process.env, PI_SESSION_ID: session }, timeout: 5000 });
 	return { rule, path, invoke };
 }
+
+test("context sources label only the CLI section and live rule without starting the socket", async t => {
+	const listen = t.mock.method(Server.prototype, "listen");
+	const { events, prompt, preview } = bridge(t, async () => ({ result }));
+	const sources = () => {
+		const replies: unknown[] = [];
+		events.emit("context:sources-v1", { reply: (value: unknown) => replies.push(value) });
+		return replies;
+	};
+	const path = resolve("src/index.ts");
+	const source = { id: "pi-review", name: "pi-review", path, sections: { pi_review: "CLI instructions" } };
+	const [startup] = preview() as { promptGuidelines: string[] }[];
+	assert.deepEqual(sources(), [{ ...source, rules: { [startup.promptGuidelines[0]]: "CLI instructions" } }]);
+	assert.equal(listen.mock.callCount(), 0);
+	const { rule } = await command(prompt);
+	assert.deepEqual(sources(), [{ ...source, rules: { [rule]: "CLI instructions" } }]);
+	assert.deepEqual((await prompt({ customPrompt: true })).sections, { pi_review: rule });
+	assert.deepEqual(preview(true), [{ path, section: "pi_review", content: rule }]);
+	assert.equal(listen.mock.callCount(), 1);
+});
 
 test("Startup previews the same Bash command without opening the session socket", async t => {
 	const listen = t.mock.method(Server.prototype, "listen");

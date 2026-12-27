@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Label the review CLI section and live rule via `context:sources-v1`.
+
 - Show review costs on live and saved cards and in Reviews. Toggle the session total with **Bottom bar → Combined cost** in either format.
 
 - Preview the review CLI instruction in Pi Context Startup without opening the session socket.
