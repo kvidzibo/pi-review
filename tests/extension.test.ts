@@ -1636,6 +1636,9 @@ test("pinned file chunks cannot replace outstanding diff pages", async t => {
 });
 
 test("Codemode batches pinned reads without Bash, diff access or report submission", async t => {
+	const trace = process.env.GIT_TRACE;
+	process.env.GIT_TRACE = "1"; // Workers inherit it. Traces precede Git's own errors.
+	t.after(() => { if (trace === undefined) delete process.env.GIT_TRACE; else process.env.GIT_TRACE = trace; });
 	const { cwd, answers, requests, ctx, run, diff, finish } = await fallbackReview(t);
 	writeFileSync(join(cwd, "code"), "uncommitted");
 	const script = (code: string) => call("codemode", { code });

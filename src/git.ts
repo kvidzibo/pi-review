@@ -249,8 +249,8 @@ export async function grep(cwd: string, sha: string, query: { pattern: string; p
 	args.push(query.literal ? "-F" : "-E", "-e", query.pattern, sha, "--");
 	if (path) args.push(path);
 	const output = await git(cwd, args, true).catch(error => {
-		// Git reports regex errors against the option that supplied the pattern.
-		if (!query.literal && error.code === 128 && String(error.stderr).startsWith("fatal: -e option, ")) {
+		// Git reports regex errors against the option that supplied the pattern, after any trace output.
+		if (!query.literal && error.code === 128 && /^fatal: -e option, /m.test(error.stderr)) {
 			throw new InvalidPattern(`Invalid regex ${JSON.stringify(query.pattern)}. Use literal: true for plain text. In script strings, escape with two backslashes or String.raw.`);
 		}
 		throw error;
