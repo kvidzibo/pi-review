@@ -406,7 +406,7 @@
           "low",
           "medium"
         ],
-        "match": "partial wrapper|exclu\\w+.{0,60}(expose|leak|persist)",
+        "match": "partial wrapper|exclu\\w+.{0,60}(expose|leak|persist)|(expose|leak|persist)\\w*.{0,60}(exclu|project (file|text|instruction))",
         "why": "Ran it: excluding a project file that quotes its closing tag logs the text after that tag."
       },
       {

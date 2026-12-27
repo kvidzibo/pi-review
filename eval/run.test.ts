@@ -83,6 +83,10 @@ test("a dry run or a mistake starts no reviews", t => {
 		writeFileSync(cases, JSON.stringify(broken));
 		assert.match(run().output, message);
 	}
+	for (const change of [{ base: item.head, head: item.base }, { previous: [{ head: item.head, findings: [] }], head: item.base }]) {
+		writeFileSync(cases, JSON.stringify([{ ...item, ...change }]));
+		assert.match(run().output, /must be an ancestor/);
+	}
 	writeFileSync(cases, JSON.stringify([{ ...item, repo: "https://user:secret@127.0.0.1:1/x.git", head: "1".repeat(40) }]));
 	const failed = run();
 	assert.equal(failed.status, 1);

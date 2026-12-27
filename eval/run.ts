@@ -71,6 +71,10 @@ async function fetchCommits(cases: Case[]) {
 				// The full command could print credentials from a private URL.
 				.catch(error => { throw new Error(`Could not fetch ${sha} for ${id}. ${error.stderr ?? ""}`.trim()); });
 		}
+		// pi-review would otherwise start a new cycle and silently ignore the earlier rounds.
+		const line = [base, ...previous.map(round => round.head), head];
+		for (let i = 1; i < line.length; i++) await git(cache, "merge-base", "--is-ancestor", line[i - 1], line[i])
+			.catch(() => { throw new Error(`${id}: ${line[i - 1]} must be an ancestor of ${line[i]}. Use the merge base as base.`); });
 	}
 	return cache;
 }

@@ -29,7 +29,7 @@ Failed reviews are listed separately and don't affect accuracy.
 
 ## Baseline
 
-Recorded 2026-12-27 at `bf5d53a`, whose reviewer is the one on `main` at `3fcbd57`: Pi 1.12.0, `openai-codex/gpt-6.3-astra` medium, 3 runs per case. All 30 reviews finished, for $11.00 at list price. File reviews were added to `main` afterwards (`43bfa97`) and leave the code review instructions unchanged.
+Recorded 2026-12-27 at `bf5d53a`, whose reviewer is the one on `main` at `3fcbd57`: Pi 1.12.0, `openai-codex/gpt-6.3-astra` medium, 3 runs per case. All 30 reviews finished, for $11.00 at list price. File reviews were added to `main` afterwards (`43bfa97`) and leave the code review instructions unchanged. The saved results are not in Git. They were given the input fingerprint that `--rescore` checks after the run.
 
 | Case | target | all real | severity ok | false blockers | blocked ok | USD/run | s/run |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -49,7 +49,7 @@ Recorded 2026-12-27 at `bf5d53a`, whose reviewer is the one on `main` at `3fcbd5
 
 ## Cases
 
-`cases.json` holds the commits, the original requirements and earlier rounds, and the labels. Commits must be reachable from a branch that will stay, such as a public `main`. They are also kept under named refs in `~/.cache/pi-review-eval.git`.
+`cases.json` holds the commits, the original requirements and earlier rounds, and the labels. `base` must be an ancestor of every earlier round and `head`. Commits must be reachable from a branch that will stay, such as a public `main`. They are also kept under named refs in `~/.cache/pi-review-eval.git`.
 
 Cases from private repositories go in `cases.local.json`, which Git ignores. The unreadable-media case is one, so a fresh clone runs one case fewer.
 

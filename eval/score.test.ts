@@ -61,5 +61,7 @@ test("the pinned original findings match their own labels", () => {
 	assert.deepEqual(labelled("requirement-existing-defects", titles("Normalization reinterprets a flush-left list fence closer as a new opener")), ["flush-left-closer"]);
 	assert.deepEqual(labelled("regression-claim-crash", titles("PID reuse prevents stale-lock recovery", "Disk quota failures duplicate events after a snapshot write fails")), ["pid-reuse", "partial-save"]);
 	assert.deepEqual(labelled("incomplete-empty-claim", titles("Interrupted appends permanently corrupt the JSONL", "Interrupted claim creation stalls all logging",
-		"Dead claim cleanup races with new claim creation")), ["interrupted-append", "empty-claim", "claim-race"]);
+		"Dead claim cleanup races with new claim creation",
+		"A quoted closing tag leaks excluded project file text", "A partial wrapper exclusion can expose project text to automatic logging", "A quoted wrapper for a loaded path still hides global edits")),
+		["interrupted-append", "empty-claim", "claim-race", "excluded-file-tail", "excluded-file-tail", "quoted-loaded-wrapper"]);
 });
