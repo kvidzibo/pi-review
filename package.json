@@ -39,6 +39,7 @@
     "CHANGELOG.md"
   ],
   "scripts": {
+    "eval": "node --experimental-strip-types --disable-warning=ExperimentalWarning eval/run.ts",
     "test": "tsc --noEmit && node --experimental-strip-types --test tests/*.test.ts",
     "prepublishOnly": "npm test"
   },

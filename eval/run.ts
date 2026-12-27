@@ -1,0 +1,126 @@
+import { execFile } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { parseArgs, promisify } from "node:util";
+import type { Job } from "./extension.ts";
+import { score, table, type Attempt, type Case } from "./score.ts";
+
+const help = `Replay pinned reviews with checked answers. Makes paid model calls.
+  --dry-run          Fetch the commits and show the expected cost only
+  --runs N           Reviews per case (default 3)
+  --jobs N           Reviews at once (default 3)
+  --cases ID,ID      Only these cases
+  --model PROVIDER/ID --thinking LEVEL  Reviewer (default: review.json)
+  --rescore FILE     Score saved results again with the current labels, without model calls`;
+
+const { values } = parseArgs({ options: {
+	"dry-run": { type: "boolean" }, help: { type: "boolean" }, runs: { type: "string", default: "3" }, jobs: { type: "string", default: "3" },
+	cases: { type: "string" }, model: { type: "string" }, thinking: { type: "string" }, rescore: { type: "string" },
+} });
+const exec = promisify(execFile);
+const here = import.meta.dirname;
+// Pi variables would tie the reviews to the session that started the eval.
+const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(PI_|PINOTE_|GIT_)/.test(key) || key === "PI_CODING_AGENT_DIR"));
+const git = async (cwd: string, ...args: string[]) => (await exec("git", args, { cwd, env, maxBuffer: 1 << 26 })).stdout.trim();
+const read = (path: string) => JSON.parse(readFileSync(path, "utf8"));
+
+function count(name: "runs" | "jobs") {
+	const value = Number(values[name]);
+	if (!Number.isInteger(value) || value < 1) throw new Error(`--${name} needs a positive whole number.`);
+	return value;
+}
+
+function loadCases() {
+	// Private repositories stay out of this public one.
+	const files = ["cases.json", "cases.local.json"].map(name => join(here, name)).filter(existsSync);
+	const all: Case[] = files.flatMap(read);
+	const wanted = values.cases?.split(",");
+	const unknown = wanted?.filter(id => !all.some(item => item.id === id));
+	if (unknown?.length) throw new Error(`Unknown cases: ${unknown.join(", ")}`);
+	return wanted ? all.filter(item => wanted.includes(item.id)) : all;
+}
+
+// Named refs keep the commits in this cache even if the source branch or repository goes away.
+async function fetchCommits(cases: Case[]) {
+	const cache = join(homedir(), ".cache", "pi-review-eval.git");
+	mkdirSync(cache, { recursive: true });
+	await git(cache, "init", "--quiet", "--bare");
+	for (const { repo, base, head, previous = [] } of cases) {
+		for (const sha of [base, head, ...previous.map(round => round.head)]) {
+			const pinned = await git(cache, "rev-parse", "--quiet", "--verify", `refs/eval/${sha}`).catch(() => "");
+			if (pinned !== sha) await git(cache, "fetch", "--quiet", "--no-tags", repo, `${sha}:refs/eval/${sha}`);
+		}
+	}
+	return cache;
+}
+
+function report(cases: Case[], attempts: Attempt[]) {
+	const rows = score(cases, attempts);
+	if (!rows.length) return;
+	console.log("\n" + table(rows));
+	for (const { case: id, error, result } of attempts) if (error || result?.status !== "completed") console.log(`\nFailed ${id}: ${error ?? result?.summary}`);
+	const open = rows.filter(row => row.unlabelledTitles.length);
+	if (open.length) console.log("\nCheck these blockers against the code, add a label, then use --rescore:");
+	for (const { id, unlabelledTitles } of open) for (const title of unlabelledTitles) console.log(`  ${id}: ${title}`);
+}
+
+async function main() {
+	if (values.help) return console.log(help);
+	const cases = loadCases();
+	if (values.rescore) return report(cases, read(values.rescore).attempts);
+	const runs = count("runs"), jobs = count("jobs");
+	if (!values.model !== !values.thinking) throw new Error("Use --model and --thinking together.");
+	const saved = values.model ? undefined : read(join(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"), "review.json"));
+	const reviewer = { model: values.model ?? saved.model, thinking: values.thinking ?? saved.thinking } as Job["reviewer"];
+	if (!reviewer.model || !reviewer.thinking) throw new Error("Set a reviewer model and thinking level in /pi-review, or use --model and --thinking.");
+	const cache = await fetchCommits(cases);
+	const usd = cases.reduce((sum, item) => sum + item.usd, 0) * runs;
+	console.log(`${cases.length} cases × ${runs} runs with ${reviewer.model} ${reviewer.thinking}. Earlier reviews of these commits suggest about $${usd.toFixed(2)} at list price.`);
+	if (values["dry-run"]) return;
+
+	const started = new Date().toISOString();
+	const out = join(here, "results", started.replaceAll(":", "-"));
+	mkdirSync(out, { recursive: true });
+	const attempts: Attempt[] = [];
+	const meta = { started, reviewer, commit: await git(here, "rev-parse", "HEAD"), dirty: !!await git(here, "status", "--porcelain", "--", "../src") };
+	// Interleave cases so an interrupted eval still covers all of them.
+	const queue = Array.from({ length: runs }, () => cases).flat();
+	const total = queue.length;
+	async function work() {
+		for (let item = queue.shift(); item; item = queue.shift()) {
+			const attempt = await runCase(item, cache, reviewer, out);
+			attempts.push(attempt);
+			writeFileSync(join(out, "results.json"), JSON.stringify({ ...meta, attempts }, null, 2) + "\n");
+			console.log(`${attempts.length}/${total} ${item.id}: ${attempt.error ?? `${attempt.result!.outcome}, ${attempt.result!.findings.length} findings`}`);
+		}
+	}
+	await Promise.all(Array.from({ length: jobs }, work));
+	report(cases, attempts);
+	console.log(`\nSaved ${join(out, "results.json")}`);
+}
+
+async function runCase(item: Case, cache: string, reviewer: Job["reviewer"], out: string): Promise<Attempt> {
+	// The reviewer sees this path. Keep it ordinary, so it can't tell an eval from real work.
+	const dir = mkdtempSync(join(tmpdir(), "work-"));
+	const cwd = join(dir, basename(item.repo, ".git")), branch = basename(dir);
+	try {
+		await git(cache, "worktree", "add", "--quiet", "-b", branch, cwd, item.head);
+		const job: Job = { item, cwd, branch: `refs/heads/${branch}`, reviewer, out: join(dir, "attempt.json") };
+		const path = join(dir, "job.json");
+		writeFileSync(path, JSON.stringify(job));
+		const pi = exec("pi", ["--print", "--no-approve", "--no-context-files", "--session-dir", join(out, "sessions"), "-e", join(here, "extension.ts"),
+			`/review-eval ${path}`], { cwd, env, maxBuffer: 1 << 26 });
+		pi.child.stdin!.end(); // Pi waits for piped input first.
+		await pi;
+		return read(job.out);
+	} catch (error) {
+		return { case: item.id, error: String(error) };
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+		await git(cache, "worktree", "prune");
+		await git(cache, "branch", "--quiet", "-D", branch).catch(() => {});
+	}
+}
+
+await main().catch(error => { console.error(error.message); process.exitCode = 1; });

@@ -1,0 +1,50 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { getAgentDir, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { AdaptiveReviewer } from "../src/adaptive.ts";
+import { worktree } from "../src/git.ts";
+import { save } from "../src/history.ts";
+import { launchOptions } from "../src/launch.ts";
+import { parsePin } from "../src/models.ts";
+import { review } from "../src/review.ts";
+import { createReviewer } from "../src/reviewer.ts";
+import type { Input, Run } from "../src/schema.ts";
+import { readSettings } from "../src/settings.ts";
+import type { Attempt, Case } from "./score.ts";
+
+export interface Job { item: Case; cwd: string; branch: string; reviewer: NonNullable<Input["reviewer"]>; out: string }
+
+// Runs this checkout's reviewer inside a normal Pi process, so providers and the pi-context preset load as usual.
+export default function evaluation(pi: ExtensionAPI) {
+	pi.registerCommand("review-eval", {
+		description: "Run one pi-review accuracy case",
+		async handler(path, ctx) {
+			const { item, cwd, branch, reviewer: forced, out }: Job = JSON.parse(readFileSync(path.trim(), "utf8"));
+			const attempt: Attempt = { case: item.id };
+			try {
+				const { signal } = new AbortController();
+				const agentDir = getAgentDir();
+				const settings = readSettings(join(agentDir, "review.json"));
+				const tree = await worktree(cwd, ".", signal);
+				if (item.previous) {
+					mkdirSync(tree.dir, { recursive: true, mode: 0o700 });
+					save(tree.dir, item.previous.map(({ head, findings, limits = [] }, i): Run => ({
+						branch, target: item.base, tip: item.base, mergeBase: item.base, base: item.base, head, cycle: 1, round: i + 1, scope: "full",
+						model: forced.model, thinking: forced.thinking, requirements: item.requirements ?? "", status: "completed",
+						outcome: findings.length ? "changes_required" : "incomplete", rereview: true, summary: "Reviewed the branch.",
+						findings: findings.map((finding, n) => ({ ...finding, id: `R${i + 1}-F${n + 1}` })), limits, partial: limits.length > 0, durationMs: 0,
+					})));
+				}
+				const launch = await launchOptions(pi.events, parsePin(forced.model), cwd, signal, settings.providerExtensions, settings.contextPreset);
+				attempt.preset = launch.env.PI_CONTEXT_FINGERPRINT ?? "none";
+				let run: Run | undefined, toolCalls = 0;
+				const { reviewer, model } = await createReviewer(pi.events, ctx, settings, cwd, () => {}, () => { toolCalls++; },
+					new Set(), new AdaptiveReviewer(agentDir, () => false), signal, forced);
+				const { status, outcome, findings, limits, blocked, summary, sessionId } = await review(tree,
+					{ base: item.base, requirements: item.requirements }, { ...settings, thinking: forced.thinking }, model, signal, reviewer, current => { run = current; });
+				Object.assign(attempt, { result: { status, outcome, findings, limits, blocked, summary, sessionId }, usd: run?.cost, durationMs: run?.durationMs, toolCalls });
+			} catch (error) { attempt.error = String(error); }
+			writeFileSync(out, JSON.stringify(attempt));
+		},
+	});
+}
