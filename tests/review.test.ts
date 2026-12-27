@@ -250,8 +250,9 @@ for (const prune of [false, true]) test(`rewrite starts a fresh cycle with the o
 
 test("ancestry errors other than a missing old object propagate", async t => {
 	const { cwd, git, head } = await fixture(t);
-	await assert.rejects(ancestor(cwd, git("rev-parse", "HEAD:code"), head), /merge-base/);
-	await assert.rejects(ancestor(cwd, head, "missing"), /merge-base/);
+	const signal = new AbortController().signal;
+	await assert.rejects(ancestor(cwd, git("rev-parse", "HEAD:code"), head, signal), /merge-base/);
+	await assert.rejects(ancestor(cwd, head, "missing", signal), /merge-base/);
 });
 
 test("same-tree fix falls back to a full review in the same cycle and next round", async t => {

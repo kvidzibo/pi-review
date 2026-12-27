@@ -27,13 +27,13 @@ function decide(run: Run, settings: Settings) {
 export async function review({ cwd, dir }: Worktree, input: Input, settings: Settings, model: string,
 	signal: AbortSignal, reviewer: Reviewer, progress?: (run: Run, attempt: number) => void): Promise<Result> {
 	return locked(dir, async runs => {
-		const name = await branch(cwd);
+		const name = await branch(cwd, signal);
 		const last = runs.at(-1)?.branch === name ? runs.at(-1) : undefined;
-		const target = input.base ?? last?.target ?? await defaultTarget(cwd);
-		const tip = await commit(cwd, target);
-		const head = await commit(cwd, "HEAD");
-		const mergeBase = (await git(cwd, ["merge-base", tip, head])).trim();
-		const continuing = last && last.tip === tip && last.mergeBase === mergeBase && await ancestor(cwd, last.head, head);
+		const target = input.base ?? last?.target ?? await defaultTarget(cwd, signal);
+		const tip = await commit(cwd, target, signal);
+		const head = await commit(cwd, "HEAD", signal);
+		const mergeBase = (await git(cwd, ["merge-base", tip, head], false, signal)).trim();
+		const continuing = last && last.tip === tip && last.mergeBase === mergeBase && await ancestor(cwd, last.head, head, signal);
 		const attempt = runs.length + 1;
 		const cycle = continuing ? last.cycle : attempt;
 		const prior = runs.filter(r => r.cycle === cycle);
@@ -44,7 +44,7 @@ export async function review({ cwd, dir }: Worktree, input: Input, settings: Set
 		// A new commit can still have the last reviewed tree. Only narrow a nonempty fix diff.
 		const trees = [`${mergeBase}^{tree}`, `${head}^{tree}`];
 		if (previous) trees.push(`${previous.head}^{tree}`);
-		const [fullTree, headTree, previousTree] = (await git(cwd, ["rev-parse", ...trees])).trim().split("\n");
+		const [fullTree, headTree, previousTree] = (await git(cwd, ["rev-parse", ...trees], false, signal)).trim().split("\n");
 		const small = previous && previousTree !== headTree;
 		const base = small ? previous.head : mergeBase;
 		if (!small && fullTree === headTree) throw new Error("No committed changes in the selected range.");

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Stopping a review during range discovery now cancels the active Git command and frees the worktree for an immediate retry.
+
 - Label the review CLI section and live rule via `context:sources-v1`.
 
 - Show review costs on live and saved cards and in Reviews. Toggle the session total with **Bottom bar → Combined cost** in either format.
