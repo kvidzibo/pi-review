@@ -10,6 +10,7 @@ const env: NodeJS.ProcessEnv = { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_OPT
 for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX"]) delete env[key];
 
 export async function git(cwd: string, args: string[], allowOne = false, signal?: AbortSignal) {
+	signal?.throwIfAborted();
 	try {
 		const { stdout } = await exec("git", [...gitOptions, ...args],
 			{ cwd, env, signal, timeout: 15000, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" });
@@ -27,31 +28,34 @@ export async function worktree(parent: string, path = ".", signal?: AbortSignal)
 	const dir = join((await git(cwd, ["rev-parse", "--absolute-git-dir"], false, signal)).replace(/\n$/, ""), "pi-review");
 	return { cwd, dir, sessionCwd };
 }
-export async function commit(cwd: string, ref: string) {
-	return (await git(cwd, ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`])).trim();
+export async function commit(cwd: string, ref: string, signal?: AbortSignal) {
+	return (await git(cwd, ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`], false, signal)).trim();
 }
-export async function branch(cwd: string) {
-	return (await git(cwd, ["symbolic-ref", "-q", "HEAD"], true)).trim() || "detached";
+export async function branch(cwd: string, signal?: AbortSignal) {
+	return (await git(cwd, ["symbolic-ref", "-q", "HEAD"], true, signal)).trim() || "detached";
 }
-export async function defaultTarget(cwd: string) {
-	const remotes = (await git(cwd, ["remote"])).trim().split("\n").filter(Boolean);
+export async function defaultTarget(cwd: string, signal?: AbortSignal) {
+	const remotes = (await git(cwd, ["remote"], false, signal)).trim().split("\n").filter(Boolean);
 	if (remotes.length === 1) {
-		const target = (await git(cwd, ["symbolic-ref", "-q", `refs/remotes/${remotes[0]}/HEAD`], true)).trim();
+		const target = (await git(cwd, ["symbolic-ref", "-q", `refs/remotes/${remotes[0]}/HEAD`], true, signal)).trim();
 		if (target) return target;
 	}
-	const names = (await git(cwd, ["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"]))
+	const names = (await git(cwd, ["for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes"], false, signal))
 		.split("\n").filter(ref => /^refs\/(heads|remotes\/[^/]+)\/(main|master)$/.test(ref));
 	if (names.length !== 1) throw new Error("No unambiguous default branch. Supply base explicitly.");
 	return names[0];
 }
-export async function ancestor(cwd: string, old: string, head: string) {
+export async function ancestor(cwd: string, old: string, head: string, signal?: AbortSignal) {
 	try {
-		return (await git(cwd, ["merge-base", old, head], true)).trim() === old;
+		return (await git(cwd, ["merge-base", old, head], true, signal)).trim() === old;
 	} catch (error) {
 		// A rewrite can leave only the saved SHA after Git prunes the old commit.
 		if ((error as { code?: number }).code === 128) {
-			try { await git(cwd, ["cat-file", "-e", old]); }
-			catch (probe) { if ((probe as { code?: number }).code === 1) return false; }
+			try { await git(cwd, ["cat-file", "-e", old], false, signal); }
+			catch (probe) {
+				if (signal?.aborted) throw probe;
+				if ((probe as { code?: number }).code === 1) return false;
+			}
 		}
 		throw error;
 	}
