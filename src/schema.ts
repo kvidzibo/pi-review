@@ -57,7 +57,7 @@ const diffSize = Type.Optional(Type.Union([Type.Null(), Type.Object({
 }, strict)]));
 
 // Older sessions have no thinking level; don't infer one from current settings.
-export const cardResult = Type.Object({ ...result.properties, cost: Type.Optional(Type.Number({ minimum: 0 })), thinking: Type.Optional(Type.String()) }, strict);
+export const cardResult = Type.Object({ ...result.properties, diffSize, cost: Type.Optional(Type.Number({ minimum: 0 })), thinking: Type.Optional(Type.String()) }, strict);
 export type CardResult = Static<typeof cardResult>;
 export const sessionReview = Type.Object({
 	parentId: Type.String(), cwd: Type.String(), durationMs: Type.Number({ minimum: 0 }), result: cardResult,
@@ -77,7 +77,7 @@ export const legacyValidation = Type.Array(Type.Object({
 	check: text(256), result: StringEnum(["passed", "failed", "inconclusive"] as const), details: Type.Optional(Type.String({ maxLength: 4096 })),
 }, strict), { maxItems: 64 });
 
-export interface Run extends Omit<CardResult, "report"> {
+export interface Run extends Omit<CardResult, "report" | "diffSize"> {
 	reportFailed?: boolean;
 	interruptedFindings?: Result["findings"];
 	branch: string;

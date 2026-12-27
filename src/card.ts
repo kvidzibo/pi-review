@@ -183,7 +183,7 @@ export function reviewCard(r: ReviewDisplay, theme: Theme, options: CardOptions)
 
 		const metadata = [muted(plain(r.head.slice(0, 10))), muted(plain(r.model))];
 		if (r.thinking) metadata.push(muted(`thinking: ${plain(r.thinking)}`));
-		if (r.status === "running" && r.diffSize !== undefined) metadata.push(diffLabel(r.diffSize, theme));
+		if (r.diffSize !== undefined) metadata.push(diffLabel(r.diffSize, theme));
 		fields(metadata, r.status !== "running" && r.outcome === "clean" && !r.findings.length ? muted("No findings") : "");
 		if (r.status === "running" && r.pace) lines.push(paceLine(r.pace, theme));
 		if (r.fallback) lines.push(theme.fg("warning", `Fallback from ${plain(r.fallback.from)}: ${plain(r.fallback.reason)}`));

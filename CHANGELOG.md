@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep the pinned diff size on finished review cards. Previously it disappeared when the review ended.
+
 - Review reports, plans and other text files with `/review file PATH`, `--file` or `files`. The reviewer checks claims, assumptions and reasoning against the repository at HEAD. No commit is needed, and code review rounds are unaffected.
 
 - Tell the parent agent to commit first, then run the review alone with a long timeout. Agents sometimes started a review alongside the commit and reviewed the old code.

@@ -28,7 +28,7 @@ export default function piReview(pi: ExtensionAPI) {
 	else registerCli(pi, run);
 	pi.registerEntryRenderer("pi-review", ({ data }, options, theme) => {
 		if (!Value.Check(sessionReview, data) || !data.cli) return;
-		return reviewCard(data.result, theme, { expanded: options.expanded, outputPad: 1,
+		return reviewCard({ ...data.result, diffSize: data.diffSize }, theme, { expanded: options.expanded, outputPad: 1,
 			key: options.keyText("app.tools.expand"), durationMs: data.durationMs, cwd: data.cwd });
 	});
 }
@@ -164,7 +164,7 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 				refresh();
 			});
 			shown = ctx.mode === "tui" ? { ...r, round: attempt! } : r;
-			return { result: r, details: card(shown, current!), durationMs: performance.now() - started };
+			return { result: r, details: { ...card(shown, current!), ...(display && { diffSize: size ?? null }) }, durationMs: performance.now() - started };
 		} catch (error) {
 			// A persistence error after the first progress update still consumed a visible round.
 			failedDuration = performance.now() - started;
