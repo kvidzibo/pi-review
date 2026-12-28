@@ -17,7 +17,8 @@ import { registerReviewTool } from "./tool.ts";
 export { parseSettings } from "./settings.ts";
 
 export default function piReview(pi: ExtensionAPI) {
-	if (process.env.PI_REVIEW_WORKER || process.env.PI_DELEGATE_CHILD === "1" || process.env.PI_REVIEW_WRAPPER_ACTIVE === "1") return;
+	// Reviews belong to the parent. Pi Child marks its workers with a depth, pi-delegate with its own flag.
+	if (process.env.PI_REVIEW_WORKER || Number(process.env.PI_SUBAGENT_DEPTH) >= 1 || process.env.PI_DELEGATE_CHILD === "1" || process.env.PI_REVIEW_WRAPPER_ACTIVE === "1") return;
 	// Bind the prompt, preview and tool registry together for this extension lifetime.
 	const agentDir = getAgentDir();
 	let agentInterface = defaults.agentInterface;

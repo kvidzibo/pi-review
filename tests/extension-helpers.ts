@@ -12,6 +12,7 @@ import { type ProviderResponse } from "@earendil-works/pi-ai";
 import { registerReviews } from "../src/index.ts";
 
 // Node runs each test file in its own process. Exercise the parent entrypoint even in a child CI shell.
+delete process.env.PI_SUBAGENT_DEPTH;
 delete process.env.PI_DELEGATE_CHILD;
 delete process.env.PI_REVIEW_WRAPPER_ACTIVE;
 

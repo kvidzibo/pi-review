@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Don’t load in Pi Child workers. They received the parent’s review instructions, including “commit first”, although reviews belong to the parent.
+
 - Keep the pinned diff size on finished review cards. Previously it disappeared when the review ended.
 
 - Review all text files in a folder with `/review file DIR`, `--file` or `files`. Git-ignored files inside are left out unless the folder itself is ignored. Adding a file doesn't restart the folder's rounds.

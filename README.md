@@ -107,6 +107,8 @@ Finished cards with blocking findings and the after-task and saved review summar
 
 The reviewer always has pinned inspection tools, Codemode and structured reporting. There is no separate Bash-only mode. Old boolean `bashOnly` settings are ignored.
 
+pi-review doesn’t load in Pi Child or pi-delegate workers, so only the parent gets its instructions, tool and commands.
+
 Only the CLI interface needs Bash in the parent session. The reviewer itself has no Bash tool. Inspect live dependencies and run tests separately.
 
 Reviewer `codemode` runs JavaScript in a fresh QuickJS sandbox to batch and filter results from `read_file`, `grep`, `find` and `ls`. It does not inherit Pi’s other tools or script state. Each script has 30 seconds, 16 calls and 16,000 output characters. The reviewer must call `git`, `log_an_issue` and `finish_review` directly. Scripts cannot satisfy pinned diff coverage.

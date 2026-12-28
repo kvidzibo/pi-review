@@ -524,6 +524,18 @@ for (const only of [false, true]) test(`Pi sends only the session command and ru
 	assert.deepEqual(preview(), [startup]);
 });
 
+test("Pi Child workers get no review instructions, tool or commands", async t => {
+	process.env.PI_SUBAGENT_DEPTH = "1";
+	t.after(() => { delete process.env.PI_SUBAGENT_DEPTH; });
+	const { answers, requests, session, preview } = await parentSession(t);
+	assert.deepEqual(preview(), []);
+	assert.ok(!session.extensionRunner.getCommand("review"));
+	answers.push([]);
+	await session.prompt("Run the tests");
+	assert.ok(session.getActiveToolNames().includes("bash"));
+	assert.doesNotMatch(String(requests[0].messages[0].content), /cli\.mjs|pi_review|Commit first/);
+});
+
 test("reload switches the parent request and Pi Context preview together, without stale instructions or schemas", async t => {
 	const { cwd, answers, requests, session, sessionManager, eventBus, preview } = await parentSession(t);
 	const sources = () => {
