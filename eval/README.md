@@ -31,6 +31,8 @@ Failed reviews are listed separately and don't affect accuracy.
 
 Pi 1.12.0, 3 runs per case, all scored with the same labels. Astra and Sol were recorded on 2026-12-27 at `bf5d53a` and `29b0789`, Terra max and Sonnet later that day at `0cf1040`, and Terra medium on 2026-12-28 at `9d14a4b`. The code review instructions are the same in all four. The saved results are not in Git.
 
+These runs predate leaving undecodable files to the main agent. Then, `blocked-unreadable-media` had to end as blocked. Now it must not, so rerun it before comparing **blocked ok**.
+
 | Reviewer | target | all real | severity ok | false blockers | arguable blockers | clean cases with blockers | blocked ok | failed | USD/run | s/run |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `openai-codex/gpt-6.3-astra` medium | 11/15 | 53/111 | 52/53 | 2 | 23 | 6/12 | 30/30 | 0 | 0.37 | 63 |

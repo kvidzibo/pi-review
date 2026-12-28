@@ -15,7 +15,7 @@ import { reviewTools, type Event } from "./worker.ts";
 
 const defaultMethodology = `Assess the entire review range for concrete correctness, security and regression risks. Inspect relevant callers, guards and tests before reporting. For a fix-only patch, check the fixes and regressions they introduce. Ignore style, speculation and unrelated pre-existing issues.
 Include each confirmed defect's trigger, impact and decisive evidence.
-For binary notices (including -diff text), submodule changes or suspect encoding, use available tools to inspect the relevant pinned content. Prefer format-aware decoding to a header dump.
+For binary notices (including -diff text), submodule changes or suspect encoding, inspect the relevant pinned content if your tools can read it.
 Inspect generated artifacts for consistency with the code that produces them.`;
 
 const fileMethodology = `Assess whether readers can rely on the files under review. Apply any code review checks only to code the files propose.
@@ -40,6 +40,7 @@ function instructions(replaceMethodology: boolean, files: boolean) {
 	const gaps = files
 		? "The parent agent runs commands, tests and web lookups. Do not attempt them."
 		: `SVG and large diff omission notices satisfy diff delivery. Inspect relevant omitted content with targeted pinned reads or searches. Report material gaps in limits, not omission or binary notices themselves.
+Leave images, audio, archives and other binaries your tools can't decode to the parent agent. They are not limits or skipped diffs and never set blocked, even when the change depends on them. Name the relevant files in a second summary sentence, e.g. "Not decoded: assets/icon.webp." Group many by folder.
 Report missing third-party source as a limit only when repository evidence points to a specific correctness or compatibility risk you cannot resolve without it. Otherwise, leave runtime behavior such as how a UI library renders multiline prompts to the parent agent.`;
 	const checks = files ? "" : `
 The parent agent handles builds, tests, runtime checks, artifact regeneration and checksum verification. Do not report inability to perform these checks as gaps. For example, if you inspected the patch and relevant context but could not recompute checksums, return limits: [].`;
