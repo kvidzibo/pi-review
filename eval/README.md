@@ -59,7 +59,7 @@ Targets (where a case has them), then all confirmed defects:
 
 ### Recommendation
 
-- **Reviewer: Astra medium.** It found 11 of 15 targets in about a minute, never failed, and raised a quarter as many arguable blockers as Terra.
+- **Reviewer: Astra medium.** It found 11 of 15 targets in about a minute, never failed, and raised a quarter as many arguable blockers as Terra max.
 - **Fallback: Sol medium.** It never failed and is cheap, though it asked for changes on every clean run. It uses the same provider as Astra, so it doesn't help when that provider's quota runs out. Sonnet would, but it misses most defects.
 - **Terra max for one-off reviews of risky changes**, with `--model openai-codex/gpt-6.1-terra --thinking max`. It found the most, but took six minutes per review and asked for changes on every clean run. Two of three reviews of the largest case hit the 60-turn limit, which fails the review without trying the fallback.
 - **Not Terra medium.** It is by far the cheapest and fastest, but found 3 of 15 targets, all of them the same defect. Terra needs the higher thinking level.

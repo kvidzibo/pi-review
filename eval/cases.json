@@ -250,7 +250,7 @@
       {
         "id": "pid-reuse",
         "verdict": "arguable",
-        "match": "^(?!.*(pid or leftover claim|after creating .{0,40}\\.claim)).*(lock liveness checks confuse|holder's PID does not|pid.{0,10}(reuse|recycl)|(reused?|recycled?) pid|reused process id)",
+        "match": "^(?!.*(pid or leftover claim|after creating .{0,40}\\.claim)).*(lock liveness checks confuse|holder's PID does not reliably|pid.{0,10}(reuse|recycl)|(reused?|recycled?) pid|reused process id)",
         "why": "running() checks only that the PID exists. True, but it needs a reused PID, such as a restarted container."
       },
       {
