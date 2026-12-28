@@ -12,14 +12,14 @@ import type { Input, Run } from "../src/schema.ts";
 import { readSettings } from "../src/settings.ts";
 import type { Attempt, Case } from "./score.ts";
 
-export interface Job { item: Case; cwd: string; branch: string; reviewer: NonNullable<Input["reviewer"]>; out: string }
+export interface Job { item: Case; cwd: string; branch: string; reviewer: NonNullable<Input["reviewer"]>; out: string; fullRounds?: number }
 
 // Runs this checkout's reviewer inside a normal Pi process, so providers and the pi-context preset load as usual.
 export default function evaluation(pi: ExtensionAPI) {
 	pi.registerCommand("review-eval", {
 		description: "Run one pi-review accuracy case",
 		async handler(path, ctx) {
-			const { item, cwd, branch, reviewer: forced, out }: Job = JSON.parse(readFileSync(path.trim(), "utf8"));
+			const { item, cwd, branch, reviewer: forced, out, fullRounds = Infinity }: Job = JSON.parse(readFileSync(path.trim(), "utf8"));
 			const attempt: Attempt = { case: item.id };
 			let run: Run | undefined, toolCalls = 0;
 			try {
@@ -40,15 +40,15 @@ export default function evaluation(pi: ExtensionAPI) {
 				attempt.preset = launch.env.PI_CONTEXT_FINGERPRINT ?? "none";
 				const { reviewer, model } = await createReviewer(pi.events, ctx, settings, cwd, () => {}, () => { toolCalls++; },
 					new Set(), new AdaptiveReviewer(agentDir, () => false), signal, forced);
-				// Labels cover the whole range, so later rounds must not narrow to the fix.
+				// Labels cover the whole range, so later rounds narrow to the fix only when asked.
 				await review(tree,
-					{ base: item.base, requirements: item.requirements }, { ...settings, thinking: forced.thinking, fullRounds: Infinity }, model, signal, reviewer, current => { run = current; });
+					{ base: item.base, requirements: item.requirements }, { ...settings, thinking: forced.thinking, fullRounds }, model, signal, reviewer, current => { run = current; });
 			} catch (error) { attempt.error = String(error); }
 			if (run?.reportFailed) attempt.error ??= run.summary;
 			if (run) {
 				// Keep what was paid for, even if saving the review's own history failed.
-				const { status, outcome, findings, limits, blocked, summary, sessionId, cost, durationMs } = run;
-				Object.assign(attempt, { result: { status, outcome, findings, limits, blocked, summary, sessionId }, usd: cost, durationMs, toolCalls });
+				const { status, outcome, scope, findings, limits, blocked, summary, sessionId, cost, durationMs } = run;
+				Object.assign(attempt, { result: { status, outcome, scope, findings, limits, blocked, summary, sessionId }, usd: cost, durationMs, toolCalls });
 			}
 			writeFileSync(out, JSON.stringify(attempt));
 		},

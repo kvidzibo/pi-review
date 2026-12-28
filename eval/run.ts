@@ -15,11 +15,12 @@ const help = `Replay pinned reviews with checked answers. Makes paid model calls
   --jobs N           Reviews at once (default 3)
   --cases ID,ID      Only these cases
   --model PROVIDER/ID --thinking LEVEL  Reviewer (default: review.json)
+  --full-rounds N    Review only the latest fix after N earlier rounds (default: always the whole range)
   --rescore FILE     Score saved results again with the current labels, without model calls`;
 
 const options = {
 	"dry-run": { type: "boolean" }, help: { type: "boolean" }, runs: { type: "string", default: "3" }, jobs: { type: "string", default: "3" },
-	cases: { type: "string" }, model: { type: "string" }, thinking: { type: "string" }, rescore: { type: "string" },
+	cases: { type: "string" }, model: { type: "string" }, thinking: { type: "string" }, "full-rounds": { type: "string" }, rescore: { type: "string" },
 } as const;
 const { values } = parseArgs({ options });
 process.umask(0o077); // The cache and results can hold private code.
@@ -42,7 +43,7 @@ const read = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 const inputs = ({ base, head, requirements, previous }: Case) =>
 	createHash("sha256").update(JSON.stringify([base, head, requirements, previous])).digest("hex");
 
-function count(name: "runs" | "jobs") {
+function count(name: "runs" | "jobs" | "full-rounds") {
 	const value = Number(values[name]);
 	if (!Number.isInteger(value) || value < 1) throw new Error(`--${name} needs a positive whole number.`);
 	return value;
@@ -110,7 +111,7 @@ async function main() {
 		}
 		return report(cases, attempts);
 	}
-	const runs = count("runs"), jobs = count("jobs");
+	const runs = count("runs"), jobs = count("jobs"), fullRounds = values["full-rounds"] ? count("full-rounds") : undefined;
 	if (!values.model !== !values.thinking) throw new Error("Use --model and --thinking together.");
 	const saved = values.model ? undefined : read(join(agentDir, "review.json"));
 	const reviewer = { model: values.model ?? saved.model, thinking: values.thinking ?? saved.thinking } as Job["reviewer"];
@@ -125,14 +126,14 @@ async function main() {
 	const out = join(here, "results", started.replaceAll(":", "-"));
 	mkdirSync(out, { recursive: true });
 	const attempts: Attempt[] = [];
-	const meta = { started, reviewer, pi: (await exec("pi", ["--version"], { env })).stdout.trim(), commit: await git(here, "rev-parse", "HEAD"), dirty: !!await git(here, "status", "--porcelain", "--", "../src") };
+	const meta = { started, reviewer, fullRounds, pi: (await exec("pi", ["--version"], { env })).stdout.trim(), commit: await git(here, "rev-parse", "HEAD"), dirty: !!await git(here, "status", "--porcelain", "--", "../src") };
 	// Interleave cases so an interrupted eval still covers all of them.
 	const queue = Array.from({ length: runs }, () => cases).flat();
 	const total = queue.length;
 	async function work() {
 		for (let item = queue.shift(); item; item = queue.shift()) {
 			stop.signal.throwIfAborted();
-			const attempt = await runCase(item, cache, reviewer, out);
+			const attempt = await runCase(item, cache, reviewer, out, fullRounds);
 			attempts.push({ ...attempt, inputs: inputs(item) });
 			atomic(join(out, "results.json"), JSON.stringify({ ...meta, attempts }, null, 2) + "\n");
 			// Failed reviews come back as results. An error means setup or storage is broken, which more paid reviews won't fix.
@@ -146,13 +147,13 @@ async function main() {
 	console.log(`\nSaved ${join(out, "results.json")}`);
 }
 
-async function runCase(item: Case, cache: string, reviewer: Job["reviewer"], out: string): Promise<Attempt> {
+async function runCase(item: Case, cache: string, reviewer: Job["reviewer"], out: string, fullRounds?: number): Promise<Attempt> {
 	// The reviewer sees this path. Keep it ordinary, so it can't tell an eval from real work.
 	const dir = mkdtempSync(join(tmpdir(), "work-"));
 	const cwd = join(dir, basename(item.repo, ".git")), branch = basename(dir);
 	try {
 		await git(cache, "worktree", "add", "--quiet", "-b", branch, cwd, item.head);
-		const job: Job = { item, cwd, branch: `refs/heads/${branch}`, reviewer, out: join(dir, "attempt.json") };
+		const job: Job = { item, cwd, branch: `refs/heads/${branch}`, reviewer, out: join(dir, "attempt.json"), fullRounds };
 		const path = join(dir, "job.json");
 		writeFileSync(path, JSON.stringify(job));
 		const pi = exec("pi", ["--print", "--no-approve", "--no-context-files", "--session-dir", join(out, "sessions"), "-e", join(here, "extension.ts"),

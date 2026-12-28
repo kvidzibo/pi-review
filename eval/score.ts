@@ -36,7 +36,7 @@ export interface Attempt {
 	case: string;
 	/** Fingerprint of what the reviewer was given. */
 	inputs?: string;
-	result?: Pick<Result, "status" | "outcome" | "findings" | "limits" | "blocked" | "summary" | "sessionId">;
+	result?: Pick<Result, "status" | "outcome" | "findings" | "limits" | "blocked" | "summary" | "sessionId"> & Partial<Pick<Result, "scope">>;
 	error?: string;
 	usd?: number;
 	durationMs?: number;
