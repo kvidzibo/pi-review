@@ -72,6 +72,7 @@ test("the pinned original findings match their own labels", () => {
 	assert.deepEqual(labelled("disputed-kitty-tab", [{ title: "Retrying actions on assigned open tasks duplicates work", evidence: "Each retry creates more copies" }]), ["retry-copies"]);
 	assert.deepEqual(labelled("incomplete-empty-claim", ["PID reuse makes a dead writer appear alive", "The PID can be reused. A crash before writing the PID leaves an empty claim."].map(evidence =>
 		({ title: "Leftover lock or claim files can still stall logging", evidence }))), ["pid-reuse", "empty-claim"]);
+	assert.deepEqual(labelled("incomplete-empty-claim", titles("Mode changes are omitted from the session deduplication key")), ["mode-key"]);
 	// A vague title is judged by its evidence: a stranded claim is the target, a reused PID alone is not.
 	assert.deepEqual(labelled("regression-claim-crash", [
 		{ title: "An orphaned history lock can stall logging", evidence: "PID reuse makes running() treat an unrelated live process as the lock owner" },

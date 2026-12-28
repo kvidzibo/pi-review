@@ -8,6 +8,12 @@
     "usd": 0.28,
     "labels": [
       {
+        "id": "mode-key",
+        "verdict": "false",
+        "match": "mode changes are (skipped by|omitted from)|include mode in the session",
+        "why": "Pi sets the mode once per process and this cache lives in memory, so the mode cannot change under it."
+      },
+      {
         "id": "part-order",
         "verdict": "arguable",
         "match": "(order of|reordering (between|whole)|reordered) (prompt|system) sections",
@@ -223,6 +229,12 @@
       }
     ],
     "labels": [
+      {
+        "id": "mode-key",
+        "verdict": "false",
+        "match": "mode changes are (skipped by|omitted from)|include mode in the session",
+        "why": "Pi sets the mode once per process and this cache lives in memory, so the mode cannot change under it."
+      },
       {
         "id": "part-order",
         "verdict": "arguable",
@@ -455,6 +467,12 @@
     ],
     "labels": [
       {
+        "id": "mode-key",
+        "verdict": "false",
+        "match": "mode changes are (skipped by|omitted from)|include mode in the session",
+        "why": "Pi sets the mode once per process and this cache lives in memory, so the mode cannot change under it."
+      },
+      {
         "id": "project-spacing",
         "verdict": "real",
         "severity": [
@@ -510,7 +528,7 @@
           "low",
           "medium"
         ],
-        "match": "crash between the log append|interrupted append|partial (append|write|line|record|entr)|mid-append|cut.?off|fragment|torn|unterminated|duplicate (event|entr)",
+        "match": "crash between (the log )?append|interrupted append|partial (append|write|line|record|entr)|mid-append|cut.?off|fragment|torn|unterminated|duplicate (event|entr)",
         "why": "Ran it: a cut-off last line is never repaired, so the next entry joins it."
       },
       {
@@ -581,7 +599,7 @@
       {
         "id": "tool-key",
         "verdict": "arguable",
-        "match": "named like a tool",
+        "match": "named like a tool|section names can overwrite other logged parts",
         "why": "Ran it: a section named tool:read is overwritten by the read tool. Needs an extension that picks such a name."
       },
       {
