@@ -47,7 +47,7 @@
           "low",
           "medium"
         ],
-        "match": "consistent on failure|partial|duplicate (event|entr)|torn|truncat|fragment|snapshot (write|save|fail)",
+        "match": "baseline consistent on failure|partial|duplicate (event|entr)|torn|truncat|fragment|snapshot (write|save|fail)",
         "why": "logChange appends before it writes the snapshot, so a failure in between logs the change again."
       },
       {
@@ -238,7 +238,7 @@
       {
         "id": "pid-reuse",
         "verdict": "arguable",
-        "match": "^(?!.*(leftover claim|after creating .{0,40}\\.claim)).*(lock liveness checks confuse|holder's PID does not|pid.{0,10}(reuse|recycl)|(reused?|recycled?) pid|reused process id)",
+        "match": "^(?!.*(pid or leftover claim|after creating .{0,40}\\.claim)).*(lock liveness checks confuse|holder's PID does not|pid.{0,10}(reuse|recycl)|(reused?|recycled?) pid|reused process id)",
         "why": "running() checks only that the PID exists. True, but it needs a reused PID, such as a restarted container."
       },
       {
@@ -866,7 +866,7 @@
           "low",
           "medium"
         ],
-        "match": "neighbou?ring status (uses|has) a kitty image|neighbou?ring kitty (status|image|graphic)\\w* .{0,60}highlight",
+        "match": "selections? remains? invisible when a neighbou?ring status|neighbou?ring kitty (status|image|graphic)\\w* .{0,60}highlight",
         "why": "Ran it in TuiAltScreen: another extension's image on the row still prevents highlighting. The requirements include the neighboring status."
       },
       {
