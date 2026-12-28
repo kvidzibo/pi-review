@@ -26,13 +26,13 @@
           "low",
           "medium"
         ],
-        "match": "(project|AGENTS\\.md|separator|whitespace).{0,60} logs? (spurious|false)",
+        "match": "AGENTS\\.md logs? (spurious|false)|(separator|whitespace) that logs spurious",
         "why": "Ran it with Pi's layout: a project file leaves an extra blank line, so switching to a project without one logs a change. The README leaves project files out."
       },
       {
         "id": "opaque-wrapper",
         "verdict": "arguable",
-        "match": "(opaque|unstructured) prompts",
+        "match": "wrappers (from opaque|create false changes in unstructured) prompts",
         "why": "True that a plain-text prompt keeps the empty project_context wrapper. Pi sends sections; only another extension or a forced prompt does this."
       },
       {
@@ -44,7 +44,7 @@
       {
         "id": "warning-once",
         "verdict": "arguable",
-        "match": "recovered log|new logging failure after",
+        "match": "recovered log\\w* (failure|error|never)|new logging failure after",
         "why": "True that historyFailed is never cleared, so a second outage after a recovery gives no notice. One warning per process is deliberate."
       },
       {
@@ -238,7 +238,7 @@
       {
         "id": "opaque-wrapper",
         "verdict": "arguable",
-        "match": "(opaque|unstructured) prompts",
+        "match": "wrappers (from opaque|create false changes in unstructured) prompts",
         "why": "True that a plain-text prompt keeps the empty project_context wrapper. Pi sends sections; only another extension or a forced prompt does this."
       },
       {
@@ -250,7 +250,7 @@
       {
         "id": "warning-once",
         "verdict": "arguable",
-        "match": "recovered log|new logging failure after",
+        "match": "recovered log\\w* (failure|error|never)|new logging failure after",
         "why": "True that historyFailed is never cleared, so a second outage after a recovery gives no notice. One warning per process is deliberate."
       },
       {
@@ -262,7 +262,7 @@
       {
         "id": "pid-reuse",
         "verdict": "arguable",
-        "match": "^(?!.*leftover claim).*(liveness checks|holder's PID|pid.{0,10}(reuse|recycl)|(reused?|recycled?) pid|reused process id)",
+        "match": "^(?!.*(leftover claim|after creating .{0,40}\\.claim)).*(lock liveness checks confuse|holder's PID does not|pid.{0,10}(reuse|recycl)|(reused?|recycled?) pid|reused process id)",
         "why": "running() checks only that the PID exists. True, but it needs a reused PID, such as a restarted container."
       },
       {
@@ -273,7 +273,7 @@
           "low",
           "medium"
         ],
-        "match": "orphaned history lock can stall|leftover lock can permanently disable|\\bclaim|(crash|kill|interrupt)\\w*.{0,40}(recover|lock)",
+        "match": "\\bclaim|(crash|kill|interrupt)\\w*.{0,40}(recover|lock)",
         "why": "Ran it: with a dead lock and a leftover claim, every write times out with EEXIST."
       },
       {
@@ -461,13 +461,13 @@
           "low",
           "medium"
         ],
-        "match": "(project|AGENTS\\.md|separator|whitespace).{0,60} logs? (spurious|false)",
+        "match": "AGENTS\\.md logs? (spurious|false)|(separator|whitespace) that logs spurious",
         "why": "Ran it with Pi's layout: a project file leaves an extra blank line, so switching to a project without one logs a change. The README leaves project files out."
       },
       {
         "id": "warning-once",
         "verdict": "arguable",
-        "match": "recovered log|new logging failure after",
+        "match": "recovered log\\w* (failure|error|never)|new logging failure after",
         "why": "True that historyFailed is never cleared, so a second outage after a recovery gives no notice. One warning per process is deliberate."
       },
       {
@@ -491,7 +491,7 @@
       {
         "id": "lock-wait",
         "verdict": "arguable",
-        "match": "stalled (history )?lock",
+        "match": "stalled history lock delays",
         "why": "True that a request waits up to 2 s for a stalled writer. The wait is bounded and deliberate."
       },
       {
@@ -626,7 +626,7 @@
       {
         "id": "inline-span",
         "verdict": "arguable",
-        "match": "inline code",
+        "match": "multiline inline code",
         "why": "Ran it: a list marker inside a multiline code span makes the prompt ambiguous on head but not base. Real but contrived."
       },
       {
@@ -729,7 +729,7 @@
       {
         "id": "managed-task",
         "verdict": "arguable",
-        "match": "managed task|assigned open task",
+        "match": "actions on (assigned open|managed) tasks|managed task blocks",
         "why": "True that an edited action without start and handoff is refused on an assigned open task. Needs the opt-in and an edited action, and it says why."
       },
       {
@@ -862,7 +862,7 @@
       {
         "id": "cleanup-test",
         "verdict": "arguable",
-        "match": "image (cleanup|removal)",
+        "match": "does not check kitty image",
         "why": "True that the test does not check image deletion in fullscreen. A coverage gap; no failure was shown."
       },
       {

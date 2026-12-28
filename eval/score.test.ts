@@ -64,6 +64,14 @@ test("the pinned original findings match their own labels", () => {
 	assert.deepEqual(labelled("requirement-existing-defects", titles("Nested list-item fences render as individually selectable lines", "Nested list-item fences end up as selectable lines", "List-item fence does not end when its list item ends")), ["nested-fence", "nested-fence", "list-fence-end"]);
 	assert.deepEqual(labelled("missed-section-names", titles("Concurrent stale-lock recovery can overwrite latest out of order", "Concurrent stale-lock recovery can overwrite latest in the wrong order", "Detect changes in the order of prompt sections")), ["stale-lock-race", "stale-lock-race", "part-order"]);
 	assert.deepEqual(labelled("incomplete-empty-claim", titles("Claim cleanup races can reorder writes", "Forced prompts leak project file text without file metadata", "Later context-file additions can leak project instructions into the global log")), ["claim-race", "forced-without-metadata", "late-project-files"]);
+	assert.deepEqual(labelled("incomplete-empty-claim", titles("An empty claim leaves a permanently stalled history lock")), ["empty-claim"]);
+	assert.deepEqual(labelled("disputed-kitty-tab", [{ title: "Retrying an assigned open task leaves multiple copies", evidence: "Each retry creates more copies" }, ...titles("Allow non-handoff Kitty actions on assigned open tasks")]), ["retry-copies", "managed-task"]);
+	// A vague title is judged by its evidence: a stranded claim is the target, a reused PID alone is not.
+	assert.deepEqual(labelled("regression-claim-crash", [
+		{ title: "An orphaned history lock can stall logging", evidence: "PID reuse makes running() treat an unrelated live process as the lock owner" },
+		{ title: "An orphaned history lock can stall logging", evidence: "The PID can be reused. The same happens if a process dies in release after creating `lock.<holder>.claim`." },
+		{ title: "Missing liveness checks for .claim files permanently stall logging after a crash", evidence: "" },
+	]), ["pid-reuse", "claim-crash", "claim-crash"]);
 	assert.deepEqual(labelled("incomplete-empty-claim", titles("Interrupted appends permanently corrupt the JSONL", "Interrupted claim creation stalls all logging",
 		"Dead claim cleanup races with new claim creation",
 		"A quoted closing tag leaks excluded project file text", "Excluding a project file that quotes its closing tag logs the text after that tag", "A partial wrapper exclusion can expose project text to automatic logging", "A quoted wrapper for a loaded path still hides global edits")),
