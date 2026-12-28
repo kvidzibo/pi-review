@@ -1180,7 +1180,7 @@
           "medium",
           "high"
         ],
-        "match": "grace period|parent.death|early worker exit",
+        "match": "grace period|parent death (can terminate|loses)|early worker exit",
         "why": "The exit handler in guard.ts sends SIGKILL to the group once the parent is gone, which also ends the lifeline before its timer can call stopShells. The next commit fixes it."
       },
       {
@@ -1972,7 +1972,7 @@
           "medium",
           "high"
         ],
-        "match": "symlink.*(PI_CODING_AGENT_DIR|guard|packaged agent)|PI_CODING_AGENT_DIR.*symlink",
+        "match": "PI_CODING_AGENT_DIR at a symlink|symlink to the packaged agent",
         "why": "readPackage looks for the manifest beside the configured path without resolving links, so both guards return silently."
       },
       {

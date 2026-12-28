@@ -30,7 +30,7 @@ function setup(t: test.TestContext, answer: string) {
 import fs from "node:fs";
 if (process.argv[2] === "--version") { console.log("1.0.0"); process.exit(); }
 fs.appendFileSync(${JSON.stringify(calls)}, "x");
-const { out, item } = JSON.parse(fs.readFileSync(process.argv.at(-1).split(" ")[1], "utf8"));
+const { out, item, fullRounds } = JSON.parse(fs.readFileSync(process.argv.at(-1).split(" ")[1], "utf8"));
 ${answer}
 `, { mode: 0o755 });
 	const env: NodeJS.ProcessEnv = { ...process.env, HOME: dir, PATH: bin + delimiter + process.env.PATH, PI_CODING_AGENT_DIR: ".pi/agent" };
@@ -43,11 +43,11 @@ ${answer}
 		},
 	};
 }
-const clean = `fs.writeFileSync(out, JSON.stringify({ case: "one", usd: 0.5, durationMs: 1000, result: { status: "completed", outcome: "clean", findings: [], limits: [] } }));`;
+const clean = `fs.writeFileSync(out, JSON.stringify({ case: "one", usd: 0.5, durationMs: 1000, result: { status: "completed", outcome: "clean", findings: [], limits: [], summary: String(fullRounds) } }));`;
 
 test("runs every case, saves results, cleans up and rescores without another review", t => {
 	const { dir, item, cases, run, reviews } = setup(t, clean);
-	const first = run("--runs", "2");
+	const first = run("--runs", "2", "--full-rounds", "2");
 	assert.equal(first.status, 0, first.output);
 	assert.match(first.output, /TOTAL +2 +0 .* 2\/2 +0\.50/);
 	assert.equal(reviews(), 2);
@@ -55,6 +55,8 @@ test("runs every case, saves results, cleans up and rescores without another rev
 	assert.equal(execFileSync("git", ["-C", cache, "branch"], { encoding: "utf8" }), "");
 	const saved = join(dir, "eval/results", readdirSync(join(dir, "eval/results"))[0], "results.json");
 	assert.match(run("--rescore", saved).output, /TOTAL +2/);
+	const { fullRounds, attempts } = JSON.parse(readFileSync(saved, "utf8"));
+	assert.deepEqual([fullRounds, attempts[0].result.summary], [2, "2"]);
 	const other = { case: "private", error: "secret" };
 	writeFileSync(saved, JSON.stringify({ attempts: [...JSON.parse(readFileSync(saved, "utf8")).attempts, other] }));
 	assert.doesNotMatch(run("--rescore", saved).output, /private|secret/);

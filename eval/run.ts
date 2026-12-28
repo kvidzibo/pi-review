@@ -1,8 +1,9 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, delimiter, dirname, join, resolve } from "node:path";
+import { basename, delimiter, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { parseArgs, promisify } from "node:util";
 import { isBlocking } from "../src/findings.ts";
 import { atomic } from "../src/history.ts";
@@ -63,16 +64,10 @@ function loadCases() {
 // Named refs keep the commits in this cache even if the source branch or repository goes away.
 async function fetchCommits(cases: Case[]) {
 	const cache = join(homedir(), ".cache", "pi-review-eval.git");
-	if (!existsSync(cache)) {
-		// Evals can start together or be interrupted, so only a finished cache gets the shared name.
-		mkdirSync(dirname(cache), { recursive: true });
-		const fresh = mkdtempSync(cache + ".");
-		await git(fresh, "init", "--quiet", "--bare");
-		try { renameSync(fresh, cache); } catch (error) {
-			rmSync(fresh, { recursive: true, force: true });
-			if (!existsSync(cache)) throw error;
-		}
-	}
+	mkdirSync(cache, { recursive: true });
+	const init = () => git(cache, "init", "--quiet", "--bare");
+	// Evals started together can both lock the config. Wait and try once more.
+	await init().catch(() => delay(1000, undefined, { signal: stop.signal }).then(init));
 	for (const { id, repo, base, head, previous = [] } of cases) {
 		for (const sha of [base, head, ...previous.map(round => round.head)]) {
 			const pinned = await git(cache, "rev-parse", "--quiet", "--verify", `refs/eval/${sha}`).catch(() => "");
