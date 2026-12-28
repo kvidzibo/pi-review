@@ -71,10 +71,11 @@ test("a dry run or a mistake starts no reviews", t => {
 	env.npm_config_dry_run = "true";
 	assert.equal(run().status, 0);
 	delete env.npm_config_dry_run;
-	for (const name of ["rescore", "cases", "runs"]) {
-		env[`npm_config_${name}`] = "1";
+	for (const name of ["rescore", "cases", "runs", "full-rounds"]) {
+		const key = `npm_config_${name.replace("-", "_")}`;
+		env[key] = "1";
 		assert.match(run().output, new RegExp(`npm took --${name}`));
-		delete env[`npm_config_${name}`];
+		delete env[key];
 	}
 	for (const args of [["--rescore", ""], ["--cases", ""], ["--cases", "other"], ["--runs", "0"], ["--model", "a/b"]]) assert.equal(run(...args).status, 1, args.join(" "));
 	const label = { id: "a", verdict: "real", severity: ["low"], match: "x", why: "" };

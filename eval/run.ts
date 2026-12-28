@@ -1,8 +1,8 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, delimiter, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { parseArgs, promisify } from "node:util";
 import { isBlocking } from "../src/findings.ts";
 import { atomic } from "../src/history.ts";
@@ -63,9 +63,16 @@ function loadCases() {
 // Named refs keep the commits in this cache even if the source branch or repository goes away.
 async function fetchCommits(cases: Case[]) {
 	const cache = join(homedir(), ".cache", "pi-review-eval.git");
-	mkdirSync(cache, { recursive: true });
-	// Evals started together must not race to set up the cache.
-	if (!existsSync(join(cache, "HEAD"))) await git(cache, "init", "--quiet", "--bare");
+	if (!existsSync(cache)) {
+		// Evals can start together or be interrupted, so only a finished cache gets the shared name.
+		mkdirSync(dirname(cache), { recursive: true });
+		const fresh = mkdtempSync(cache + ".");
+		await git(fresh, "init", "--quiet", "--bare");
+		try { renameSync(fresh, cache); } catch (error) {
+			rmSync(fresh, { recursive: true, force: true });
+			if (!existsSync(cache)) throw error;
+		}
+	}
 	for (const { id, repo, base, head, previous = [] } of cases) {
 		for (const sha of [base, head, ...previous.map(round => round.head)]) {
 			const pinned = await git(cache, "rev-parse", "--quiet", "--verify", `refs/eval/${sha}`).catch(() => "");
@@ -99,7 +106,7 @@ async function main() {
 	const empty = Object.entries(values).find(([, value]) => value === "");
 	if (empty) throw new Error(`--${empty[0]} needs a value.`);
 	// npm keeps options placed before `--` for itself. Running without them could cost far more than intended.
-	const swallowed = Object.keys(options).find(name => name !== "dry-run" && process.env[`npm_config_${name}`]);
+	const swallowed = Object.keys(options).find(name => name !== "dry-run" && process.env[`npm_config_${name.replaceAll("-", "_")}`]);
 	if (swallowed) throw new Error(`npm took --${swallowed}. Put options after --, as in: npm run eval -- --${swallowed} …`);
 	const cases = loadCases();
 	if (values.rescore) {

@@ -1180,7 +1180,7 @@
           "medium",
           "high"
         ],
-        "match": "grace period|parent death|early worker exit|lifeline.*(exit|bypass)",
+        "match": "grace period|parent.death|early worker exit",
         "why": "The exit handler in guard.ts sends SIGKILL to the group once the parent is gone, which also ends the lifeline before its timer can call stopShells. The next commit fixes it."
       },
       {
@@ -1547,7 +1547,7 @@
           "medium",
           "high"
         ],
-        "match": "concurrent|second invocation|cross-process",
+        "match": "concurrent (live|offline|resume|invocation|score)|second invocation",
         "why": "active only knows the current process, so another run moves unfinished sandboxes and scans files still being written. Later commits lock the output directory."
       },
       {
@@ -2474,6 +2474,18 @@
     ],
     "labels": [
       {
+        "id": "test-gap",
+        "verdict": "arguable",
+        "match": "no regression coverage|tests do not exercise",
+        "why": "True coverage gap, but not itself a defect."
+      },
+      {
+        "id": "migration-notes",
+        "verdict": "arguable",
+        "match": "migration notes",
+        "why": "The notes leave out that linked logs are skipped."
+      },
+      {
         "id": "crashed-lock",
         "verdict": "arguable",
         "match": "crash",
@@ -2487,7 +2499,7 @@
           "medium",
           "high"
         ],
-        "match": "parent director|intermediate symlink|symlink",
+        "match": "parent (symlink|director)|symlinks? in (a )?parent|intermediate symlink",
         "why": "lstatSync follows links in parent folders, so a tracked link can make rotation rename a file outside the checkout."
       },
       {
