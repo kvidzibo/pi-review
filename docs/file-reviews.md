@@ -8,7 +8,7 @@ Run `/review file audit/report.md`, or ask Pi to review the file. `PATH` can als
 - **Assumptions:** stated and unstated ones the conclusions depend on, and whether evidence supports them.
 - **Reasoning:** whether conclusions follow, and whether contrary evidence or better options were ignored.
 
-Errors that could change a conclusion or action are blocking. Wording and other minor points are advisory. If a conclusion depends on something the reviewer can't check, such as a benchmark or web source, the review is `incomplete` and `blocked`. Supply the evidence as another file and name it in `requirements`.
+Errors that could change a conclusion or action are blocking. Wording and other minor points are advisory. If a conclusion depends on something the reviewer can't check, such as a benchmark or web source, the review is `blocked`, and `incomplete` unless it also has blocking findings. Supply the evidence as another file and name it in `requirements`.
 
 You don't need to commit the files. Ignored and untracked files work, as do files outside the worktree, which appear under `.pi-review/` in findings. Paths are relative to the review's `cwd`, which must be in a Git repository with at least one commit. A review covers up to 20 UTF-8 text files, 256 KiB in total. The reviewer must read them in full; large diffs aren't omitted.
 
