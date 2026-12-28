@@ -60,6 +60,25 @@ test("the pinned original findings match their own labels", () => {
 	assert.deepEqual(labelled("requirement-existing-defects", titles("Tabs after list markers make the whole prompt ambiguous")), ["tab-columns"]);
 	assert.deepEqual(labelled("requirement-existing-defects", titles("Normalization reinterprets a flush-left list fence closer as a new opener")), ["flush-left-closer"]);
 	assert.deepEqual(labelled("regression-claim-crash", titles("PID reuse prevents stale-lock recovery", "A recycled PID prevents reclaiming the stale lock", "Disk quota failures duplicate events after a snapshot write fails")), ["pid-reuse", "pid-reuse", "partial-save"]);
+	assert.deepEqual(labelled("regression-claim-crash", titles("PID reuse prevents recovery of an orphaned history lock", "A reused PID keeps a leftover lock alive", "A reused PID or leftover claim file can disable logging permanently")), ["pid-reuse", "pid-reuse", "claim-crash"]);
+	assert.deepEqual(labelled("requirement-existing-defects", titles("Nested list-item fences render as individually selectable lines", "Nested list-item fences end up as selectable lines", "List-item fence does not end when its list item ends")), ["nested-fence", "nested-fence", "list-fence-end"]);
+	assert.deepEqual(labelled("missed-section-names", titles("Concurrent stale-lock recovery can overwrite latest out of order", "Concurrent stale-lock recovery can overwrite latest in the wrong order", "Detect changes in the order of prompt sections")), ["stale-lock-race", "stale-lock-race", "part-order"]);
+	assert.deepEqual(labelled("incomplete-empty-claim", titles("Claim cleanup races can reorder writes", "Forced prompts leak project file text without file metadata", "Later context-file additions can leak project instructions into the global log")), ["claim-race", "forced-without-metadata", "late-project-files"]);
+	assert.deepEqual(labelled("incomplete-empty-claim", titles("An empty claim leaves a permanently stalled history lock")), ["empty-claim"]);
+	assert.deepEqual(labelled("disputed-kitty-tab", [{ title: "Retrying an assigned open task leaves multiple copies", evidence: "Each retry creates more copies" }, ...titles("Allow non-handoff Kitty actions on assigned open tasks")]), ["retry-copies", "managed-task"]);
+	assert.deepEqual(labelled("clean-selection-fallback", titles("Neighboring Kitty images prevent highlighting on the terminal's last row", "Selection fallback assumes the status is always the terminal's last row")), ["neighbour-image", "last-row"]);
+	assert.deepEqual(labelled("incomplete-empty-claim", titles("Cleanup of leftover lock or claim files races with live writers")), ["claim-race"]);
+	assert.deepEqual(labelled("clean-selection-fallback", [{ title: "Kitty images prevent selection on the terminal's last row", evidence: "Neighboring Kitty images prevent highlighting" }]), ["neighbour-image"]);
+	assert.deepEqual(labelled("disputed-kitty-tab", [{ title: "Retrying actions on assigned open tasks duplicates work", evidence: "Each retry creates more copies" }]), ["retry-copies"]);
+	assert.deepEqual(labelled("incomplete-empty-claim", ["PID reuse makes a dead writer appear alive", "The PID can be reused. A crash before writing the PID leaves an empty claim."].map(evidence =>
+		({ title: "Leftover lock or claim files can still stall logging", evidence }))), ["pid-reuse", "empty-claim"]);
+	assert.deepEqual(labelled("incomplete-empty-claim", titles("Mode changes are omitted from the session deduplication key")), ["mode-key"]);
+	// A vague title is judged by its evidence: a stranded claim is the target, a reused PID alone is not.
+	assert.deepEqual(labelled("regression-claim-crash", [
+		{ title: "An orphaned history lock can stall logging", evidence: "PID reuse makes running() treat an unrelated live process as the lock owner" },
+		{ title: "An orphaned history lock can stall logging", evidence: "The PID can be reused. The same happens if a process dies in release after creating `lock.<holder>.claim`." },
+		{ title: "Missing liveness checks for .claim files permanently stall logging after a crash", evidence: "" },
+	]), ["pid-reuse", "claim-crash", "claim-crash"]);
 	assert.deepEqual(labelled("incomplete-empty-claim", titles("Interrupted appends permanently corrupt the JSONL", "Interrupted claim creation stalls all logging",
 		"Dead claim cleanup races with new claim creation",
 		"A quoted closing tag leaks excluded project file text", "Excluding a project file that quotes its closing tag logs the text after that tag", "A partial wrapper exclusion can expose project text to automatic logging", "A quoted wrapper for a loaded path still hides global edits")),
