@@ -1173,6 +1173,16 @@
     ],
     "labels": [
       {
+        "id": "clean-exit-codes",
+        "verdict": "real",
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "exit (codes?|status) (143|0)",
+        "why": "killAll skips stopShells for exit codes 143 and 0, although a tool can exit with either before Pi handles TERM."
+      },
+      {
         "id": "lifeline-exit",
         "verdict": "real",
         "target": true,
@@ -1182,16 +1192,6 @@
         ],
         "match": "grace period|parent death (can terminate|loses)|early worker exit",
         "why": "The exit handler in guard.ts sends SIGKILL to the group once the parent is gone, which also ends the lifeline before its timer can call stopShells. The next commit fixes it."
-      },
-      {
-        "id": "clean-exit-codes",
-        "verdict": "real",
-        "severity": [
-          "medium",
-          "high"
-        ],
-        "match": "exit (codes?|status) (143|0)",
-        "why": "killAll skips stopShells for exit codes 143 and 0, although a tool can exit with either before Pi handles TERM."
       },
       {
         "id": "stuck-scan",
@@ -1557,7 +1557,7 @@
           "low",
           "medium"
         ],
-        "match": "known grader",
+        "match": "known grader.*(pricing|disclaimer|provider|(separate|adjacent|next|following) .*paragraph)",
         "why": "Everything up to a later sentence counts as the cost paragraph, including the pricing note after it."
       },
       {
@@ -2474,6 +2474,16 @@
     ],
     "labels": [
       {
+        "id": "failed-unlink",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "failed legacy unlink|partial hard-link",
+        "why": "If unlink fails after link succeeds, both paths keep sharing one file."
+      },
+      {
         "id": "test-gap",
         "verdict": "arguable",
         "match": "no regression coverage|tests do not exercise",
@@ -2509,18 +2519,8 @@
           "low",
           "medium"
         ],
-        "match": "rotation gap|during (the )?rotation|later legacy log",
+        "match": "migration (can|during).*(rotation|gap)|later legacy log",
         "why": "Migration doesn't take the lock, so an old log can move in between rotation and the next append and later replace the backup."
-      },
-      {
-        "id": "failed-unlink",
-        "verdict": "real",
-        "severity": [
-          "low",
-          "medium"
-        ],
-        "match": "failed legacy unlink|partial hard-link",
-        "why": "If unlink fails after link succeeds, both paths keep sharing one file."
       },
       {
         "id": "xdg-dotdot",
