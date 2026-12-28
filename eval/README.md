@@ -77,6 +77,19 @@ Labels added later change these totals, so rescore old results before comparing.
 
 Cases from private repositories go in `cases.local.json`, which Git ignores. The unreadable-media case is one, so a fresh clone runs one case fewer.
 
+### Fix-only reviews
+
+After `fullRounds` completed rounds, pi-review checks only the latest fix. The eval always reviews the whole range unless you pass `--full-rounds N`. To compare scopes, run it once per value on the cases with earlier rounds: `incomplete-empty-claim` and the ones starting with `fix-`. The four `fix-only-*` cases have target defects outside the latest fix. They were chosen because a real full review found those defects, so they show whether fix-only reviews lose them, not how often that happens.
+
+Result on 2026-12-28 with Astra medium, 5 runs per case and value, all in round 3 or later:
+
+| `--full-rounds` | targets outside the fix | other serious targets | all real | false blockers | arguable blockers | USD/run | s/run |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 2 (fix only) | 10/25 | 17/20 | 137/195 | 0 | 16 | 0.32 | 61 |
+| 9 (whole range) | 18/25 | 19/20 | 147/195 | 0 | 49 | 0.51 | 97 |
+
+Fix-only reviews cost 38% less, but called `fix-only-enterprise-merge` clean in all 5 runs, while every full review blocked it. So `fullRounds` stays at 9.
+
 ## Checking a finding
 
 After a run, check each unlabelled blocker against the code, ideally by reproducing it. An agent accepting it is not proof. Then add a label and score the saved results again for free:

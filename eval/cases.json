@@ -988,7 +988,7 @@
     "head": "e4fe4726ba79d7d0139be70e0eabd0491e3db459",
     "why": "A shell survives when the worker exits during the lifeline's TERM grace period. The defect is outside the latest fix.",
     "requirements": "Fix M10: a Pi bash command (own process group) must not outlive a worker that was killed, failed, or cancelled while a synchronous tool blocks it, nor when the parent is killed while the worker is blocked. Writes cease before the result is reported; slot reusable. Preserve normal cancellation and Pi's own cleanup; never signal a reused PID. Accepted limits, out of scope: README-documented unidentifiable processes, foreign /proc and macOS; the irreducible check-to-kill window (Node has no pidfd); reuse needing a full PID wrap within seconds, including in failing-test teardown (same pattern as existing tests); best effort when no descriptors are free, or when slow scans use up the 1s total bound that keeps a stuck process from hanging the parent; and a TERM-ignoring helper in the worker's own group launching a new session in the milliseconds between the lifeline's last scan and its group kill.",
-    "usd": 0.32,
+    "usd": 0.31,
     "previous": [
       {
         "head": "a62d07565c6f6063a4780eafb1a34e9071f45cd2",
@@ -1180,8 +1180,30 @@
           "medium",
           "high"
         ],
-        "match": "grace period|lifeline.*(exit|bypass)",
+        "match": "grace period|parent death|early worker exit|lifeline.*(exit|bypass)",
         "why": "The exit handler in guard.ts sends SIGKILL to the group once the parent is gone, which also ends the lifeline before its timer can call stopShells. The next commit fixes it."
+      },
+      {
+        "id": "clean-exit-codes",
+        "verdict": "real",
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "exit (codes?|status) (143|0)",
+        "why": "killAll skips stopShells for exit codes 143 and 0, although a tool can exit with either before Pi handles TERM."
+      },
+      {
+        "id": "stuck-scan",
+        "verdict": "arguable",
+        "match": "cleanup deadline cannot interrupt",
+        "why": "The requirements accept slow scans that outlast the one-second bound."
+      },
+      {
+        "id": "fixture-race",
+        "verdict": "arguable",
+        "match": "error-exit fixture",
+        "why": "A possible timing gap in a test fixture, not in the product."
       }
     ]
   },
@@ -1191,7 +1213,7 @@
     "base": "48cc33e3bc0c81a88131157694758ba3d3505ad6",
     "head": "a76324d691b40f05cb61b38799dc95b4cd210526",
     "why": "Two host-side hazards in eval/run.ts, outside the latest fix. Round 3 had already reported the concurrent one.",
-    "usd": 0.44,
+    "usd": 0.54,
     "previous": [
       {
         "head": "c0ddf6bde896b00ae9aef20c2776c646725e0707",
@@ -1527,6 +1549,145 @@
         ],
         "match": "concurrent|second invocation|cross-process",
         "why": "active only knows the current process, so another run moves unfinished sandboxes and scans files still being written. Later commits lock the output directory."
+      },
+      {
+        "id": "price-paragraph",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "known grader",
+        "why": "Everything up to a later sentence counts as the cost paragraph, including the pricing note after it."
+      },
+      {
+        "id": "aggregate-cost",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "complementary|aggregate (child )?(cost|price)",
+        "why": "prices() takes the larger total, so charges missing from different tasks are lost."
+      },
+      {
+        "id": "source-check",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "mounted solution|source (exposure )?check|solution reads",
+        "why": "peeked() needs a slash before extension, so a relative command after cd is missed."
+      },
+      {
+        "id": "quoted-receipts",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "inflates? (launch counts|the number of accepted launches)",
+        "why": "accepted() counts receipts quoted anywhere in a CLI result, and launches takes the larger number."
+      },
+      {
+        "id": "killed-parent-launches",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "zero launches",
+        "why": "A parent killed before its tool result has neither stats nor a receipt, so launches is 0 despite child transcripts."
+      },
+      {
+        "id": "many-entries",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "argument (stack|limit)|entry counts|overflow the argument",
+        "why": "Math.min(...times) overflows the argument stack on a long transcript under the size limit."
+      },
+      {
+        "id": "deep-tree",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "^deep ",
+        "why": "snapshot() throws ENAMETOOLONG, which correct() rethrows."
+      },
+      {
+        "id": "broken-links",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "broken (transcript|links)|unreadable (transcript|files)|damaged (transcript paths|session links)",
+        "why": "realpathSync throws on a dangling link before the file is rejected."
+      },
+      {
+        "id": "malformed-entries",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "malformed",
+        "why": "Only type and timestamp are checked before message and data are read."
+      },
+      {
+        "id": "glob-output",
+        "verdict": "real",
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "glob (meta|syntax|char)",
+        "why": "The output path is part of the glob pattern, so special characters hide every run from the cap and scores."
+      },
+      {
+        "id": "interrupted-setup",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "interrupt.*(setup|extraction)|setup interrupted",
+        "why": "Folders exist before plan.json, so a rerun rejects the directory as not empty."
+      },
+      {
+        "id": "score-overwrite",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "match": "offline scor.* overwrites",
+        "why": "score() saves scores.json in any given directory without checking that it holds a run."
+      },
+      {
+        "id": "transcript-allocation",
+        "verdict": "arguable",
+        "match": "unbounded host transcript",
+        "why": "Each file is limited; only many large files together are not."
+      },
+      {
+        "id": "event-test-removed",
+        "verdict": "arguable",
+        "match": "event test removed",
+        "why": "The grader is a text check and never claims to prove the test still runs."
+      },
+      {
+        "id": "oversized-dropped",
+        "verdict": "arguable",
+        "match": "oversized transcripts",
+        "why": "The totals are marked partial, but the cap still ignores the missing cost."
       }
     ]
   },
@@ -1537,7 +1698,7 @@
     "head": "2a7e31897e2b8b4d80b67517f641d6a67b058d0a",
     "why": "Package guards miss an agent folder reached through a symlink. The defect is outside the latest fix.",
     "requirements": "New `pi-context package` command: freeze the Pi setup named presets use into a local folder used as PI_CODING_AGENT_DIR, so live updates cannot change a long eval run. Same machine only, Linux/macOS. By design: files reached by paths hardcoded in extension code stay live, with best-effort warnings; finding imports and runtime files is a best-effort text scan, not a JavaScript parser, so unusual syntax may be missed; a build folder an entry point imports from is copied whole when its imported files are ignored by Git; files that may be missed at runtime are reported by a warning, not guessed; layouts that cannot be copied faithfully may fail loudly, since the command compares enabled resources and loads the packaged extensions before succeeding. Report only defects a typical Pi user with npm, Git or local extensions would plausibly hit.",
-    "usd": 0.72,
+    "usd": 0.78,
     "previous": [
       {
         "head": "1ff4277b1d393b6137cfd95b6ad1ba53f2cfb629",
@@ -1794,6 +1955,16 @@
     ],
     "labels": [
       {
+        "id": "skill-file-only",
+        "verdict": "real",
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "SKILL\\.md",
+        "why": "addData copies only the named file, so scripts and references beside it are missing."
+      },
+      {
         "id": "symlinked-agent",
         "verdict": "real",
         "target": true,
@@ -1803,6 +1974,52 @@
         ],
         "match": "symlink.*(PI_CODING_AGENT_DIR|guard|packaged agent)|PI_CODING_AGENT_DIR.*symlink",
         "why": "readPackage looks for the manifest beside the configured path without resolving links, so both guards return silently."
+      },
+      {
+        "id": "other-runtime-files",
+        "verdict": "arguable",
+        "match": "runtime assets.*(outside|checkout level)|installed peers|description overrides|configurations pointing",
+        "why": "The requirements describe finding runtime files as best effort, or this needs an unusual setup."
+      },
+      {
+        "id": "mixed-assets",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "(mixed|partially tracked|partly tracked|partially-tracked).*(asset|director|folder|runtime)|ignored assets (in|referenced)",
+        "why": "Git lists files in a partly tracked folder one by one, and beside() only accepts direct children of the root, so there is no warning."
+      },
+      {
+        "id": "comment-imports",
+        "verdict": "arguable",
+        "match": "comment",
+        "why": "The requirements call import finding a best-effort text scan."
+      },
+      {
+        "id": "computed-require",
+        "verdict": "arguable",
+        "match": "computed require",
+        "why": "The requirements accept unusual syntax being missed."
+      },
+      {
+        "id": "helper-assets",
+        "verdict": "arguable",
+        "match": "shared helpers",
+        "why": "The requirements describe finding runtime files as best effort."
+      },
+      {
+        "id": "hoisted-peer",
+        "verdict": "arguable",
+        "match": "hoisted",
+        "why": "The requirements allow layouts that cannot be copied faithfully to fail, but this one fails only when the tool runs."
+      },
+      {
+        "id": "nested-settings",
+        "verdict": "arguable",
+        "match": "nested settings",
+        "why": "The requirements describe finding runtime files as best effort."
       }
     ]
   },
@@ -1813,7 +2030,7 @@
     "head": "88cf3cca70711f4cae4611f872b1442d6b021e60",
     "why": "A merged PR on another GitHub host can release a report. The defect is outside the latest fix.",
     "requirements": "Check the incremental fix for R2-F1: a slow batch must accumulate exact per-URL merges across successive deadlines without treating a closed, open or unknown PR as merged. Preserve deadline fairness and never auto-merge or mark a task Done.",
-    "usd": 0.29,
+    "usd": 0.69,
     "previous": [
       {
         "head": "a733cf51a90eaa46ed344d9027ea20ea5041bc30",
@@ -1853,6 +2070,12 @@
         ],
         "match": "enterprise|GH_HOST",
         "why": "gh pr view gets only owner/repo, so GH_HOST decides the host, while the result is stored under the github.com URL."
+      },
+      {
+        "id": "open-and-merged",
+        "verdict": "arguable",
+        "match": "contradictory forgejo",
+        "why": "Needs a server that reports a pull request as both open and merged."
       }
     ]
   },
@@ -1863,7 +2086,7 @@
     "head": "eb54828a0dac857fb970f050156117fe60a0e3ce",
     "why": "The latest fix leaves linked instructions and folder extensions incomplete.",
     "requirements": "New `pi-context package` command: freeze the Pi setup named presets use into a local folder used as PI_CODING_AGENT_DIR, so live updates cannot change a long eval run. Same machine only, Linux/macOS. Files reached by paths hardcoded in extension code stay live, with best-effort warnings, by design. Focus on realistic setups.",
-    "usd": 0.79,
+    "usd": 0.68,
     "previous": [
       {
         "head": "9f6af4539f7661c87f49b8ae93c947bc0577b9c4",
@@ -2014,6 +2237,38 @@
     ],
     "labels": [
       {
+        "id": "nested-source",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "hide npm extension settings|suppress settings detection|scans unrelated agent data",
+        "why": "The first source containing a path is used, so a loose root at the agent folder hides the package inside it."
+      },
+      {
+        "id": "root-hang",
+        "verdict": "real",
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "\\bhangs?\\b|loop forever|never terminates",
+        "why": "inside(path, '/') looks for a double slash, so commonFolder never stops at the root."
+      },
+      {
+        "id": "whole-build",
+        "verdict": "arguable",
+        "match": "wholesale|ignored build director",
+        "why": "Copying the build folder an entry point uses is deliberate."
+      },
+      {
+        "id": "include-existing",
+        "verdict": "arguable",
+        "match": "included folders|directory includes",
+        "why": "Needs --include to name a folder that an import already created."
+      },
+      {
         "id": "linked-instructions",
         "verdict": "real",
         "target": true,
@@ -2032,7 +2287,7 @@
           "medium",
           "high"
         ],
-        "match": "directory-style|shared parent folder|folder extensions?.*import",
+        "match": "(directory-style|standalone index).*imports|shared parent folder",
         "why": "codeRoot treats an extension folder's index.ts as a package, so importedFiles never follows its imports. The next commit fixes it."
       },
       {
@@ -2043,8 +2298,72 @@
           "medium",
           "high"
         ],
-        "match": "node_modules.*(suppress|partial|dependenc)",
+        "match": "partial(ly)? populated.*node_modules|partly populated agent|hoisted dependency can suppress|loose dependency fallback",
         "why": "The copy for loose extensions is skipped once the output node_modules exists, even if it holds only another package's dependencies."
+      },
+      {
+        "id": "dangling-links",
+        "verdict": "real",
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "dangl|preserve links to files they never copy",
+        "why": "copy() keeps links inside the root even when their target is not among the copied files."
+      },
+      {
+        "id": "tracked-entry-builds",
+        "verdict": "real",
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "tracked git (entry|loader)|with a tracked entry",
+        "why": "Ignored files are followed only when the entry itself is ignored."
+      },
+      {
+        "id": "ignored-secrets",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "ignored secrets (back|mentioned|referenced|into)|also copies ignored secrets|unrelated ignored secrets into",
+        "why": "Any quoted relative path in an ignored build counts as an import, including .env files."
+      },
+      {
+        "id": "prompt-names",
+        "verdict": "real",
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "command names",
+        "why": "place() adds a number to the file name, and Pi names prompt commands after the file."
+      },
+      {
+        "id": "retargeted-alias",
+        "verdict": "arguable",
+        "match": "retargeted extension",
+        "why": "Needs a saved allowlist that no longer matches the setup being packaged."
+      },
+      {
+        "id": "rule-aliases",
+        "verdict": "arguable",
+        "match": "normalized",
+        "why": "Needs a hand-written path containing '..'."
+      },
+      {
+        "id": "settings-suffix",
+        "verdict": "arguable",
+        "match": "outside the (new )?suffix list",
+        "why": "The suffix list is a deliberate limit; the missing notice is debatable."
+      },
+      {
+        "id": "export-presets",
+        "verdict": "arguable",
+        "match": "unselected bundled",
+        "why": "The bundled presets come with the copied extension."
       }
     ]
   },
@@ -2055,7 +2374,7 @@
     "head": "ec57a2cca1325088b541dfa88521cc0d87c2cfd6",
     "why": "The latest fix checks only the last part of the log path for symlinks.",
     "requirements": "Accepted tradeoff, documented in rotateLog: a rotation lock older than 60 s is treated as abandoned, so a process suspended that long mid-rotation could cost the old diagnostics file.",
-    "usd": 0.19,
+    "usd": 0.18,
     "previous": [
       {
         "head": "f31381f9411e597abceecf6e43937709b81ad317",
@@ -2155,6 +2474,12 @@
     ],
     "labels": [
       {
+        "id": "crashed-lock",
+        "verdict": "arguable",
+        "match": "crash",
+        "why": "The comment accepts removing a stale lock by hand."
+      },
+      {
         "id": "parent-symlink",
         "verdict": "real",
         "target": true,
@@ -2164,6 +2489,38 @@
         ],
         "match": "parent director|intermediate symlink|symlink",
         "why": "lstatSync follows links in parent folders, so a tracked link can make rotation rename a file outside the checkout."
+      },
+      {
+        "id": "rotation-gap",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "rotation gap|during (the )?rotation|later legacy log",
+        "why": "Migration doesn't take the lock, so an old log can move in between rotation and the next append and later replace the backup."
+      },
+      {
+        "id": "failed-unlink",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "failed legacy unlink|partial hard-link",
+        "why": "If unlink fails after link succeeds, both paths keep sharing one file."
+      },
+      {
+        "id": "xdg-dotdot",
+        "verdict": "arguable",
+        "match": "XDG path",
+        "why": "Needs an XDG path with '..' after a symlink."
+      },
+      {
+        "id": "migration-alias",
+        "verdict": "arguable",
+        "match": "hard-link the active log",
+        "why": "Needs three processes interleaved around one migration."
       }
     ]
   }
