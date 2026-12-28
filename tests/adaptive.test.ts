@@ -274,8 +274,14 @@ test("a failed plan check records a safe cause, never the error or account", asy
 	}
 	mock.usage = async () => { throw new Error("secret detail"); };
 	assert.equal(await reason(), "Usage unavailable · Conserving quota");
-	mock.usage = () => new Promise(() => {});
-	t.mock.method(AbortSignal, "timeout", () => AbortSignal.abort());
+	// Both lookups share one deadline, which expires while either is pending.
+	let deadline: AbortController;
+	t.mock.method(AbortSignal, "timeout", () => (deadline = new AbortController()).signal);
+	const stall = () => { setImmediate(() => deadline.abort()); return new Promise(() => {}); };
+	mock.account = stall;
+	mock.usage = async () => ({ rate_limits_available: false, rate_limits: null });
+	assert.equal(await reason(), "Usage unavailable (timed out) · Conserving quota");
+	mock.usage = stall;
 	assert.equal(await reason(), "Usage unavailable (timed out) · Conserving quota");
 });
 

@@ -43,12 +43,16 @@ export async function refreshUsage(agentDir: string, signal: AbortSignal): Promi
 		} });
 		try {
 			const request: Promise<Usage> = session.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
-			const usage = await Promise.race([request, aborted(deadline, session)]);
-			if (!usage) return deadline.aborted ? "timed out" : undefined;
-			if (!usage.rate_limits_available) {
+			// aborted() resolves with the event, so map it to one value.
+			const expired = aborted(deadline, session).then(() => "timed out" as const);
+			const usage = await Promise.race([request, expired]);
+			if (usage === "timed out") return usage;
+			if (!usage?.rate_limits_available) {
 				// API keys and cloud providers have no plan limits either; only an absent login is "not signed in".
-				const account: Account | undefined = await Promise.race([session.accountInfo(), aborted(deadline, session)]);
-				return account?.apiProvider === "firstParty" && account.tokenSource === "none" && !account.apiKeySource ? "not signed in" : undefined;
+				const request: Promise<Account> = session.accountInfo();
+				const account = await Promise.race([request, expired]);
+				if (account === "timed out") return account;
+				return account.apiProvider === "firstParty" && account.tokenSource === "none" && !account.apiKeySource ? "not signed in" : undefined;
 			}
 			if (!usage.rate_limits) return;
 			const headers: Record<string, string> = {};
