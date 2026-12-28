@@ -33,6 +33,7 @@
   "files": [
     "src",
     "fonts",
+    "docs",
     "README.md",
     "MODEL-COMPARISON.md",
     "LICENSE",

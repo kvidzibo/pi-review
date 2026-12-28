@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Shorten the README and move reference details to topic guides in `docs/`, included in the package.
+
 - Use a 5-minute prompt cache for Claude Bridge reviewers instead of 1 hour, which makes cache writes 37.5% cheaper at API rates. Set `CLAUDE_CODE_PROMPT_CACHE_TTL` to choose another lifetime.
 
 - Count blocked reviews, and reviews before the base moved, toward **High-only from round**. Previously these kept the count low, so medium findings kept triggering more reviews. Fix-only reviews still start from the last full review.
