@@ -52,6 +52,8 @@ export async function launchOptions(events: EventBus, model: ModelRef, cwd: stri
 	}
 	env.PI_CODING_AGENT_DIR = resolve(getAgentDir());
 	if (process.env.PI_PACKAGE_DIR) env.PI_PACKAGE_DIR = resolve(getPackageDir());
+	// Claude Code defaults to a 1-hour cache, which costs more to write. Reviews never pause long enough to need it.
+	env.CLAUDE_CODE_PROMPT_CACHE_TTL ??= "5m";
 	if (preset === undefined) return { args: ["--no-extensions"], env, replaceMethodology: false };
 	if (typeof preset?.fingerprint !== "string" || !preset.fingerprint) throw new Error("Missing pi-context preset fingerprint.");
 	const replaceMethodology = named && preset.launchExtensions === "providers" && Array.isArray(preset.extensions)

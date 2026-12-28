@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Use a 5-minute prompt cache for Claude Bridge reviewers instead of 1 hour, which makes cache writes 37.5% cheaper at API rates. Set `CLAUDE_CODE_PROMPT_CACHE_TTL` to choose another lifetime.
+
 - Count blocked reviews, and reviews before the base moved, toward **High-only from round**. Previously these kept the count low, so medium findings kept triggering more reviews. Fix-only reviews still start from the last full review.
 
 - Warn when HEAD moved during a review, or when tracked files had uncommitted changes at the start. The warning doesn't change the verdict or trigger another review. Agents are now told never to run a review in parallel with a commit.

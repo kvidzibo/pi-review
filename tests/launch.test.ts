@@ -24,6 +24,19 @@ test("standalone reviews disable discovery and do not inherit a parent preset or
 	}
 });
 
+test("reviewers use a 5-minute Claude Code cache unless the user chose a lifetime", async t => {
+	const before = process.env;
+	t.after(() => { process.env = before; });
+	for (const [chosen, expected] of [[undefined, "5m"], ["1h", "1h"]] as const) {
+		process.env = { ...before };
+		delete process.env.CLAUDE_CODE_PROMPT_CACHE_TTL;
+		if (chosen) process.env.CLAUDE_CODE_PROMPT_CACHE_TTL = chosen;
+		const { env } = await launchOptions(createEventBus(), model, cwd, new AbortController().signal);
+		assert.equal(env.CLAUDE_CODE_PROMPT_CACHE_TTL, expected);
+		assert.equal(process.env.CLAUDE_CODE_PROMPT_CACHE_TTL, chosen);
+	}
+});
+
 const plan = { fingerprint: "new", launchExtensions: "providers", extensions: [],
 	tags: ["replace-review-methodology"], ruleIds: ["other", "reviewer/security"] };
 const signal = new AbortController().signal;
