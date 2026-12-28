@@ -391,7 +391,7 @@ test("diff size counts pinned Git records, not coverage paths or working files",
 
 test("grep repairs patterns that lost their backslashes in script strings", async t => {
 	const { cwd, git } = await fixture(t);
-	writeFileSync(join(cwd, "calls"), "start(1)\nrestart(2)\nstarted\n");
+	writeFileSync(join(cwd, "calls"), "start(1)\nrestart(2)\nstarted\n\\bstart\n");
 	git("add", "calls");
 	git("commit", "-qm", "calls");
 	const head = git("rev-parse", "HEAD");
@@ -400,6 +400,7 @@ test("grep repairs patterns that lost their backslashes in script strings", asyn
 	assert.equal(await search("\bstart("), `[Invalid regex "\\bstart(". Searched with literal parentheses instead: \\bstart\\(]\ncalls:1:start(1)\n`);
 	// Existing escapes and bracket expressions keep their meaning.
 	assert.match(await search("restart\\([(2]("), /instead: restart\\\(\[\(2\]\\\(\]\nNo matches$/);
+	assert.equal(await grep(cwd, head, { pattern: "\bstart", path: "calls", literal: true }), "No matches");
 	await assert.rejects(search("start(["), /Invalid regex "start\(\["/);
 });
 

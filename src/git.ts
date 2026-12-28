@@ -270,7 +270,7 @@ export async function grep(cwd: string, sha: string, query: { pattern: string; p
 		return output.replace(new RegExp(`^${sha}:`, "gm"), "") || "No matches";
 	};
 	// Script strings turn \b into a backspace, and \( into an unescaped parenthesis.
-	const pattern = query.pattern.replaceAll("\b", "\\b");
+	const pattern = query.literal ? query.pattern : query.pattern.replaceAll("\b", "\\b");
 	try {
 		return await search(pattern);
 	} catch (error) {
