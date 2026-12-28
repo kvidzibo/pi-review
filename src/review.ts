@@ -1,5 +1,5 @@
 import { isBlocking } from "./findings.ts";
-import { ancestor, branch, commit, defaultTarget, git } from "./git.ts";
+import { ancestor, branch, commit, defaultTarget, git, uncommitted } from "./git.ts";
 import { locked, save, writeReport } from "./history.ts";
 import { snapshotFiles } from "./snapshot.ts";
 import type { Input, Issue, Result, Run, Settings } from "./schema.ts";
@@ -21,12 +21,27 @@ export interface Worktree { cwd: string; dir: string; sessionCwd?: string }
 const filePrefix = "files:";
 export const reviewsFiles = (run: Run) => run.branch.startsWith(filePrefix);
 
-function decide(run: Run, settings: Settings) {
+// Warnings never affect the verdict or re-review. The parent decides whether the changes matter.
+async function uncommittedWarnings(cwd: string, signal: AbortSignal) {
+	const names = await uncommitted(cwd, signal).catch(() => undefined);
+	if (!names) return ["Could not check for uncommitted changes."];
+	const more = names.length > 10 ? ` and ${names.length - 10} more` : "";
+	return names.length ? [`Uncommitted changes to tracked files were not reviewed: ${names.slice(0, 10).join(", ")}${more}.`] : [];
+}
+
+async function headWarnings(cwd: string, pinned: string) {
+	const now = await commit(cwd, "HEAD").catch(() => undefined);
+	if (now === pinned) return [];
+	return [now ? `HEAD moved from ${pinned.slice(0, 10)} to ${now.slice(0, 10)} during the review. Only ${pinned.slice(0, 10)} was reviewed.`
+		: "Could not check whether HEAD moved during the review."];
+}
+
+function decide(run: Run, settings: Settings, reviewed: number) {
 	const failed = run.status !== "completed";
 	run.partial = run.limits.length > 0;
 	const blocking = run.findings.filter(isBlocking);
 	run.rereview = failed || (run.partial && !run.blocked) || blocking.some(i => ["critical", "high"].includes(i.severity)) ||
-		(run.round < settings.highOnlyFrom && blocking.filter(i => i.severity === "medium").length > settings.mediumLimit);
+		(reviewed < settings.highOnlyFrom - 1 && blocking.filter(i => i.severity === "medium").length > settings.mediumLimit);
 	run.outcome = failed ? "failed" : blocking.length ? "changes_required" : run.limits.length ? "incomplete" : "clean";
 }
 
@@ -34,11 +49,13 @@ export async function review({ cwd, dir, sessionCwd = cwd }: Worktree, input: In
 	signal: AbortSignal, reviewer: Reviewer, progress?: (run: Run, attempt: number) => void): Promise<Result> {
 	return locked(dir, async runs => {
 		const pinned = await commit(cwd, "HEAD", signal);
+		const warnings = input.files ? [] : await uncommittedWarnings(cwd, signal);
 		const files = input.files && await snapshotFiles(cwd, dir, sessionCwd, input.files, pinned, signal);
 		const name = files ? filePrefix + JSON.stringify(files.names) : await branch(cwd, signal);
 		const head = files?.head ?? pinned;
 		// Inputs survive branch switches, but only consecutive code reviews can share a cycle.
-		const last = runs.findLast(r => r.branch === name && (name !== "detached" || r.head === head));
+		const same = (r: Run) => r.branch === name && (name !== "detached" || r.head === head);
+		const last = runs.findLast(same);
 		const target = files ? `HEAD · ${files.names[0]}${files.names.length > 1 ? ` +${files.names.length - 1}` : ""}`
 			: input.base ?? last?.target ?? await defaultTarget(cwd, signal);
 		const tip = files ? pinned : await commit(cwd, target, signal);
@@ -52,6 +69,9 @@ export async function review({ cwd, dir, sessionCwd = cwd }: Worktree, input: In
 		// Older runs could record coverage limits without setting partial.
 		const completed = prior.filter(r => r.status === "completed" && !r.partial && !r.limits.length);
 		const round = completed.length + 1;
+		// Blocked reviews and moved bases keep the baseline, but must not extend medium-only re-reviews.
+		// File names are reused for unrelated work, so files only count their own cycle.
+		const reviewed = (files ? prior : runs.filter(same)).filter(r => r.status === "completed" && (r.blocked || !r.limits.length)).length;
 		// Claims depend on each other, so always review files in full.
 		const previous = !files && round > settings.fullRounds ? completed.at(-1) : undefined;
 		// A new commit can still have the last reviewed tree. Only narrow a nonempty fix diff.
@@ -66,7 +86,7 @@ export async function review({ cwd, dir, sessionCwd = cwd }: Worktree, input: In
 			branch: name, target, tip, mergeBase, base, head, round, cycle, scope: small ? "fix" : "full", model, thinking: settings.thinking ?? "off",
 			requirements: input.requirements ?? last?.requirements ?? "",
 			status: "failed", outcome: "failed", rereview: true, summary: "Review interrupted before completion.", durationMs: 0,
-			findings: [], limits: [], partial: true,
+			findings: [], limits: [], ...(warnings.length && { warnings }), partial: true,
 		};
 		const skipped = files?.skipped ?? [];
 		const note = skipped.length ? ` Skipped: ${skipped.join(", ")}.` : "";
@@ -123,7 +143,9 @@ export async function review({ cwd, dir, sessionCwd = cwd }: Worktree, input: In
 			run.summary += note;
 		}
 		run.durationMs = Date.now() - start;
-		decide(run, settings);
+		if (!signal.aborted) warnings.push(...await headWarnings(cwd, pinned));
+		if (warnings.length) run.warnings = warnings;
+		decide(run, settings, reviewed);
 		let report = "";
 		try { report = writeReport(dir, runs); }
 		catch (error) {
@@ -132,11 +154,11 @@ export async function review({ cwd, dir, sessionCwd = cwd }: Worktree, input: In
 			const message = `Could not write review report: ${error instanceof Error ? error.message : String(error)}`;
 			run.summary = `${message}\n${run.summary}`;
 			noteFailure(message);
-			decide(run, settings);
+			decide(run, settings, reviewed);
 		}
 		save(dir, runs);
 		return { round, base, head, scope: run.scope, model: run.model, ...(run.fallback && { fallback: run.fallback }),
 			status: run.status, outcome: run.outcome, rereview: run.rereview,
-			summary: run.summary, limits: run.limits, findings: run.findings, report, ...(run.blocked && { blocked: true }), ...(run.sessionId && { sessionId: run.sessionId }) };
+			summary: run.summary, limits: run.limits, findings: run.findings, report, ...(run.warnings && { warnings: run.warnings }), ...(run.blocked && { blocked: true }), ...(run.sessionId && { sessionId: run.sessionId }) };
 	});
 }

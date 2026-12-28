@@ -24,6 +24,7 @@ export function reviewNotice(r: Result, durationMs: number) {
 	}
 	lines.push(plain(r.summary));
 	for (const limit of r.limits) lines.push(`Limit: ${plain(limit)}`);
+	for (const warning of r.warnings ?? []) lines.push(`Warning: ${plain(warning)}`);
 	lines.push(plain(r.report));
 	if (r.sessionId) lines.push(`pi --session ${r.sessionId}`);
 	return lines.join("\n");
@@ -150,6 +151,7 @@ function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof e
 			theme.fg("text", preview(last.summary, width))];
 		const firstOf = (notes: string[]) => (notes.length > 1 ? `1 of ${notes.length}: ` : "") + notes[0];
 		if (last.limits.length) lines.push(warning(preview(`Limit: ${firstOf(last.limits)}`, width)));
+		for (const text of last.warnings ?? []) lines.push(warning(preview(`Warning: ${text}`, width)));
 		for (const group of groups.slice(0, -1)) {
 			const { r } = group.rounds.at(-1)!;
 			if (r.status !== "completed" || r.findings.length) {
@@ -193,6 +195,7 @@ function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof e
 				else lines.push(heading, count);
 				lines.push(muted(`${range(r)} · ${r.scope} · ${plain(r.model)} · ${duration(durationMs)}`), ...(r === last ? [] : [roundStatus(r, theme)]), "", theme.fg("text", plain(r.summary)));
 				for (const limit of r.limits) lines.push("", warning("Coverage limit"), warning(plain(limit)));
+				if (r.warnings) lines.push("", ...r.warnings.map(text => warning(`Warning: ${plain(text)}`)));
 				if (r.findings.length) lines.push("", ...findingRows(r.findings, theme, width, "evidence"));
 			}
 		}
@@ -209,6 +212,7 @@ function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof e
 	if (last.findings.length > 3) lines.push(muted(`… ${last.findings.length - 3} more`));
 	if (last.limits.length) lines.push(warning(preview(`Limit: ${last.limits[0]}`, width)));
 	if (last.limits.length > 1) lines.push(muted(`… ${last.limits.length - 1} more coverage limits`));
+	for (const text of last.warnings ?? []) lines.push(warning(preview(`Warning: ${text}`, width)));
 	for (const group of groups.slice(0, -1)) {
 		const { r: end } = group.rounds.at(-1)!;
 		if (end.findings.length || end.status !== "completed") {
@@ -283,6 +287,7 @@ export async function showRecap(ctx: ExtensionContext, groups: ReviewGroup[]) {
 						rereviewStatus(r, theme), "", theme.fg("text", plain(r.summary))];
 					if (r.findings.length) lines.push("", ...findingRows(r.findings, theme, inner, "evidence"));
 					if (r.limits.length) lines.push("", theme.fg("warning", "Coverage limits"), ...r.limits.map(s => "• " + plain(s)));
+					if (r.warnings) lines.push("", ...r.warnings.map(s => theme.fg("warning", `Warning: ${plain(s)}`)));
 					return lines;
 				});
 				const lines = card.render(width);

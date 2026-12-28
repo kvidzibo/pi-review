@@ -198,6 +198,7 @@ export function reviewCard(r: ReviewDisplay, theme: Theme, options: CardOptions)
 		if (r.findings.length) lines.push("", ...findingRows(expanded ? r.findings : previewFindings(r.findings, 4), theme, width, expanded ? "evidence" : "compact"));
 		if (!expanded && r.findings.length > 4) lines.push(muted(`… ${r.findings.length - 4} more`));
 		for (const limit of r.limits) lines.push(theme.fg("warning", `Limit: ${plain(limit)}`));
+		for (const warning of r.warnings ?? []) lines.push(theme.fg("warning", `Warning: ${plain(warning)}`));
 		if (r.outcome !== "clean" || r.findings.length) {
 			lines.push("");
 			const hint = key ? muted(`${key} ${expanded ? "collapse" : "details"}`) : "";

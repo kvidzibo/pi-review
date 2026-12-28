@@ -81,7 +81,7 @@ Pi Context 0.50.0+ previews this instruction in Startup when built-in Bash is se
 
 `context:sources-v1` labels the `pi_review` section and the preview or live session rule as **CLI instructions**. Querying these labels does not open the socket or add model input. Review results remain Bash output.
 
-The CLI requires a live Pi turn and local built-in Bash on Unix. It is not a standalone shell command. If unavailable, use `/review` in Pi. Don't reuse a command from another session or before a reload. The CLI returns JSON including next steps in `guidance`. Commit first, then run the review alone with a long Bash timeout. If Bash times out, the review is cancelled. Failed and cancelled reviews exit nonzero; a completed review can still require changes. Check `/review history` before retrying a lost reply.
+The CLI requires a live Pi turn and local built-in Bash on Unix. It is not a standalone shell command. If unavailable, use `/review` in Pi. Don't reuse a command from another session or before a reload. The CLI returns JSON including next steps in `guidance`. Commit first. Once the commit succeeds, run the review alone with a long Bash timeout, never in parallel with a commit. If Bash times out, the review is cancelled. Failed and cancelled reviews exit nonzero; a completed review can still require changes. Check `/review history` before retrying a lost reply.
 
 ### Review options and results
 
@@ -91,9 +91,14 @@ Only pass `--model provider/model-id --thinking high` or `"reviewer": { "model":
 
 The verdict applies only to the commits pinned at the start. Moving HEAD, switching branches or updating the target during review does not change that verdict. Review the new range separately.
 
+`warnings` in the result lists changes the review may have missed. They never affect the verdict or `rereview`:
+
+- **HEAD moved during the review:** only the original commit was reviewed.
+- **Uncommitted changes:** tracked files, staged or not, that differed from HEAD when the review started. Untracked files are ignored. Reviews of named files skip this check.
+
 If the JSON exceeds 32 KiB, both interfaces return the verdict, counts and a `fullResult` path instead of risking truncated findings. Read the complete, line-formatted JSON there before acting. The file stays private to the session and is removed on shutdown or reload.
 
-The result includes the pinned `base` and `head` SHAs, `round`, `scope`, `model`, `status`, `outcome`, `rereview`, `summary`, `limits`, `findings` and a local `report` path. Each finding has a stable attempt-based ID, `disposition` (`blocking` or `advisory`), severity, title, evidence and optional file/line. Findings in older reports without a disposition count as blocking. After updating, use `/reload` in open Pi sessions to enable advisory findings. Inspect the evidence before acting. A review is not permission to merge or publish.
+The result includes the pinned `base` and `head` SHAs, `round`, `scope`, `model`, `status`, `outcome`, `rereview`, `summary`, `limits`, `findings`, any `warnings` and a local `report` path. Each finding has a stable attempt-based ID, `disposition` (`blocking` or `advisory`), severity, title, evidence and optional file/line. Findings in older reports without a disposition count as blocking. After updating, use `/reload` in open Pi sessions to enable advisory findings. Inspect the evidence before acting. A review is not permission to merge or publish.
 
 Pi’s terminal uses borderless cards for live reviews, results, saved summaries and `/review history`. Automatic and saved review summaries use cobalt blue adapted to your theme’s light or dark appearance. Other cards use your theme’s backgrounds: neutral for running reviews, required changes or incomplete reviews, success for clean reviews, error for failed or cancelled reviews, and the custom message color for history.
 
@@ -166,7 +171,7 @@ Choose **After-task recap** in `/pi-review` or set `taskSummary` in `review.json
 
 ## Inspect a review session
 
-The model-facing result, reviewer session, saved worktree history and report use the review policy’s round number, not the terminal’s attempt number. Only complete passes advance the policy round; a new cycle resets it.
+The model-facing result, reviewer session, saved worktree history and report use the review policy’s round number, not the terminal’s attempt number. Only complete passes advance the policy round; a new cycle resets it. `highOnlyFrom` uses its own count, described under [Policy](#policy).
 
 Each attempt that reaches the reviewer gets a separate native Pi session named `Review · <commit> · Round <n> · <scope>`. From the directory where you ran the review (`--cwd` if specified), use `/resume` or copy the `pi --session <id>` command from `/review history`, the command result or the expanded review card. If you use a custom session directory, use the same directory when reopening. The review result and worktree history include the saved `sessionId`; the generated report does not.
 
@@ -180,7 +185,7 @@ Opening a transcript doesn't restart the review loop. Any follow-up uses normal 
 
 - **Blocking** findings include correctness and security defects, regressions and material test coverage gaps. Any blocking finding means `changes_required` on a completed review, even a low-severity defect.
 - **Advisory** findings are optional cleanup, redundant tests or other nonessential suggestions. They remain visible but never block approval or trigger re-review.
-- Severity is separate from disposition. Only blocking findings count toward re-review: one critical or high, or more than `mediumLimit` mediums (default two). From round `highOnlyFrom` (default three), mediums no longer count: only a critical or high finding triggers another review. They are still reported as blocking. Set it to 1 to never count mediums, or above the rounds you expect to always count them. Address blocking findings even if `rereview` is false.
+- Severity is separate from disposition. Only blocking findings count toward re-review: one critical or high, or more than `mediumLimit` mediums (default two). From round `highOnlyFrom` (default three), mediums no longer count: only a critical or high finding triggers another review. They are still reported as blocking. Set it to 1 to never count mediums, or above the rounds you expect to always count them. This count includes blocked reviews and all earlier reviews of the same branch, even after the base moves. Failed reviews and gaps worth retrying don’t count. Reviews of named files count only their current cycle. Address blocking findings even if `rereview` is false.
 - Failed, cancelled and transiently interrupted reviews request another pass. A completed review with coverage limits but no blocking findings is `incomplete`, even with advisories.
 - For gaps or skipped diffs, the reviewer must say whether the same tools and files could cover them on retry. Missing source or inaccessible dependencies need intervention: the review returns `blocked: true` and doesn't request a retry for that gap. A second consecutive partial review on the same HEAD also sets `blocked`. Serious findings can still require re-review after fixes and unblocking. These flags guide the agent; they don't disable manual reviews.
 - The first nine complete rounds cover the full diff. Later rounds review fixes since the last fully assessed head, falling back to the full range if the reviewed tree is unchanged, even on a new commit. Partial or failed attempts don't move the baseline. A branch switch, moved target, changed merge base or rewritten head lineage starts a fresh cycle.

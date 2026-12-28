@@ -54,7 +54,7 @@ async function command(prompt: ReturnType<typeof bridge>["prompt"]) {
 	const { promptGuidelines } = await prompt();
 	assert.equal(promptGuidelines.length, 1);
 	const rule = promptGuidelines[0];
-	assert.match(rule, /^Review: node .* \[OPTIONS\]\. Commit first, then run it alone with a long timeout\. For reports or plans, use --file PATH \(no commit needed\)\. Run without options for defaults; --help for options\.$/);
+	assert.match(rule, /^Review: node .* \[OPTIONS\]\. Commit first\. Once the commit succeeds, run this alone with a long timeout; never in parallel with a commit\. For reports or plans, use --file PATH \(no commit needed\)\. Run without options for defaults; --help for options\.$/);
 	assert.doesNotMatch(rule, /reviewer|rereview|thinking|blocking/);
 	const match = rule.match(/^Review: node '(.+)' '(\/tmp\/pi-review-\w+\/cli)' /)!;
 	const client = match[1].replaceAll("'\\''", "'");
@@ -147,23 +147,34 @@ test("a blocked review never asks for another review or delivery", async t => {
 	const { prompt } = bridge(t, async () => ({ result: { ...result, outcome: "incomplete", limits: ["Cannot read image"], blocked: true } }));
 	const { invoke } = await command(prompt);
 	const { guidance } = JSON.parse((await invoke()).stdout);
-	assert.match(guidance, /Blocked: .*until they are resolved.*not a clean review/);
+	assert.match(guidance, /Blocked: .*until they are resolved.*list anything still unchecked in your final summary.*not a clean review/);
 	assert.doesNotMatch(guidance, /Re-review|proceed/);
+});
+
+test("warnings reach the agent without changing the next step", async t => {
+	const warnings = ["HEAD moved"];
+	const { prompt } = bridge(t, async () => ({ result: { ...result, warnings } }));
+	const { invoke } = await command(prompt);
+	const reply = JSON.parse((await invoke()).stdout);
+	assert.deepEqual(reply.warnings, warnings);
+	assert.equal(reply.rereview, false);
+	assert.match(reply.guidance, /^Check warnings: .*don't re-review/);
 });
 
 test("oversized UTF-8 results keep the verdict inline and every finding readable until shutdown", async t => {
 	const findings: Result["findings"] = Array.from({ length: 4 }, (_, i) => ({
 		id: `R1-F${i + 1}`, title: `Defect ${i}`, evidence: "界".repeat(5500), severity: "high", disposition: "blocking",
 	}));
-	const large: Result = { ...result, outcome: "changes_required", rereview: true, findings, limits: ["Cannot inspect dependency"], blocked: true };
+	const warnings = ["Uncommitted"];
+	const large: Result = { ...result, warnings, outcome: "changes_required", rereview: true, findings, limits: ["Cannot inspect dependency"], blocked: true };
 	assert.ok(JSON.stringify(large).length < 32 * 1024 && Buffer.byteLength(JSON.stringify(large)) > 50 * 1024);
 	const { prompt, shutdown } = bridge(t, async () => ({ result: large }));
 	const { invoke, path } = await command(prompt);
 	const { stdout } = await invoke();
 	assert.ok(Buffer.byteLength(stdout) < 1024);
 	const { fullResult, guidance, ...verdict } = JSON.parse(stdout);
-	assert.match(guidance, /Read fullResult in full before acting.*not a clean review.*Re-review after fixes and unblocking/);
-	assert.deepEqual(verdict, { base: "a", head: "b", status: "completed", outcome: "changes_required",
+	assert.match(guidance, /Read fullResult in full before acting.*Check warnings.*not a clean review.*Re-review after fixes and unblocking/);
+	assert.deepEqual(verdict, { base: "a", head: "b", warnings, status: "completed", outcome: "changes_required",
 		rereview: true, blocked: true, count: 4, advisoryCount: 0, limitCount: 1 });
 	assert.equal(dirname(fullResult), dirname(path));
 	assert.equal(statSync(fullResult).mode & 0o777, 0o600);

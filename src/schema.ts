@@ -47,7 +47,7 @@ export const result = Type.Object({
 	outcome: StringEnum(["clean", "changes_required", "incomplete", "failed"] as const),
 	rereview: Type.Boolean(), blocked: Type.Optional(Type.Boolean()), base: Type.String(), head: Type.String(),
 	sessionId, fallback,
-	model: Type.String(), summary: Type.String(), findings: Type.Array(finding), limits: Type.Array(Type.String()), report: Type.String(),
+	model: Type.String(), summary: Type.String(), findings: Type.Array(finding), limits: Type.Array(Type.String()), warnings: Type.Optional(Type.Array(Type.String())), report: Type.String(),
 }, strict);
 export type Result = Static<typeof result>;
 

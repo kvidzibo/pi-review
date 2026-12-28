@@ -120,6 +120,7 @@ export function render(runs: Run[]) {
 			lines.push("**Parent validation**", ...run.validation.map(v => `${escape(v.check)}: ${v.result} ${escape(v.details ?? "")}`));
 		}
 		for (const limit of run.limits) lines.push(`**Limit:** ${escape(limit)}`);
+		for (const warning of run.warnings ?? []) lines.push(`**Warning:** ${escape(warning)}`);
 		return lines.join("\n\n");
 	}).join("\n\n---\n\n") + "\n";
 }

@@ -85,7 +85,7 @@ function menuItems(ctx: ExtensionContext, settings: Settings, active: Settings["
 		{ group: policy, id: "mediumLimit", label: "Medium finding limit", value: String(mediumLimit), min: 0, max: 100, aliases: "severity findings",
 			note: "Allowed before re-review", help: `Blocking only: review again for ${highOnlyFrom > 1 ? `${mediumLimit + 1}+ medium findings${highOnlyFrom > 2 ? ` in rounds 1–${highOnlyFrom - 1}` : " in round 1"} or ` : ""}any high or critical finding.` },
 		{ group: policy, id: "highOnlyFrom", label: "High-only from round", value: String(highOnlyFrom), min: 1, max: 100, aliases: "severity critical stop",
-			note: "Mediums stop counting", help: `From round ${highOnlyFrom}, only high or critical findings need another review. Mediums are still reported.` },
+			note: "Mediums stop counting", help: `From round ${highOnlyFrom}, only high or critical findings need another review. Mediums are still reported. Counts blocked reviews and earlier bases on the branch.` },
 		{ group: policy, id: "timeLimitMinutes", label: "Time limit (minutes)", value: String(timeLimitMinutes), min: 1, max: 1440, aliases: "timeout duration",
 			note: "Stops a stuck reviewer", help: `Stop a reviewer still running after ${timeLimitMinutes} minute${timeLimitMinutes === 1 ? "" : "s"}. Findings are kept and the review is incomplete.` },
 		{ group: results, id: "summary", label: "Review summary", value: "View latest", aliases: "history report recap",
