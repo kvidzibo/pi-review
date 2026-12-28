@@ -66,6 +66,8 @@ test("the pinned original findings match their own labels", () => {
 	assert.deepEqual(labelled("incomplete-empty-claim", titles("Claim cleanup races can reorder writes", "Forced prompts leak project file text without file metadata", "Later context-file additions can leak project instructions into the global log")), ["claim-race", "forced-without-metadata", "late-project-files"]);
 	assert.deepEqual(labelled("incomplete-empty-claim", titles("An empty claim leaves a permanently stalled history lock")), ["empty-claim"]);
 	assert.deepEqual(labelled("disputed-kitty-tab", [{ title: "Retrying an assigned open task leaves multiple copies", evidence: "Each retry creates more copies" }, ...titles("Allow non-handoff Kitty actions on assigned open tasks")]), ["retry-copies", "managed-task"]);
+	assert.deepEqual(labelled("clean-selection-fallback", titles("Neighboring Kitty images prevent highlighting on the terminal's last row", "Selection fallback assumes the status is always the terminal's last row")), ["neighbour-image", "last-row"]);
+	assert.deepEqual(labelled("incomplete-empty-claim", titles("Cleanup of leftover lock or claim files races with live writers")), ["claim-race"]);
 	// A vague title is judged by its evidence: a stranded claim is the target, a reused PID alone is not.
 	assert.deepEqual(labelled("regression-claim-crash", [
 		{ title: "An orphaned history lock can stall logging", evidence: "PID reuse makes running() treat an unrelated live process as the lock owner" },
