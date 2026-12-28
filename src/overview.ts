@@ -78,7 +78,7 @@ function layout(entries: readonly Entry[], live: Row[], theme: Theme, width: num
 				wrap(path);
 				wrap(muted(meta.join(" · ")));
 			}
-			if (r.status === "running" && r.pace) wrap(paceLine(r.pace, theme));
+			if (r.pace) wrap(paceLine(r.pace, theme));
 			if (r.fallback) wrap(theme.fg("warning", "Fallback from " + plain(r.fallback.from) + ": " + plain(r.fallback.reason)));
 			for (const finding of findingRows(r.findings ?? [], theme, width, "overview")) wrap(finding);
 		}

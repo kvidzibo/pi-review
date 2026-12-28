@@ -150,7 +150,7 @@ function bridge(t: TestContext) {
 	mkdirSync(join(modules, "pi-claude-bridge"));
 	writeFileSync(join(modules, "pi-claude-bridge", "package.json"), "{}");
 	writeFileSync(join(sdk, "index.js"), "module.exports = {}");
-	const mock = { calls: 0, closed: 0, usage: async (): Promise<unknown> => null, executable: "" };
+	const mock = { calls: 0, closed: 0, account: async (): Promise<unknown> => ({}), usage: async (): Promise<unknown> => null, executable: "" };
 	createRequire(import.meta.url)(sdk).query = ({ options }: { options: { pathToClaudeCodeExecutable: string } }) => ({
 		usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors }: { skipBehaviors: boolean }) {
 			assert.equal(skipBehaviors, true);
@@ -158,6 +158,7 @@ function bridge(t: TestContext) {
 			mock.calls++;
 			return mock.usage();
 		},
+		accountInfo() { return mock.account(); },
 		close() { mock.closed++; },
 	});
 	return { dir, mock, tracker: new AdaptiveReviewer(dir), signal: new AbortController().signal };
@@ -258,6 +259,24 @@ test("unavailable, invalid or failed refresh conserves quota; cancellation still
 	await assert.rejects(pending, { name: "AbortError" });
 	assert.equal(mock.calls, 5);
 	assert.equal(mock.closed, 5);
+});
+
+test("a failed plan check records a safe cause, never the error or account", async t => {
+	const { tracker, mock, signal } = bridge(t);
+	const reason = async () => (await tracker.select(config, opus, signal))?.reason;
+	const none = { apiProvider: "firstParty", tokenSource: "none", email: "someone@example.com" };
+	mock.usage = async () => ({ rate_limits_available: false, rate_limits: null });
+	mock.account = async () => none;
+	assert.equal(await reason(), "Usage unavailable (not signed in) · Conserving quota");
+	for (const account of [{ ...none, apiKeySource: "ANTHROPIC_API_KEY" }, { apiProvider: "bedrock" }]) {
+		mock.account = async () => account;
+		assert.equal(await reason(), "Usage unavailable · Conserving quota");
+	}
+	mock.usage = async () => { throw new Error("secret detail"); };
+	assert.equal(await reason(), "Usage unavailable · Conserving quota");
+	mock.usage = () => new Promise(() => {});
+	t.mock.method(AbortSignal, "timeout", () => AbortSignal.abort());
+	assert.equal(await reason(), "Usage unavailable (timed out) · Conserving quota");
 });
 
 test("reject invalid or mismatched pairs and expire windows independently", () => {

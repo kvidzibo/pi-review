@@ -3,7 +3,7 @@ import { join } from "node:path";
 import type { ProviderResponse } from "@earendil-works/pi-ai";
 import { atomic } from "./history.ts";
 import { modelName, type ModelRef } from "./models.ts";
-import { refreshUsage } from "./quota.ts";
+import { refreshUsage, type UsageFailure } from "./quota.ts";
 import type { Settings } from "./schema.ts";
 
 export const defaultSavingModel = "claude-bridge/claude-sonnet-5-6";
@@ -118,19 +118,21 @@ export class AdaptiveReviewer {
 	}
 
 	async select(config: Settings["adaptive"], reviewer: ModelRef | undefined, signal: AbortSignal) {
+		let failure: UsageFailure | undefined;
 		if (config?.enabled && canAdapt(reviewer, config.savingModel) && this.cacheDir && !this.active(now()).length) {
 			const event = await refreshUsage(this.cacheDir, signal).catch(() => undefined);
 			signal.throwIfAborted();
-			if (event) {
+			if (typeof event === "string") failure = event;
+			else if (event) {
 				// Keep newer Bridge responses without dropping the other refreshed window.
 				for (const { key } of this.active(now())) delete event.headers[`anthropic-ratelimit-unified-${key}-utilization`];
 				this.observe(event);
 			}
 		}
-		return this.decide(config, reviewer);
+		return this.decide(config, reviewer, now(), failure);
 	}
 
-	decide(config: Settings["adaptive"], reviewer: ModelRef | undefined, time = now()) {
+	decide(config: Settings["adaptive"], reviewer: ModelRef | undefined, time = now(), failure?: UsageFailure) {
 		if (!config?.enabled || !canAdapt(reviewer, config.savingModel)) {
 			this.saving = false;
 			return;
@@ -139,7 +141,7 @@ export class AdaptiveReviewer {
 		const usage = active.map(w => `${w.key} ${Math.round(w.used * 100)}%`).join(" · ");
 		if (!active.length) {
 			// Conserve for this review without changing the last measured decision.
-			return { usage, saving: true, reason: "Usage unavailable · Conserving quota" };
+			return { usage, saving: true, reason: `Usage unavailable${failure ? ` (${failure})` : ""} · Conserving quota` };
 		}
 		const worst = active.reduce((a, b) => a.ahead >= b.ahead ? a : b);
 		this.saving = this.saving ? worst.ahead > config.returnAt || active.length < windows.length : worst.ahead >= config.switchAt;

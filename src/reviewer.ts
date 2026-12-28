@@ -92,7 +92,7 @@ export async function createReviewer(events: EventBus, ctx: Pick<ExtensionContex
 	// from this attempt inform the next review, never the current one.
 	const pace = await adaptive.select(settings.adaptive, configured, signal);
 	const alternative = pace?.saving ? find(parsePin(settings.adaptive?.savingModel ?? defaultSavingModel)) : undefined;
-	if (pace?.saving && !alternative) pace.reason = "Saving model unavailable · Using the configured reviewer";
+	if (pace?.saving && !alternative) pace.reason += " · Saving model unavailable, using the configured reviewer";
 	const primary = alternative ?? configured;
 	const name = primary ? modelName(primary) : settings.model ?? "session";
 	// When pacing promotes the backup, retry with the original model itself.

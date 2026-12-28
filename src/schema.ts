@@ -56,16 +56,18 @@ const diffSize = Type.Optional(Type.Union([Type.Null(), Type.Object({
 	files: Type.Integer(), added: Type.Integer(), removed: Type.Integer(),
 }, strict)]));
 
+// Why adaptive review chose its model. Absent in older sessions and without adaptive switching.
+const pace = Type.Optional(Type.Object({ usage: Type.String(), saving: Type.Boolean(), reason: Type.String() }, strict));
+
 // Older sessions have no thinking level; don't infer one from current settings.
-export const cardResult = Type.Object({ ...result.properties, diffSize, cost: Type.Optional(Type.Number({ minimum: 0 })), thinking: Type.Optional(Type.String()) }, strict);
+export const cardResult = Type.Object({ ...result.properties, diffSize, pace, cost: Type.Optional(Type.Number({ minimum: 0 })), thinking: Type.Optional(Type.String()) }, strict);
 export type CardResult = Static<typeof cardResult>;
 export const sessionReview = Type.Object({
 	parentId: Type.String(), cwd: Type.String(), durationMs: Type.Number({ minimum: 0 }), result: cardResult,
 	attempt: Type.Optional(Type.Integer({ minimum: 1 })), diffSize, cli: Type.Optional(Type.Boolean()),
 });
 export const progress = Type.Object({
-	diffSize, cost: cardResult.properties.cost,
-	pace: Type.Optional(Type.Object({ usage: Type.String(), saving: Type.Boolean(), reason: Type.String() }, strict)),
+	diffSize, pace, cost: cardResult.properties.cost,
 	status: Type.Literal("running"), round: result.properties.round, scope: result.properties.scope,
 	head: Type.String(), model: Type.String(), fallback, thinking: Type.String(), count: Type.Integer(),
 	advisoryCount: Type.Optional(Type.Integer({ minimum: 0 })), toolCalls: Type.Integer(), elapsed: Type.String(),

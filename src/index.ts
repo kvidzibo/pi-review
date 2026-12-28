@@ -100,7 +100,6 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 		} finally { discovering.delete(controller); }
 		if (active.has(tree.dir)) throw new Error("Review already in progress in this worktree.");
 		let toolCalls = 0;
-		let pace: Progress["pace"];
 		// Terminal rounds match finding IDs. The model still sees the policy round.
 		let attempt: number;
 		let current: Run | undefined;
@@ -109,7 +108,7 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 		let failedDuration: number | undefined;
 		let display: ReturnType<ReviewStatus["start"]> | undefined;
 		const card = (result: Result, run: Run): CardResult => ({
-			...result, thinking: run.thinking, ...(run.cost !== undefined && { cost: run.cost }),
+			...result, thinking: run.thinking, ...(run.cost !== undefined && { cost: run.cost }), ...(run.pace && { pace: run.pace }),
 		});
 		const interrupted = (run: Run, status: "failed" | "cancelled", summary: string): Result => ({
 			base: run.base, head: run.head, scope: run.scope, model: run.model, findings: run.findings,
@@ -130,7 +129,7 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 			if (cancel.aborted) return;
 			const elapsed = duration(performance.now() - started, true);
 			if (!current) return update(`Starting review · ${elapsed} elapsed`);
-			const { scope, head, findings, model, thinking, fallback } = current;
+			const { scope, head, findings, model, thinking, fallback, pace } = current;
 			const round = ctx.mode === "tui" ? attempt : current.round;
 			const stats = findingStats(findings);
 			const line = `Reviewing round ${round} · ${scope} · ${toolCallCount(toolCalls)} · ${findingCount(stats)}`;
@@ -152,8 +151,7 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 				refresh();
 			}, exhausted, adaptive, cancel, args.reviewer);
 			cancel.throwIfAborted();
-			pace = selected.pace;
-			const { reviewer, thinking, model } = selected;
+			const { reviewer, thinking, model, pace } = selected;
 			const r = await review(tree, args, { ...settings, thinking }, model, cancel, reviewer, (run, number) => {
 				current = run;
 				attempt = number;
@@ -163,7 +161,7 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 					void diffSize(tree.cwd, run.base, run.head, cancel).then(value => { size = value; });
 				}
 				refresh();
-			});
+			}, pace);
 			shown = ctx.mode === "tui" ? { ...r, round: attempt! } : r;
 			return { result: r, details: { ...card(shown, current!), ...(display && { diffSize: size ?? null }) }, durationMs: performance.now() - started };
 		} catch (error) {
@@ -216,6 +214,7 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 					if (!runs.length) return ctx.ui.notify("No reviews in this worktree.");
 					if (ctx.mode === "tui") return ctx.ui.notify(historyNotice(runs, ctx.ui.theme));
 					const rows = runs.flatMap(r => [plain(describe(r)),
+						...(r.pace ? [`  ${plain([r.pace.usage, r.pace.reason].filter(Boolean).join(" · "))}`] : []),
 						...(r.sessionId ? [`  pi --session ${r.sessionId}`] : []),
 						...r.findings.map(f => `  ${plain(f.id)} ${disposition(f)} ${f.severity} ${plain(f.title)}${f.resolution ? ` — ${plain(f.resolution)}` : ""}`)]);
 					ctx.ui.notify(rows.join("\n"));
