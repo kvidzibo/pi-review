@@ -113,7 +113,7 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 		});
 		const interrupted = (run: Run, status: "failed" | "cancelled", summary: string): Result => ({
 			base: run.base, head: run.head, scope: run.scope, model: run.model, findings: run.findings,
-			limits: run.limits, fallback: run.fallback, sessionId: run.sessionId, round: attempt,
+			limits: run.limits, ...(run.warnings && { warnings: run.warnings }), fallback: run.fallback, sessionId: run.sessionId, round: attempt,
 			report: "", status, outcome: "failed", blocked: false, rereview: true, summary,
 		});
 		const saveAttempt = (result: CardResult, durationMs: number) => {

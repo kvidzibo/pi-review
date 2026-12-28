@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Count blocked reviews, and reviews before the base moved, toward **High-only from round**. Previously these kept the count low, so medium findings kept triggering more reviews. Fix-only reviews still start from the last full review.
+
+- Warn when HEAD moved during a review, or when tracked files had uncommitted changes at the start. The warning doesn't change the verdict or trigger another review. Agents are now told never to run a review in parallel with a commit.
+
+- Leave images and other binaries the reviewer can't decode to the main agent. The summary names them, and they no longer mark the review as blocked.
+
+- When a review is blocked, tell the agent to list anything still unchecked in its final summary.
+
 - From round 3, only critical or high findings trigger another review. Medium findings are still reported and need fixing. Change the round with **/pi-review → High-only from round** or `highOnlyFrom`.
 
 - Don’t load in Pi Child workers. They received the parent’s review instructions, including “commit first”, although reviews belong to the parent.

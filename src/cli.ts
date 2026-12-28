@@ -18,7 +18,7 @@ const help = `Review committed changes, or named files and folders. Run the sess
   --requirements TEXT  Review criteria, not a request for approval (max 16000 characters)
   --model PROVIDER/ID --thinking LEVEL  Only when the user specifies both; no fallback.
                        Levels: ${thinkingLevels.join(", ")}
-Returns JSON. If fullResult is present, read that file before acting. Check status, findings, limits, blocked and rereview.
+Returns JSON. If fullResult is present, read that file before acting. Check status, findings, limits, warnings, blocked and rereview.
 Failed or cancelled reviews exit nonzero.`;
 
 export function parseReviewArgs(args: string[]): Input {
@@ -86,7 +86,7 @@ export function registerCli(pi: ExtensionAPI, run: Run) {
 	let path: string | undefined, sequence = 0;
 	const hasBash = (tools: readonly string[]) => tools.includes("bash") &&
 		pi.getAllTools().some(t => t.name === "bash" && t.sourceInfo.source === "builtin");
-	const instruction = (socket: string) => `Review: node '${client.replaceAll("'", "'\\''")}' '${socket}' [OPTIONS]. Commit first, then run it alone with a long timeout. For reports or plans, use --file PATH (no commit needed). Run without options for defaults; --help for options.`;
+	const instruction = (socket: string) => `Review: node '${client.replaceAll("'", "'\\''")}' '${socket}' [OPTIONS]. Commit first. Once the commit succeeds, run this alone with a long timeout; never in parallel with a commit. For reports or plans, use --file PATH (no commit needed). Run without options for defaults; --help for options.`;
 	const currentRule = () => instruction(path ?? "<session-dir>/cli");
 	const entry = fileURLToPath(new URL("./index.ts", import.meta.url));
 	pi.events.on("context:sources-v1", data => {

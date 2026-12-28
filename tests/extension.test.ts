@@ -210,6 +210,15 @@ test("one recap per worktree keeps the latest verdict separate from earlier gaps
 	assert.match(mixed, /resolution unconfirmed\s+• Missing pi-tui/);
 });
 
+test("every result view shows warnings without changing a clean verdict", () => {
+	const r: Result = { status: "completed", outcome: "clean", rereview: false, round: 1, scope: "full", base: "base", head: "head",
+		model: "fake/test", summary: "Checked", findings: [], limits: [], warnings: ["HEAD moved"], report: "" };
+	const groups = [{ cwd: "/tmp/tree", target: "main", rounds: [{ r, durationMs: 1000 }] }];
+	const views = [reviewCard(r, theme, { expanded: false, outputPad: 0, key: "" }).render(80).join("\n"),
+		taskSummary(groups, "compact", theme), taskSummary(groups, "detailed", theme)];
+	for (const view of views) assert.match(stripTerminalSequences(view), /Clean.*Warning: HEAD moved/s);
+});
+
 test("summaries distinguish required fixes from a required re-review", () => {
 	const r: Result = {
 		status: "completed", outcome: "changes_required", rereview: false, round: 2, scope: "full",
@@ -498,7 +507,7 @@ for (const only of [false, true]) test(`Pi sends only the session command and ru
 	let command = "";
 	answers.push(() => {
 		const prompt = String(requests[0].messages[0].content);
-		command = prompt.match(/Review: (node '.+?\/src\/cli\.mjs' '\/tmp\/pi-review-\w+\/cli') \[OPTIONS\]\. Commit first, then run it alone with a long timeout\. For reports or plans, use --file PATH \(no commit needed\)\. Run without options for defaults; --help for options\./)?.[1] ?? "";
+		command = prompt.match(/Review: (node '.+?\/src\/cli\.mjs' '\/tmp\/pi-review-\w+\/cli') \[OPTIONS\]\. Commit first\. Once the commit succeeds, run this alone with a long timeout; never in parallel with a commit\. For reports or plans, use --file PATH \(no commit needed\)\. Run without options for defaults; --help for options\./)?.[1] ?? "";
 		return [only ? call("codemode", { code: `return (await tools.bash({ command: ${JSON.stringify(command)} })).output` })
 			: call("bash", { command: command || "false" })];
 	}, reviewDiff, finishReview(), []);

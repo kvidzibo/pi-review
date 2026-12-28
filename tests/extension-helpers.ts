@@ -193,12 +193,12 @@ export async function fallbackReview(t: TestContext, backupReasoning = false) {
 export function checkReviewPrompt(request: RequestBody, useDefaults: boolean) {
 	const prompt = JSON.stringify(request.messages.filter(m => m.role === "system"));
 	for (const rule of ["No tests, edits", "call git diff", "log_an_issue", "finish_review", "skippedDiffReason", "Use critical",
-		"Reassess prior findings independently", "Log any still present", "Inspect relevant omitted content",
+		"Reassess prior findings independently", "Log any still present", "Inspect relevant omitted content", "Not decoded: assets/icon.webp",
 		"disposition independently of severity", "material test coverage gaps", "low-severity defects", "optional cleanup, redundant tests"]) {
 		assert.ok(prompt.includes(rule), rule);
 	}
 	for (const rule of ["Assess the entire review range", "Inspect relevant callers", "decisive evidence",
-		"format-aware decoding", "Inspect generated artifacts"]) {
+		"if your tools can read it", "Inspect generated artifacts"]) {
 		assert.equal(prompt.includes(rule), useDefaults, rule);
 	}
 }

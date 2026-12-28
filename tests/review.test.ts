@@ -7,7 +7,7 @@ import { test, type TestContext } from "node:test";
 import { Value } from "typebox/value";
 import { ancestor, commit, defaultTarget, diffSize, gitInspector, grep, inspectionLimit, listTree, readBlob, worktree } from "../src/git.ts";
 import { history, locked } from "../src/history.ts";
-import { review, type Reviewer } from "../src/review.ts";
+import { review, type Assignment, type Reviewer } from "../src/review.ts";
 import { defaults, result, type Issue, type Input } from "../src/schema.ts";
 
 async function fixture(t: TestContext, settings: Partial<typeof defaults> = {}) {
@@ -35,7 +35,7 @@ const done = { summary: "Assessed patch", limits: [] };
 const issue: Issue = { disposition: "blocking", severity: "high", title: "Broken <img> @user", evidence: "trigger and impact", file: "code", line: 1 };
 
 test("review is pinned to commits, not working files, even during changes", async t => {
-	const { run, base, head, cwd, change } = await fixture(t);
+	const { run, base, head, cwd, change, git, tree } = await fixture(t);
 	writeFileSync(join(cwd, "code"), "dirty");
 	const r = await run(async ({ inspection, run }) => {
 		const diff = await inspection.inspect({ operation: "diff" });
@@ -54,6 +54,45 @@ test("review is pinned to commits, not working files, even during changes", asyn
 	assert.equal(r.head, head);
 	assert.equal(r.rereview, false);
 	assert.deepEqual(r.limits, []);
+	const moved = `HEAD moved from ${head.slice(0, 10)} to ${git("rev-parse", "HEAD").slice(0, 10)} during the review. The new HEAD was not reviewed.`;
+	assert.deepEqual(r.warnings, ["Uncommitted changes to tracked files were not reviewed: code.", moved]);
+	assert.deepEqual(history(tree.dir)[0].warnings, r.warnings);
+	assert.match(readFileSync(r.report, "utf8"), /Warning:.*Uncommitted changes.*Warning:.*HEAD moved/s);
+	assert.ok(Value.Check(result, r));
+	assert.equal((await run(async () => done)).warnings, undefined);
+});
+
+test("only tracked changes present at the start warn, without affecting the verdict", async t => {
+	const { run, cwd, git, change } = await fixture(t);
+	const warnings = async (input: Input = {}) => {
+		const r = await run(async () => done, input);
+		assert.equal(r.outcome, "clean", r.summary);
+		assert.equal(r.rereview, false);
+		return r.warnings;
+	};
+	writeFileSync(join(cwd, "new"), "untracked\n");
+	assert.equal(await warnings(), undefined);
+	git("add", "new");
+	writeFileSync(join(cwd, "code"), "dirty\n");
+	assert.deepEqual(await warnings(), ["Uncommitted changes to tracked files were not reviewed: code, new."]);
+	assert.equal(await warnings({ files: ["code"] }), undefined);
+	change("clean");
+	const late = await run(async () => { writeFileSync(join(cwd, "code"), "late\n"); return done; });
+	assert.equal(late.warnings, undefined);
+	git("checkout", "-q", "code");
+	for (let i = 0; i < 12; i++) writeFileSync(join(cwd, `staged-${i}`), "");
+	git("add", ".");
+	assert.match((await warnings())![0], /staged-0, .* and 2 more\.$/);
+	git("commit", "-qm", "staged");
+	const deep = Array.from({ length: 15 }, () => "d".repeat(200)).join("/");
+	mkdirSync(join(cwd, deep), { recursive: true });
+	writeFileSync(join(cwd, deep, "end"), "");
+	git("add", ".");
+	const [long] = (await warnings())!;
+	assert.ok(long.length < 300 && long.endsWith("/end."), long);
+	// A failed check is reported, not mistaken for a clean worktree.
+	writeFileSync(join(cwd, ".git", "index"), "corrupt");
+	assert.deepEqual(await warnings(), ["Could not check for uncommitted changes."]);
 });
 
 test("named files are pinned whole against HEAD without changing the repository", async t => {
@@ -662,6 +701,43 @@ test("mediums stop triggering re-review from the configured round, but high find
 	}
 });
 
+const mediums: Reviewer = async ({ log }) => {
+	for (let i = 0; i < 3; i++) log({ ...issue, severity: "medium" });
+	return done;
+};
+
+test("blocked reviews and moved bases count toward the high-only rule, not the fix-only baseline", async t => {
+	const { run, change, git, base, head } = await fixture(t, { fullRounds: 1 });
+	const blocked = (task: Assignment) => mediums(task).then(() => ({ ...done, limits: ["Unreadable"], blocked: true }));
+	assert.deepEqual(await run(blocked).then(r => [r.round, r.rereview]), [1, true]);
+	change("fix 1");
+	// Failed reviews and gaps worth retrying are not another fix round.
+	await run(async () => { throw new Error("offline"); });
+	assert.equal((await run(async () => ({ ...done, limits: ["Read error"] }))).blocked, undefined);
+	change("fix 2");
+	assert.deepEqual(await run(blocked).then(r => [r.round, r.rereview]), [1, true]);
+	change("fix 3");
+	const third = await run(blocked);
+	assert.deepEqual([third.round, third.rereview, third.scope, third.base], [1, false, "full", base]);
+	// Agents pass the last reviewed head to narrow the range, and targets move.
+	const moved = change("fix 4");
+	const narrowed = await run(mediums, { base: third.head });
+	assert.deepEqual([narrowed.round, narrowed.rereview, narrowed.scope, narrowed.base, narrowed.head], [1, false, "full", third.head, moved]);
+	git("branch", "-f", "main", head);
+	assert.deepEqual(await run(mediums, { base: "main" }).then(r => [r.round, r.rereview]), [1, false]);
+	assert.equal((await run(async ({ log }) => { log(issue); return done; })).rereview, true);
+	git("checkout", "-qb", "other");
+	change("other work");
+	assert.equal((await run(mediums)).rereview, true);
+});
+
+test("file reviews count only their own cycle toward the high-only rule", async t => {
+	const { run, change } = await fixture(t);
+	for (const rereview of [true, true, false]) assert.equal((await run(mediums, { files: ["code"] })).rereview, rereview);
+	change("another task");
+	assert.equal((await run(mediums, { files: ["code"] })).rereview, true);
+});
+
 test("severity thresholds and round 10 fix diff; partial reruns never skip changes", async t => {
 	const { run, change, base } = await fixture(t, { highOnlyFrom: 10 });
 	let last = "";
@@ -703,6 +779,9 @@ test("failed, cancelled and concurrent runs cannot report clean or drop logged f
 	assert.deepEqual(errors, [r.summary]); // Cancellation after the reviewer returned a valid report.
 	assert.equal(r.findings.length, 1);
 	assert.equal(r.rereview, true);
+	const late = new AbortController();
+	const stopped = await run(async () => { setImmediate(() => late.abort()); return done; }, {}, late.signal);
+	assert.equal(stopped.status, "cancelled"); // Cancelled while checking HEAD.
 	const failed = await run(async () => { throw new Error("offline"); });
 	assert.equal(failed.status, "failed");
 	assert.equal(failed.outcome, "failed");

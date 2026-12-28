@@ -36,6 +36,11 @@ export async function worktree(parent: string, path = ".", signal?: AbortSignal)
 export async function commit(cwd: string, ref: string, signal?: AbortSignal) {
 	return (await git(cwd, ["rev-parse", "--verify", "--end-of-options", `${ref}^{commit}`], false, signal)).trim();
 }
+// Tracked files whose changes a review of HEAD would miss, staged or not.
+export async function uncommitted(cwd: string, signal?: AbortSignal) {
+	const status = await git(cwd, ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=no", "--ignore-submodules=untracked"], false, signal);
+	return status.split("\0").filter(Boolean).map(entry => entry.slice(3));
+}
 export async function branch(cwd: string, signal?: AbortSignal) {
 	return (await git(cwd, ["symbolic-ref", "-q", "HEAD"], true, signal)).trim() || "detached";
 }

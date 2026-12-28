@@ -15,7 +15,7 @@ import { reviewTools, type Event } from "./worker.ts";
 
 const defaultMethodology = `Assess the entire review range for concrete correctness, security and regression risks. Inspect relevant callers, guards and tests before reporting. For a fix-only patch, check the fixes and regressions they introduce. Ignore style, speculation and unrelated pre-existing issues.
 Include each confirmed defect's trigger, impact and decisive evidence.
-For binary notices (including -diff text), submodule changes or suspect encoding, use available tools to inspect the relevant pinned content. Prefer format-aware decoding to a header dump.
+For binary notices (including -diff text), submodule changes or suspect encoding, inspect the relevant pinned content if your tools can read it.
 Inspect generated artifacts for consistency with the code that produces them.`;
 
 const fileMethodology = `Assess whether readers can rely on the files under review. Apply any code review checks only to code the files propose.
@@ -40,6 +40,7 @@ function instructions(replaceMethodology: boolean, files: boolean) {
 	const gaps = files
 		? "The parent agent runs commands, tests and web lookups. Do not attempt them."
 		: `SVG and large diff omission notices satisfy diff delivery. Inspect relevant omitted content with targeted pinned reads or searches. Report material gaps in limits, not omission or binary notices themselves.
+Leave images, audio, archives and other binaries your tools can't decode to the parent agent. They are not limits or skipped diffs and never set blocked, even when the change depends on them. Name the relevant files in that second summary sentence, e.g. "Not decoded: assets/icon.webp." Group many by folder.
 Report missing third-party source as a limit only when repository evidence points to a specific correctness or compatibility risk you cannot resolve without it. Otherwise, leave runtime behavior such as how a UI library renders multiline prompts to the parent agent.`;
 	const checks = files ? "" : `
 The parent agent handles builds, tests, runtime checks, artifact regeneration and checksum verification. Do not report inability to perform these checks as gaps. For example, if you inspected the patch and relevant context but could not recompute checksums, return limits: [].`;
@@ -52,7 +53,7 @@ Call log_an_issue immediately for each concrete finding. Set disposition indepen
 End by calling finish_review alone with the scope summary and any gaps in static inspection. If any diffs cannot be completed, explain why in skippedDiffReason. Use limits only for other material you needed but could not inspect, such as an unreadable caller.
 Prefer a changed line. ${severity} Do not propose fixes or request approval.
 No findings is valid.
-Summarize only what you reviewed in one sentence of at most 12 words, e.g. "Reviewed extension defaults and startup checks." Omit the verdict, findings, file lists and process details.
+Summarize only what you reviewed in one sentence of at most 12 words, e.g. "Reviewed extension defaults and startup checks." Omit the verdict, findings, file lists and process details.${files ? "" : " If you couldn't decode relevant binaries, name them in a second sentence, as described below."}
 ${gaps}
 For any limits or skipped diffs, set blocked to true if any gap needs intervention (e.g. missing source, inaccessible dependency). Set it to false only if a fresh attempt with the same tools and committed files could cover all gaps (e.g. a transient read error).${checks}`;
 	if (files) return protocol + "\n" + fileMethodology;
