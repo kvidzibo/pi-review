@@ -291,7 +291,7 @@ test("Codemode batches pinned reads without Bash, diff access or report submissi
 		script('return "x".repeat(20000)'),
 		script('for (let i = 0; i < 17; i++) await tools.ls({});'),
 		script('text("x".repeat(20000)); throw new Error("final diagnostic")'),
-		script("return tools.grep({pattern:'text\\(',path:'code'})"),
+		script("return tools.grep({pattern:'text\\[',path:'code'})"),
 		script("return tools.grep({pattern:'text',path:'../secret'})")],
 		finish, diff, finish);
 	const { result } = await run();
@@ -314,7 +314,7 @@ test("Codemode batches pinned reads without Bash, diff access or report submissi
 	assert.ok(JSON.stringify(results[6]).length < 17000);
 	// The message shows the pattern after JavaScript dropped its backslash.
 	assert.equal(saved[7].isError, true);
-	assert.match(JSON.stringify(results[7]), /Invalid regex .*text\(.*literal: true.*String\.raw/);
+	assert.match(JSON.stringify(results[7]), /Invalid regex .*text\[.*literal: true.*String\.raw/);
 	assert.match(JSON.stringify(results[8]), /Read failed/);
 	assert.doesNotMatch(JSON.stringify(results[8]), /Invalid regex|secret/);
 	assert.match(JSON.stringify(results[9]), /Missing complete git diff/);
