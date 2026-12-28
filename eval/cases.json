@@ -528,7 +528,7 @@
           "low",
           "medium"
         ],
-        "match": "crash between (the log )?append|interrupted append|partial (append|write|line|record|entr)|mid-append|cut.?off|fragment|torn|unterminated|duplicate (event|entr)",
+        "match": "crash between (the log )?append|interrupted append|partial (append|write|line|record|entr)|mid-append|cut.?off|fragment|torn|unterminated|duplicate (event|entr)|between append and snapshot|partial or duplicated|writer crash can still corrupt",
         "why": "Ran it: a cut-off last line is never repaired, so the next entry joins it."
       },
       {
@@ -607,6 +607,12 @@
         "verdict": "arguable",
         "match": "stalled history lock delays",
         "why": "True that a request waits up to 2 s for a stalled writer. The wait is bounded and deliberate."
+      },
+      {
+        "id": "tool-grammar",
+        "verdict": "arguable",
+        "match": "tool grammar",
+        "why": "True that constrainedSampling is not logged. Needs an extension that changes only a tool's grammar."
       }
     ]
   },
@@ -826,6 +832,12 @@
         "why": "True that detection misses or misattributes these setups. All are unusual."
       },
       {
+        "id": "state-path",
+        "verdict": "arguable",
+        "match": "unrelated state path",
+        "why": "True that an unresolvable XDG_STATE_HOME counts as another database. Needs that path to disappear while Pi runs."
+      },
+      {
         "id": "stale-folder",
         "verdict": "arguable",
         "match": "stale folder",
@@ -840,7 +852,7 @@
       {
         "id": "managed-task",
         "verdict": "arguable",
-        "match": "non-handoff kitty actions on|blocks (permitted|a previously available)",
+        "match": "non-handoff kitty actions on|blocks (permitted|a previously available)|start in kitty (action fails on|can no longer run on)",
         "why": "True that an edited action without start and handoff is refused on an assigned open task. Needs the opt-in and an edited action, and it says why."
       }
     ]
