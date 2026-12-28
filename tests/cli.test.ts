@@ -56,10 +56,11 @@ async function command(prompt: ReturnType<typeof bridge>["prompt"]) {
 	const rule = promptGuidelines[0];
 	assert.match(rule, /^Review: node .* \[OPTIONS\]\. Commit first\. Once the commit succeeds, run this alone with a long timeout; never in parallel with a commit\. For reports or plans, use --file PATH \(no commit needed\)\. Run without options for defaults; --help for options\.$/);
 	assert.doesNotMatch(rule, /reviewer|rereview|thinking|blocking/);
-	const match = rule.match(/^Review: node '(.+)' '(\/tmp\/pi-review-\w+\/cli)' /)!;
+	const match = rule.match(/^Review: node '(.+)' \[OPTIONS\]/)!;
 	const client = match[1].replaceAll("'\\''", "'");
-	const path = match[2];
-	const invoke = (args: string[] = [], session = "test") => exec(process.execPath, [client, path, ...args],
+	const path = process.env["PI_REVIEW_CLI_" + Buffer.from("test").toString("hex")]!;
+	assert.match(path, /^\/tmp\/pi-review-\w+\/cli$/);
+	const invoke = (args: string[] = [], session = "test") => exec(process.execPath, [client, ...args],
 		{ env: { ...process.env, PI_SESSION_ID: session }, timeout: 5000 });
 	return { rule, path, invoke };
 }
@@ -95,11 +96,10 @@ test("Startup previews the same Bash command without opening the session socket"
 	const custom = preview(true);
 	assert.equal(listen.mock.callCount(), 0);
 
-	const { rule, path } = await command(prompt);
+	const { rule } = await command(prompt);
 	const entry = resolve("src/index.ts");
-	const placeholder = rule.replace(path, "<session-dir>/cli");
-	assert.deepEqual(normal, [{ path: entry, promptGuidelines: [placeholder] }]);
-	assert.deepEqual(custom, [{ path: entry, section: "pi_review", content: placeholder }]);
+	assert.deepEqual(normal, [{ path: entry, promptGuidelines: [rule] }]);
+	assert.deepEqual(custom, [{ path: entry, section: "pi_review", content: rule }]);
 	assert.deepEqual(preview(), [{ path: entry, promptGuidelines: [rule] }]);
 	assert.deepEqual(preview(true), [{ path: entry, section: "pi_review", content: rule }]);
 	assert.equal(listen.mock.callCount(), 1);
@@ -120,7 +120,7 @@ test("one private session command supports defaults, help and one-call overrides
 	assert.equal((await prompt({ forceSystemPrompt: "fixed" })).forceSystemPrompt, "fixed\n\n" + rule);
 	assert.match((await invoke(["--help"])).stdout, /--cwd.*--base.*--requirements.*--model.*--thinking.*user specifies both/s);
 	await assert.rejects(invoke(["--model", "only/id"]), /thinking/);
-	await assert.rejects(invoke([], "another"), /active Bash/);
+	await assert.rejects(invoke([], "another"), /session unavailable/);
 	const signal = ctx.signal;
 	ctx.signal = undefined;
 	await assert.rejects(invoke(), /active Bash/);
@@ -141,6 +141,16 @@ test("one private session command supports defaults, help and one-call overrides
 	shutdown();
 	await assert.rejects(invoke(), /session unavailable/);
 	assert.equal(existsSync(dirname(path)), false);
+});
+
+test("a reload keeps the same command, and closing the old session late leaves the new one connected", async t => {
+	const old = bridge(t, async () => ({ result }));
+	const before = await command(old.prompt);
+	const after = await command(bridge(t, async () => ({ result })).prompt);
+	assert.equal(after.rule, before.rule);
+	assert.notEqual(after.path, before.path);
+	old.shutdown();
+	assert.equal(JSON.parse((await before.invoke()).stdout).status, "completed");
 });
 
 test("a blocked review never asks for another review or delivery", async t => {

@@ -21,20 +21,20 @@ Call `review` with `{}` for defaults. Optional inputs are `cwd` (relative to Pi�
 
 ## Session CLI
 
-Pi gets one instruction with a runnable command, not a `review` tool declaration. The agent runs it through Pi’s built-in Bash. The script path and private socket are supplied by the extension; the following examples use placeholders:
+Pi gets one instruction with a runnable command, not a `review` tool declaration. The agent runs it through Pi’s built-in Bash. The script finds the session’s private socket through the environment of Pi’s Bash, so the command, and the prompt cache, survive a reload or resume. In these examples `<extension>` is the install path:
 
 ```sh
-node '<extension>/src/cli.mjs' '<socket>'
-node '<extension>/src/cli.mjs' '<socket>' --help
-node '<extension>/src/cli.mjs' '<socket>' --file audit/report.md
-node '<extension>/src/cli.mjs' '<socket>' --cwd /tmp/feature --base main --requirements 'Cancelling a job retains confirmed findings.'
+node '<extension>/src/cli.mjs'
+node '<extension>/src/cli.mjs' --help
+node '<extension>/src/cli.mjs' --file audit/report.md
+node '<extension>/src/cli.mjs' --cwd /tmp/feature --base main --requirements 'Cancelling a job retains confirmed findings.'
 ```
 
-Pi Context 0.50.0+ previews this instruction in Startup when built-in Bash is selected. The preview uses `<session-dir>/cli` until the first request opens the private socket.
+Pi Context 0.50.0+ previews this instruction in Startup when built-in Bash is selected.
 
 `context:sources-v1` labels the `pi_review` section and the preview or live session rule as **CLI instructions**. Querying these labels does not open the socket or add model input. Review results remain Bash output.
 
-The CLI requires a live Pi turn and local built-in Bash on Unix. It is not a standalone shell command. If unavailable, use `/review` in Pi. Don't reuse a command from another session or before a reload. The CLI returns JSON including next steps in `guidance`. Commit first. Once the commit succeeds, run the review alone with a long Bash timeout, never in parallel with a commit. If Bash times out, the review is cancelled. Failed and cancelled reviews exit nonzero; a completed review can still require changes. Check `/review history` before retrying a lost reply.
+The CLI requires a live Pi turn and local built-in Bash on Unix. It is not a standalone shell command. If unavailable, use `/review` in Pi. The CLI returns JSON including next steps in `guidance`. Commit first. Once the commit succeeds, run the review alone with a long Bash timeout, never in parallel with a commit. If Bash times out, the review is cancelled. Failed and cancelled reviews exit nonzero; a completed review can still require changes. Check `/review history` before retrying a lost reply.
 
 ## Review options and results
 

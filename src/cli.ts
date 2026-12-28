@@ -83,18 +83,19 @@ export function registerCli(pi: ExtensionAPI, run: Run) {
 	if (process.platform === "win32" || /[\x00-\x1f\x7f]/.test(client)) return;
 	const lifetime = new AbortController();
 	const reply = reviewReplies(lifetime.signal);
-	let path: string | undefined, sequence = 0;
+	let path: string | undefined, variable = "", sequence = 0;
 	const hasBash = (tools: readonly string[]) => tools.includes("bash") &&
 		pi.getAllTools().some(t => t.name === "bash" && t.sourceInfo.source === "builtin");
-	const instruction = (socket: string) => `Review: node '${client.replaceAll("'", "'\\''")}' '${socket}' [OPTIONS]. Commit first. Once the commit succeeds, run this alone with a long timeout; never in parallel with a commit. For reports or plans, use --file PATH (no commit needed). Run without options for defaults; --help for options.`;
-	const currentRule = () => instruction(path ?? "<session-dir>/cli");
+	// The prompt only names the packaged client, so it stays identical across reloads and resumes.
+	// Shell commands inherit the private socket path instead.
+	const rule = `Review: node '${client.replaceAll("'", "'\\''")}' [OPTIONS]. Commit first. Once the commit succeeds, run this alone with a long timeout; never in parallel with a commit. For reports or plans, use --file PATH (no commit needed). Run without options for defaults; --help for options.`;
 	const entry = fileURLToPath(new URL("./index.ts", import.meta.url));
 	pi.events.on("context:sources-v1", data => {
 		if (!data || typeof data !== "object" || !("reply" in data) || typeof data.reply !== "function") return;
 		data.reply({
 			id: "pi-review", name: "pi-review", path: entry,
 			sections: { pi_review: "CLI instructions" },
-			rules: { [currentRule()]: "CLI instructions" },
+			rules: { [rule]: "CLI instructions" },
 		});
 	});
 	pi.events.on("system-prompt:preview-v1", data => {
@@ -104,10 +105,12 @@ export function registerCli(pi: ExtensionAPI, run: Run) {
 			reply(value: { path: string } & ({ promptGuidelines: string[] } | { section: string; content: string })): void;
 		};
 		if (!hasBash(selectedTools)) return;
-		const rule = currentRule();
 		reply(customPrompt ? { path: entry, section: "pi_review", content: rule } : { path: entry, promptGuidelines: [rule] });
 	});
-	pi.on("session_shutdown", () => lifetime.abort());
+	pi.on("session_shutdown", () => {
+		lifetime.abort();
+		if (path && process.env[variable] === path) delete process.env[variable];
+	});
 	pi.on("before_agent_start", async ({ systemPromptOptions: options }, ctx) => {
 		if (!hasBash(options.selectedTools)) return;
 		// Pi context getters track the current turn, model and thinking level across calls.
@@ -138,7 +141,8 @@ export function registerCli(pi: ExtensionAPI, run: Run) {
 				}
 			}
 		}, lifetime.signal);
-		const rule = instruction(path);
+		variable = "PI_REVIEW_CLI_" + Buffer.from(ctx.sessionManager.getSessionId()).toString("hex");
+		process.env[variable] = path;
 		if (options.forceSystemPrompt !== undefined) options.forceSystemPrompt += `\n\n${rule}`;
 		else if (options.customPrompt) options.sections.pi_review = rule;
 		else options.promptGuidelines.push(rule);
