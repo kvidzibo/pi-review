@@ -26,7 +26,7 @@ function decide(run: Run, settings: Settings) {
 	run.partial = run.limits.length > 0;
 	const blocking = run.findings.filter(isBlocking);
 	run.rereview = failed || (run.partial && !run.blocked) || blocking.some(i => ["critical", "high"].includes(i.severity)) ||
-		blocking.filter(i => i.severity === "medium").length > settings.mediumLimit;
+		(run.round < settings.highOnlyFrom && blocking.filter(i => i.severity === "medium").length > settings.mediumLimit);
 	run.outcome = failed ? "failed" : blocking.length ? "changes_required" : run.limits.length ? "incomplete" : "clean";
 }
 

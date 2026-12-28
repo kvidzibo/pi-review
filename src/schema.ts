@@ -117,9 +117,10 @@ export const settingsSchema = Type.Object({
 	fallbackThinking: Type.Optional(StringEnum(["session", ...thinkingLevels] as const)),
 	fullRounds: Type.Integer({ minimum: 1, maximum: 100 }),
 	mediumLimit: Type.Integer({ minimum: 0, maximum: 100 }),
+	highOnlyFrom: Type.Integer({ minimum: 1, maximum: 100 }),
 	timeLimitMinutes: Type.Integer({ minimum: 1, maximum: 1440 }),
 }, strict);
 export type Settings = Static<typeof settingsSchema>;
 // The default time limit is far above normal reviews: the longest of 929 finished in about
 // 8 minutes, and 60 turns at the 99th percentile response time (39s) would still fit.
-export const defaults: Settings = { agentInterface: "cli", fullRounds: 9, mediumLimit: 2, timeLimitMinutes: 60, taskSummary: "compact" };
+export const defaults: Settings = { agentInterface: "cli", fullRounds: 9, mediumLimit: 2, highOnlyFrom: 3, timeLimitMinutes: 60, taskSummary: "compact" };

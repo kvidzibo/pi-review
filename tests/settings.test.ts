@@ -89,7 +89,7 @@ test("/pi-review groups settings in navigation order at regular and wide widths"
 		await run([esc]);
 		const menu = screens.at(-1)!;
 		assert.match(menu, /Review settings.*Models & thinking.*→ Reviewer model.*Adaptive model.*Fallback model/s);
-		assert.match(menu, /Fallback model.*Review policy.*Full review rounds.*Medium finding limit.*Time limit \(minutes\)\s+60/s);
+		assert.match(menu, /Fallback model.*Review policy.*Full review rounds.*Medium finding limit.*High-only from round\s+3.*Time limit \(minutes\)\s+60/s);
 		assert.match(menu, /Medium finding limit.*Results & display.*Review summary.*After-task recap.*Bottom bar/s);
 		assert.match(menu, /Bottom bar.*Configuration.*Agent interface\s+CLI.*Edit raw JSON.*Restore defaults/s);
 		assert.doesNotMatch(menu, /Pi Context|model & thinking/);
@@ -138,7 +138,7 @@ test("long model values keep thinking on a continuation line at 75 columns", asy
 test("short menus keep the selected configuration row visible", async t => {
 	const { run, terminal, screens } = setup(t);
 	terminal.rows = 18;
-	await run([...Array(11).fill(down), esc]);
+	await run([...Array(12).fill(down), esc]);
 	assert.match(screens.at(-1)!, /→ Restore defaults/);
 	for (const screen of screens) assert.ok(screen.split("\n").length <= terminal.rows);
 });
@@ -170,6 +170,16 @@ test("clicking a numeric row starts inline editing on that row", async t => {
 	await run([{ click: "Medium finding limit" }, "7", enter], [esc]);
 	assert.deepEqual(read(), { ...defaults, mediumLimit: 7 });
 	assert.match(screens.at(-1)!, /→ Medium finding limit\s+7/);
+});
+
+test("the high-only round is editable and the medium limit explains where it applies", async t => {
+	const { run, read, screens } = setup(t);
+	await run([..."medium", clear, esc]);
+	assert.match(screens.at(-2)!, /3\+ medium findings in rounds 1–2 or/);
+	await run([..."high-only", enter, "1", enter], [esc]);
+	assert.deepEqual(read(), { ...defaults, highOnlyFrom: 1 });
+	await run([..."medium", clear, esc]);
+	assert.match(screens.at(-2)!, /review again for any high or critical/);
 });
 
 test("no results cannot activate a row and a changed value clears a stale filter", async t => {

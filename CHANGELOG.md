@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- From round 3, only critical or high findings trigger another review. Medium findings are still reported and need fixing. Change the round with **/pi-review → High-only from round** or `highOnlyFrom`.
+
 - Don’t load in Pi Child workers. They received the parent’s review instructions, including “commit first”, although reviews belong to the parent.
 
 - Keep the pinned diff size on finished review cards. Previously it disappeared when the review ended.
