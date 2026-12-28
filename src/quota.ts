@@ -10,9 +10,13 @@ type Usage = {
 	rate_limits_available: boolean;
 	rate_limits: { five_hour?: Window | null; seven_day?: Window | null } | null;
 };
+type Account = { apiProvider?: string; tokenSource?: string; apiKeySource?: string };
+
+export type UsageFailure = "timed out" | "not signed in";
 
 // Reuse the npm Bridge's SDK, never a dependency of the reviewed repo.
-export async function refreshUsage(agentDir: string, signal: AbortSignal) {
+// Failures are fixed categories, so SDK errors and account details never reach saved reviews.
+export async function refreshUsage(agentDir: string, signal: AbortSignal): Promise<{ headers: Record<string, string> } | UsageFailure | undefined> {
 	const modules = realpathSync(join(agentDir, "npm", "node_modules"));
 	const bridge = join(modules, "pi-claude-bridge", "package.json");
 	if (!existsSync(bridge)) return;
@@ -39,8 +43,18 @@ export async function refreshUsage(agentDir: string, signal: AbortSignal) {
 		} });
 		try {
 			const request: Promise<Usage> = session.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
-			const usage = await Promise.race([request, aborted(deadline, session)]);
-			if (!usage?.rate_limits_available || !usage.rate_limits) return;
+			// aborted() resolves with the event, so map it to one value.
+			const expired = aborted(deadline, session).then(() => "timed out" as const);
+			const usage = await Promise.race([request, expired]);
+			if (usage === "timed out") return usage;
+			if (!usage?.rate_limits_available) {
+				// API keys and cloud providers have no plan limits either; only an absent login is "not signed in".
+				const request: Promise<Account> = session.accountInfo();
+				const account = await Promise.race([request, expired]);
+				if (account === "timed out") return account;
+				return account.apiProvider === "firstParty" && account.tokenSource === "none" && !account.apiKeySource ? "not signed in" : undefined;
+			}
+			if (!usage.rate_limits) return;
 			const headers: Record<string, string> = {};
 			for (const [key, window] of [["5h", usage.rate_limits.five_hour], ["7d", usage.rate_limits.seven_day]] as const) {
 				if (typeof window?.utilization !== "number" || typeof window.resets_at !== "string") continue;

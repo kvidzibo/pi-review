@@ -1,6 +1,6 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { sliceByColumn, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
-import { actionLabel, duration, findingRows, label, panel, rereviewStatus, verdict, verdictLabel } from "./card.ts";
+import { actionLabel, duration, findingRows, label, paceLine, panel, rereviewStatus, verdict, verdictLabel } from "./card.ts";
 import { disposition, findingCount, previewFindings } from "./findings.ts";
 import { plain, reviewAction } from "./history.ts";
 import type { Result, Run, Settings } from "./schema.ts";
@@ -44,6 +44,7 @@ export function historyNotice(runs: Run[], theme: Theme) {
 			lines.push("", verdict(r, theme) + theme.fg("muted", ` · Round ${runs.length - i} · ${r.scope} · ${plain(r.head.slice(0, 10))} · ${findingCount(r.findings)}`));
 			const action = actionLabel(r, theme);
 			if (action) lines.push(action);
+			if (r.pace) lines.push(paceLine(r.pace, theme));
 			lines.push(...findingRows(r.findings, theme, width));
 			if (r.sessionId) lines.push(theme.fg("muted", `pi --session ${plain(r.sessionId)}`));
 		}

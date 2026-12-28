@@ -48,7 +48,7 @@ function decide(run: Run, settings: Settings, reviewed: number) {
 }
 
 export async function review({ cwd, dir, sessionCwd = cwd }: Worktree, input: Input, settings: Settings, model: string,
-	signal: AbortSignal, reviewer: Reviewer, progress?: (run: Run, attempt: number) => void): Promise<Result> {
+	signal: AbortSignal, reviewer: Reviewer, progress?: (run: Run, attempt: number) => void, pace?: Run["pace"]): Promise<Result> {
 	return locked(dir, async runs => {
 		const pinned = await commit(cwd, "HEAD", signal);
 		const warnings = input.files ? [] : await uncommittedWarnings(cwd, signal);
@@ -88,7 +88,7 @@ export async function review({ cwd, dir, sessionCwd = cwd }: Worktree, input: In
 			branch: name, target, tip, mergeBase, base, head, round, cycle, scope: small ? "fix" : "full", model, thinking: settings.thinking ?? "off",
 			requirements: input.requirements ?? last?.requirements ?? "",
 			status: "failed", outcome: "failed", rereview: true, summary: "Review interrupted before completion.", durationMs: 0,
-			findings: [], limits: [], ...(warnings.length && { warnings }), partial: true,
+			findings: [], limits: [], ...(warnings.length && { warnings }), ...(pace && { pace }), partial: true,
 		};
 		const skipped = files?.skipped ?? [];
 		const note = skipped.length ? ` Skipped: ${skipped.join(", ")}.` : "";

@@ -185,7 +185,7 @@ export function reviewCard(r: ReviewDisplay, theme: Theme, options: CardOptions)
 		if (r.thinking) metadata.push(muted(`thinking: ${plain(r.thinking)}`));
 		if (r.diffSize !== undefined) metadata.push(diffLabel(r.diffSize, theme));
 		fields(metadata, r.status !== "running" && r.outcome === "clean" && !r.findings.length ? muted("No findings") : "");
-		if (r.status === "running" && r.pace) lines.push(paceLine(r.pace, theme));
+		if (r.pace && (expanded || r.status === "running")) lines.push(paceLine(r.pace, theme));
 		if (r.fallback) lines.push(theme.fg("warning", `Fallback from ${plain(r.fallback.from)}: ${plain(r.fallback.reason)}`));
 		if (options.saved && r.status !== "running") lines.push(rereviewStatus(r, theme));
 		if (cwd) lines.push(muted(plain(cwd)));

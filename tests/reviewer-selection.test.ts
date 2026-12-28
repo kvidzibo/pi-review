@@ -3,8 +3,11 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { createEventBus, initTheme, type ExtensionContext, SessionManager } from "@earendil-works/pi-coding-agent";
+import { Value } from "typebox/value";
 import { getKeybindings, stripTerminalSequences, type Component } from "@earendil-works/pi-tui";
 import { reviewCard } from "../src/card.ts";
+import { history } from "../src/history.ts";
+import { cardResult } from "../src/schema.ts";
 import { parseSettings, registerReviews } from "../src/index.ts";
 import { theme, cardOptions, call, onLaunch, verifyPreset, fallbackReview, checkReviewPrompt, editWorkerPrimary, opus, sonnet, usage } from "./extension-helpers.ts";
 
@@ -297,7 +300,7 @@ test("a new Pi session can conserve quota on its first review using another sess
 });
 
 test("Bridge chat usage can pace the session reviewer; exhaustion still restarts on the configured backup", async t => {
-	const { config, answers, run, updates, diff, finish, ctx, model, chatUsage, requested } = await fallbackReview(t);
+	const { cwd, config, answers, run, updates, diff, finish, ctx, model, chatUsage, requested, command, notices } = await fallbackReview(t);
 	ctx.model = model("claude-bridge");
 	const settings = { fallbackModel: "two/team/backup", adaptive };
 	config(settings);
@@ -309,6 +312,19 @@ test("Bridge chat usage can pace the session reviewer; exhaustion still restarts
 	assert.equal(result.details.fallback?.reason, "quota exhausted");
 	assert.deepEqual(requested(), [sonnet, "two/team/backup", "two/team/backup"]);
 	assert.equal(updates.at(-1)!.details!.pace, undefined);
+	const pace = { usage: "5h 60% · 7d 41%", saving: true, reason: "Conserving quota · 5h usage is 40 points ahead" };
+	assert.deepEqual(result.details.pace, pace);
+	assert.ok(Value.Check(cardResult, result.details));
+	const [saved] = history(join(cwd, ".git/pi-review"));
+	assert.deepEqual(saved.pace, pace);
+	// The report can be posted publicly, so it leaves out plan usage.
+	assert.doesNotMatch(readFileSync(result.result.report, "utf8"), /points ahead/);
+	const decision = /5h 60% · 7d 41% · Conserving quota · 5h usage is 40 points ahead/;
+	assert.match(reviewCard(result.details, theme, { ...cardOptions, expanded: true }).render(120).map(stripTerminalSequences).join("\n"), decision);
+	for (const mode of ["tui", "rpc"]) {
+		await command.handler("history", { ...ctx, mode });
+		assert.match(notices.at(-1)!, decision);
+	}
 	config({ ...settings, adaptive: { ...adaptive, enabled: false } });
 	answers.push(diff, finish);
 	assert.equal((await run()).details.model, opus);
