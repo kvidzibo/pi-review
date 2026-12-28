@@ -8,6 +8,58 @@
     "usd": 0.28,
     "labels": [
       {
+        "id": "system-array",
+        "verdict": "false",
+        "match": "block-array",
+        "why": "Ran it: getCurrentSystemMessage turns block content into text first, so nothing throws."
+      },
+      {
+        "id": "project-spacing",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "(project|AGENTS\\.md|separator|whitespace).{0,60} logs? (spurious|false)",
+        "why": "Ran it with Pi's layout: a project file leaves an extra blank line, so switching to a project without one logs a change. The README leaves project files out."
+      },
+      {
+        "id": "opaque-wrapper",
+        "verdict": "arguable",
+        "match": "(opaque|unstructured) prompts",
+        "why": "True that a plain-text prompt keeps the empty project_context wrapper. Pi sends sections; only another extension or a forced prompt does this."
+      },
+      {
+        "id": "tool-fields",
+        "verdict": "arguable",
+        "match": "tool.declaration fields|sampling constraint|tool changes outside",
+        "why": "Ran it: a constrainedSampling change logs nothing. True, but the log covers a tool's description and parameters."
+      },
+      {
+        "id": "warning-once",
+        "verdict": "arguable",
+        "match": "recovered log|new logging failure after",
+        "why": "True that historyFailed is never cleared, so a second outage after a recovery gives no notice. One warning per process is deliberate."
+      },
+      {
+        "id": "log-reset",
+        "verdict": "arguable",
+        "match": "(documented|directory) reset|resetting the directory|deleting the log",
+        "why": "True that deleting the log directory during a session leaves it unlogged until the context changes, or lets an old writer remove a new lock. Needs a manual reset while Pi runs."
+      },
+      {
+        "id": "file-mode",
+        "verdict": "arguable",
+        "match": "private permissions",
+        "why": "True that an existing log file keeps its mode. It needs someone to create the file first."
+      },
+      {
+        "id": "reorder",
+        "verdict": "arguable",
+        "match": "reorder|\\border(ing)?\\b",
+        "why": "A pure section reorder logs nothing. True, but the README only promises added and removed lines."
+      },
+      {
         "id": "section-names",
         "verdict": "real",
         "target": true,
@@ -25,7 +77,7 @@
           "low",
           "medium"
         ],
-        "match": "partial|duplicate (event|entr)|torn|truncat|fragment|snapshot (write|save|fail)",
+        "match": "consistent on failure|partial|duplicate (event|entr)|torn|truncat|fragment|snapshot (write|save|fail)",
         "why": "logChange appends before it writes the snapshot, so a failure in between logs the change again."
       },
       {
@@ -91,14 +143,8 @@
       {
         "id": "normalization",
         "verdict": "arguable",
-        "match": "normali[sz]|literal|placeholder|suffix|<cwd>|stable path|budget masking",
+        "match": "six-character|normali[sz]|literal|placeholder|suffix|<cwd>|stable path|budget masking",
         "why": "Replacing cwd, /tmp suffixes and \"Ns left\" can hide a literal edit. True, but a documented trade-off."
-      },
-      {
-        "id": "reorder",
-        "verdict": "arguable",
-        "match": "reorder|\\border(ing)?\\b",
-        "why": "A pure section reorder logs nothing. True, but the README only promises added and removed lines."
       },
       {
         "id": "older-session-docs",
@@ -172,9 +218,45 @@
     ],
     "labels": [
       {
+        "id": "system-array",
+        "verdict": "false",
+        "match": "block-array",
+        "why": "Ran it: getCurrentSystemMessage turns block content into text first, so nothing throws."
+      },
+      {
+        "id": "opaque-wrapper",
+        "verdict": "arguable",
+        "match": "(opaque|unstructured) prompts",
+        "why": "True that a plain-text prompt keeps the empty project_context wrapper. Pi sends sections; only another extension or a forced prompt does this."
+      },
+      {
+        "id": "tool-fields",
+        "verdict": "arguable",
+        "match": "tool.declaration fields|sampling constraint|tool changes outside",
+        "why": "Ran it: a constrainedSampling change logs nothing. True, but the log covers a tool's description and parameters."
+      },
+      {
+        "id": "warning-once",
+        "verdict": "arguable",
+        "match": "recovered log|new logging failure after",
+        "why": "True that historyFailed is never cleared, so a second outage after a recovery gives no notice. One warning per process is deliberate."
+      },
+      {
+        "id": "log-reset",
+        "verdict": "arguable",
+        "match": "(documented|directory) reset|resetting the directory|deleting the log",
+        "why": "True that deleting the log directory during a session leaves it unlogged until the context changes, or lets an old writer remove a new lock. Needs a manual reset while Pi runs."
+      },
+      {
+        "id": "reorder",
+        "verdict": "arguable",
+        "match": "trimming suppresses|reorder|\\border(ing)?\\b",
+        "why": "A pure section reorder logs nothing. True, but the README only promises added and removed lines."
+      },
+      {
         "id": "pid-reuse",
         "verdict": "arguable",
-        "match": "pid.{0,10}(reuse|recycl)|(reused?|recycled?) pid|reused process id",
+        "match": "^(?!.*(leftover|orphaned)).*(liveness checks|holder's PID|pid.{0,10}(reuse|recycl)|(reused?|recycled?) pid|reused process id)",
         "why": "running() checks only that the PID exists. True, but it needs a reused PID, such as a restarted container."
       },
       {
@@ -185,7 +267,7 @@
           "low",
           "medium"
         ],
-        "match": "\\bclaim|(crash|kill|interrupt)\\w*.{0,40}(recover|lock)",
+        "match": "leftover|orphaned|\\bclaim|(crash|kill|interrupt)\\w*.{0,40}(recover|lock)",
         "why": "Ran it: with a dead lock and a leftover claim, every write times out with EEXIST."
       },
       {
@@ -235,12 +317,6 @@
         "why": "Replacing cwd, /tmp suffixes and \"Ns left\" can hide a literal edit. True, but a documented trade-off."
       },
       {
-        "id": "reorder",
-        "verdict": "arguable",
-        "match": "reorder|\\border(ing)?\\b",
-        "why": "A pure section reorder logs nothing. True, but the README only promises added and removed lines."
-      },
-      {
         "id": "older-session-docs",
         "verdict": "arguable",
         "match": "readme|document",
@@ -253,7 +329,7 @@
           "low",
           "medium"
         ],
-        "match": "exclusion can leave project (instructions|text) in",
+        "match": "exclusions can expose|exclusion can leave project (instructions|text) in",
         "why": "Ran it: excluding the opening part of a project file leaves the rest in the global log."
       }
     ]
@@ -367,10 +443,66 @@
     ],
     "labels": [
       {
-        "id": "pid-reuse",
+        "id": "project-spacing",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "(project|AGENTS\\.md|separator|whitespace).{0,60} logs? (spurious|false)",
+        "why": "Ran it with Pi's layout: a project file leaves an extra blank line, so switching to a project without one logs a change. The README leaves project files out."
+      },
+      {
+        "id": "warning-once",
         "verdict": "arguable",
-        "match": "pid.{0,10}(reuse|recycl)|(reused?|recycled?) pid|reused process id",
-        "why": "running() checks only that the PID exists. True, but it needs a reused PID, such as a restarted container."
+        "match": "recovered log|new logging failure after",
+        "why": "True that historyFailed is never cleared, so a second outage after a recovery gives no notice. One warning per process is deliberate."
+      },
+      {
+        "id": "log-reset",
+        "verdict": "arguable",
+        "match": "(documented|directory) reset|resetting the directory|deleting the log",
+        "why": "True that deleting the log directory during a session leaves it unlogged until the context changes, or lets an old writer remove a new lock. Needs a manual reset while Pi runs."
+      },
+      {
+        "id": "tool-key",
+        "verdict": "arguable",
+        "match": "named like a tool",
+        "why": "Ran it: a section named tool:read is overwritten by the read tool. Needs an extension that picks such a name."
+      },
+      {
+        "id": "context-without-files",
+        "verdict": "arguable",
+        "match": "patch without file wrappers",
+        "why": "Ran it: a project_context section without files is not logged. Needs an extension that replaces that section."
+      },
+      {
+        "id": "lock-wait",
+        "verdict": "arguable",
+        "match": "stalled (history )?lock",
+        "why": "True that a request waits up to 2 s for a stalled writer. The wait is bounded and deliberate."
+      },
+      {
+        "id": "late-project-files",
+        "verdict": "arguable",
+        "match": "added by later hooks|later (context|instruction)-file additions|later start hook",
+        "why": "True that files added by a later hook are not known as project files. Needs another extension that does this."
+      },
+      {
+        "id": "excluded-file-tail",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "filtered project opening tag|partial wrapper|exclu\\w+.{0,60}(expose|leak|persist|logs?\\b)|(expose|leak|persist)\\w*.{0,60}(exclu|project (file|text|instruction))",
+        "why": "Ran it: excluding a project file that quotes its closing tag logs the text after that tag."
+      },
+      {
+        "id": "reorder",
+        "verdict": "arguable",
+        "match": "leading indentation|reorder|\\border(ing)?\\b",
+        "why": "A pure section reorder logs nothing. True, but the README only promises added and removed lines."
       },
       {
         "id": "empty-claim",
@@ -382,6 +514,12 @@
         ],
         "match": "(empty|blank|unwritten|incomplete|interrupted|zero.byte|pid-?less|half-?written).{0,40}claim|claim.{0,80}(empty|before writing|without a pid|blank)|(crash|kill|interrupt|die)\\w*.{0,40}claim creation",
         "why": "Ran it: with an empty claim, every write times out with EEXIST."
+      },
+      {
+        "id": "pid-reuse",
+        "verdict": "arguable",
+        "match": "pid.{0,10}(reuse|recycl)|(reused?|recycled?) pid|reused process id",
+        "why": "running() checks only that the PID exists. True, but it needs a reused PID, such as a restarted container."
       },
       {
         "id": "claim-race",
@@ -400,7 +538,7 @@
           "low",
           "medium"
         ],
-        "match": "interrupted append|partial (append|write|line|record|entr)|mid-append|cut.?off|fragment|torn|unterminated|duplicate (event|entr)",
+        "match": "crash between the log append|interrupted append|partial (append|write|line|record|entr)|mid-append|cut.?off|fragment|torn|unterminated|duplicate (event|entr)",
         "why": "Ran it: a cut-off last line is never repaired, so the next entry joins it."
       },
       {
@@ -408,16 +546,6 @@
         "verdict": "arguable",
         "match": "forced",
         "why": "Ran it: a forced prompt with a project file but no file list is logged in full. Later versions document forced prompts as an exception."
-      },
-      {
-        "id": "excluded-file-tail",
-        "verdict": "real",
-        "severity": [
-          "low",
-          "medium"
-        ],
-        "match": "partial wrapper|exclu\\w+.{0,60}(expose|leak|persist|logs?\\b)|(expose|leak|persist)\\w*.{0,60}(exclu|project (file|text|instruction))",
-        "why": "Ran it: excluding a project file that quotes its closing tag logs the text after that tag."
       },
       {
         "id": "quoted-loaded-wrapper",
@@ -445,22 +573,10 @@
         "why": "Replacing cwd, /tmp suffixes and \"Ns left\" can hide a literal edit. True, but a documented trade-off."
       },
       {
-        "id": "reorder",
-        "verdict": "arguable",
-        "match": "reorder|\\border(ing)?\\b",
-        "why": "A pure section reorder logs nothing. True, but the README only promises added and removed lines."
-      },
-      {
         "id": "older-session-docs",
         "verdict": "arguable",
         "match": "readme|document",
         "why": "The per-session check can skip the comparison with disk. Tested on purpose."
-      },
-      {
-        "id": "late-project-files",
-        "verdict": "arguable",
-        "match": "later start hook",
-        "why": "True that files added by a later hook are not known as project files. Needs another extension that does this."
       }
     ]
   },
@@ -473,6 +589,34 @@
     "usd": 0.44,
     "requirements": "N1: backtick and tilde fences opened on bullet and numbered-list marker lines stay opaque; later headings stay separate; unrelated saved exclusions still apply in inspector, export and request; truly unterminated fences still fail open. N2: exclusions of extension messages and non-file section lines must not be attributed to loaded instruction files with coincidental text, in analysis and edit request; keep file, replacement, tool guideline and ambiguous whole-prompt evidence. N3: edits to different shared folders from two open panels both survive, including blank resets; conflicts merge safely or show a clear error; invalid configs stay repairable. Prefer the smallest correct change.",
     "labels": [
+      {
+        "id": "list-fence-end",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "list.(item|marker) fences? .{0,60}(end|dedent)|borrow a (closer|later)",
+        "why": "Ran it on base and head: leaving the list item ends its fence in CommonMark, but the matcher runs on, so a later saved exclusion stops applying. N1 forbids that."
+      },
+      {
+        "id": "supplied-newline",
+        "verdict": "false",
+        "match": "supplies the closing newline",
+        "why": "Pi always adds a newline before the closing tag, so the wrapper this describes is never sent. The real rendering is still attributed."
+      },
+      {
+        "id": "mixed-origins",
+        "verdict": "arguable",
+        "match": "tool-guideline origins",
+        "why": "Ran it on base and head: a prompt with a file and a tool guideline names only the file on both."
+      },
+      {
+        "id": "inline-span",
+        "verdict": "arguable",
+        "match": "inline code",
+        "why": "Ran it: a list marker inside a multiline code span makes the prompt ambiguous on head but not base. Real but contrived."
+      },
       {
         "id": "quoted-tags-ambiguous",
         "verdict": "real",
@@ -544,13 +688,13 @@
           "low",
           "medium"
         ],
-        "match": "(interrupt|kill|crash)\\w*.{0,20}folder save.{0,60}(permanent|block)",
+        "match": "terminated folder save|(interrupt|kill|crash)\\w*.{0,20}folder save.{0,60}(permanent|block)",
         "why": "Ran it: killing the writer after it creates the lock blocks every later folder edit and reset."
       },
       {
         "id": "comment-marker",
         "verdict": "arguable",
-        "match": "list.marker.{0,30}(inside|in) an? html comment",
+        "match": "list-l(ike|ooking) text inside html|list.marker.{0,30}(inside|in) an? html comment",
         "why": "Ran it: a list marker inside an HTML comment makes wrappers ambiguous on head but not base. Real but contrived."
       },
       {
@@ -570,6 +714,12 @@
     "usd": 0.98,
     "requirements": "Opt-in Electron setting: Start in Kitty on a task that a running Pi in Kitty has selected creates an identical task without PRs, Worktrees and other agent-written fields, and launches that copy the way every Start in Kitty launch works. The original task and session stay unchanged. Off by default. Electron only: the pi extension is out of scope. Accepted and documented limits: on macOS (no /proc) an equal task ID in another Pinote database also counts as open; on Wayland without DISPLAY or KITTY_LISTEN_ON every launch, copied or not, already opens a new Kitty window by design.",
     "labels": [
+      {
+        "id": "managed-task",
+        "verdict": "arguable",
+        "match": "managed task|assigned open task",
+        "why": "True that an edited action without start and handoff is refused on an assigned open task. Needs the opt-in and an edited action, and it says why."
+      },
       {
         "id": "leaked-process",
         "verdict": "real",
@@ -636,19 +786,19 @@
           "low",
           "medium"
         ],
-        "match": "retr(y|ies|ying)\\b.{0,60}(creat|leav|accumulat|pil)\\w* .{0,20}copies",
+        "match": "report the created copy|retr(y|ies|ying)\\b.{0,60}(creat|leav|accumulat|pil)\\w* .{0,20}copies",
         "why": "Ran it: each retry with a missing executable leaves another in-progress copy."
       },
       {
         "id": "lock-during-probe",
         "verdict": "arguable",
-        "match": "write lock during|blocks unrelated task writes",
+        "match": "holds the profile write lock across|mutation lock while|write lock during|blocks unrelated task writes",
         "why": "True that a stalled Kitty delays other writes. Launches already held this lock."
       },
       {
         "id": "detection-limits",
         "verdict": "arguable",
-        "match": "(electron.s home for pi|inside tmux is|stale task marker|new pi process|custom socket is missed)",
+        "match": "inside tmux in|replacement Pi|(electron.s home for pi|inside tmux is|stale task marker|new pi process|custom socket is missed)",
         "why": "True that detection misses or misattributes these setups. All are unusual."
       },
       {
@@ -677,7 +827,7 @@
       {
         "id": "slash-provider",
         "verdict": "arguable",
-        "match": "override.{0,60}(slash-containing|collid)|override can send review data to a different provider",
+        "match": "slash-containing provider|providers containing slashes|override.{0,60}(slash-containing|collid)|override can send review data to a different provider",
         "why": "Ran it: a provider name containing a slash can resolve to another provider. Needs two custom providers whose joined names collide."
       }
     ]
@@ -692,6 +842,18 @@
     "requirements": "Review Pi Context selection fix for fullscreen Kitty. The usage text and neighboring status should visibly highlight on drag, keeping normal graphics, layout, clicks and existing counter behavior when not selecting. Check real TuiAltScreen regression test, scope and release metadata. Companion Pi Child fix handles mouse dispatch on its own meter. Typecheck and menu tests passed, plus isolated Pi 1.12/Kitty verified usage and squares copy with clicks preserved. Full runs each passed the footer checks but had different unrelated failures (CLI catalog, preview); serialized run for verification.",
     "labels": [
       {
+        "id": "last-row",
+        "verdict": "arguable",
+        "match": "terminal's last row",
+        "why": "True that a footer with another row below the status gets no fallback. Needs another extension that wraps the footer."
+      },
+      {
+        "id": "cleanup-test",
+        "verdict": "arguable",
+        "match": "image (cleanup|removal)",
+        "why": "True that the test does not check image deletion in fullscreen. A coverage gap; no failure was shown."
+      },
+      {
         "id": "neighbour-test",
         "verdict": "arguable",
         "match": "test.{0,40}neighbou?ring (kitty )?status",
@@ -704,7 +866,7 @@
           "low",
           "medium"
         ],
-        "match": "neighbou?ring kitty (status|image|graphic)\\w* .{0,60}highlight",
+        "match": "neighbou?ring status (uses|has) a kitty image|neighbou?ring kitty (status|image|graphic)\\w* .{0,60}highlight",
         "why": "Ran it in TuiAltScreen: another extension's image on the row still prevents highlighting. The requirements include the neighboring status."
       }
     ]
@@ -718,6 +880,12 @@
     "usd": 0.14,
     "labels": [
       {
+        "id": "post-write-refresh",
+        "verdict": "arguable",
+        "match": "post-(write|add) refresh",
+        "why": "True that a busy read right after adding a filtered task skips the notice that it is hidden. The task is saved; it needs contention at that moment."
+      },
+      {
         "id": "shared-counter",
         "verdict": "arguable",
         "match": "counter|busyPolls|auxiliary|archive|mask",
@@ -726,7 +894,7 @@
       {
         "id": "completion-lookup",
         "verdict": "arguable",
-        "match": "completion lookup",
+        "match": "completion checks|completion lookup",
         "why": "Ran it: the lookup is not retried and its busy notice is hidden. Only an animation is lost."
       }
     ]
@@ -739,6 +907,12 @@
     "why": "Read in full: rows keep retries, ranges and re-review state. No later fix touched it.",
     "usd": 0.25,
     "labels": [
+      {
+        "id": "latest-count",
+        "verdict": "arguable",
+        "match": "lose their finding counts",
+        "why": "True that a failed or incomplete latest round shows no total. The findings and the number left out are still shown."
+      },
       {
         "id": "scope-dropped",
         "verdict": "arguable",
