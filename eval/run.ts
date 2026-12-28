@@ -64,7 +64,8 @@ function loadCases() {
 async function fetchCommits(cases: Case[]) {
 	const cache = join(homedir(), ".cache", "pi-review-eval.git");
 	mkdirSync(cache, { recursive: true });
-	await git(cache, "init", "--quiet", "--bare");
+	// Evals started together must not race to set up the cache.
+	if (!existsSync(join(cache, "HEAD"))) await git(cache, "init", "--quiet", "--bare");
 	for (const { id, repo, base, head, previous = [] } of cases) {
 		for (const sha of [base, head, ...previous.map(round => round.head)]) {
 			const pinned = await git(cache, "rev-parse", "--quiet", "--verify", `refs/eval/${sha}`).catch(() => "");
