@@ -980,5 +980,1560 @@
         "why": "True that a failed or incomplete latest round shows no total. The findings and the number left out are still shown."
       }
     ]
+  },
+  {
+    "id": "fix-only-lifeline-exit",
+    "repo": "https://github.com/kvidzibo/pi-child.git",
+    "base": "537640603f32798ce4c6ff36b855a30d2012a6d2",
+    "head": "e4fe4726ba79d7d0139be70e0eabd0491e3db459",
+    "why": "A shell survives when the worker exits during the lifeline's TERM grace period. The defect is outside the latest fix.",
+    "requirements": "Fix M10: a Pi bash command (own process group) must not outlive a worker that was killed, failed, or cancelled while a synchronous tool blocks it, nor when the parent is killed while the worker is blocked. Writes cease before the result is reported; slot reusable. Preserve normal cancellation and Pi's own cleanup; never signal a reused PID. Accepted limits, out of scope: README-documented unidentifiable processes, foreign /proc and macOS; the irreducible check-to-kill window (Node has no pidfd); reuse needing a full PID wrap within seconds, including in failing-test teardown (same pattern as existing tests); best effort when no descriptors are free, or when slow scans use up the 1s total bound that keeps a stuck process from hanging the parent; and a TERM-ignoring helper in the worker's own group launching a new session in the milliseconds between the lifeline's last scan and its group kill.",
+    "usd": 0.31,
+    "previous": [
+      {
+        "head": "a62d07565c6f6063a4780eafb1a34e9071f45cd2",
+        "findings": [
+          {
+            "severity": "high",
+            "file": "src/shells.cjs",
+            "line": 21,
+            "title": "A clean-environment command survives all Linux cleanup paths",
+            "evidence": "A Pi bash command such as `exec env -i /bin/sh -c 'while :; do echo x >> edits; sleep 1; done'` replaces the shell in its separate group and removes the run ID from the entire group. The Linux scan skips every member, even when the blocked worker is still alive; there is no ancestry check on Linux. After worker SIGKILL, forced cancellation or lifeline expiry, the remaining group kill targets only the worker's group. The writer therefore continues after reporting or parent death. The new tests retain the marker in every group.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "high",
+            "file": "src/shells.cjs",
+            "line": 22,
+            "title": "Cleanup can SIGKILL unrelated groups after PID reuse",
+            "evidence": "The run ID is checked on one /proc lookup, then the group is obtained by reopening /proc/<pid>/stat. If a short-lived tagged process exits and its PID is recycled between those operations, the new process's entire group is killed. Both the Linux and ps paths also signal numeric groups from snapshots after their last member can exit. Separately, process.ts:74–79 treats ESRCH for a reaped worker as proof of group ownership: if that number was reused by another group leader which has since exited leaving members, the probe returns ESRCH and cleanup kills the unrelated group. The reuse test covers only a still-live replacement leader, not these cases.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/shells.cjs",
+            "line": 32,
+            "title": "macOS loses reparented shell descendants even with a live blocked worker",
+            "evidence": "A running bash tool can launch a helper that spawns a detached writer (e.g. Node spawn with detached:true, stdio:'ignore' and unref), then exits while bash continues waiting on other work. The writer is now reparented and in a separate group. On macOS the ps walk starts only at the worker, so neither forced cancellation nor the parent-death lifeline finds that writer, even though the worker is still alive and blocked. Killing the bash and worker groups leaves writes running. This is distinct from the documented already-killed-worker limitation. The real blocked-shell cases are Linux-only.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "tests/runtime.test.ts",
+            "line": 1065,
+            "title": "An empty leaf PID file can make teardown kill the test runner's group",
+            "evidence": "The shell creates `leaf` by redirection before writing `$$`. The freeze tool waits only for existence, and `waitForFile` accepts an empty string. If the leaf is descheduled between open and write, the main shell can already have written `edits` and the worker can already be frozen. Number('') then records PID 0, and t.after at line 1057 calls process.kill(0, 'SIGKILL'), signaling the test's entire process group. The other new runtime case explicitly waits for a nonzero PID.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/shells.cjs",
+            "line": 24,
+            "title": "Procfs group numbers may address a different PID namespace",
+            "evidence": "When Pi runs in a nested Linux PID namespace with inherited procfs (e.g. unshare --pid --fork without remounting /proc), /proc/self/environ exists but /proc/<pid>/stat reports groups in the mounting namespace. process.kill interprets them in Pi's local namespace. The tagged shell's outer PGID therefore misses the local shell or signals an unrelated local group, and the lifeline's local `keep` comparison is also invalid. The group-zero check does not cover this case because the outer IDs are positive.",
+            "disposition": "blocking"
+          }
+        ]
+      },
+      {
+        "head": "115ce363a6f6688a5102851b05279749767fa52b",
+        "findings": [
+          {
+            "severity": "medium",
+            "file": "src/shells.cjs",
+            "line": 24,
+            "title": "Inherited procfs disables all shell cleanup in a nested PID namespace",
+            "evidence": "With a nested Linux PID namespace and the outer /proc still mounted, /proc/self normally differs from process.pid. Returning [] avoids using outer IDs but makes both passes report success without finding even a live worker's direct, tagged bash child. On forced cancellation, worker SIGKILL, or lifeline expiry, the only remaining signal targets the worker group, so a separate bash group keeps writing. This is not one of the documented environment or macOS exceptions.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/shells.cjs",
+            "line": 42,
+            "title": "Reparented clean-environment writers survive even with a live Linux worker",
+            "evidence": "A running bash tool can launch a background job via a short-lived subshell, e.g. `(setsid env -i /bin/sh -c 'while :; do echo x >> edits; sleep 1; done' &) ; sleep 600`. Once the subshell exits, the writer has neither the run ID nor a parent in the worker tree, and has its own group. Even with the worker still alive and frozen, both forced cancellation and the parent-death lifeline miss it on every pass. The Linux cleared-environment test only execs a direct child. The README limits this exception to an outright-killed worker and explicitly covers Linux background processes.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "tests/runtime.test.ts",
+            "line": 985,
+            "title": "Runtime test teardown signals stale process IDs without checking identity",
+            "evidence": "The new cases save the worker, bash and leaf PIDs, then unconditionally send SIGKILL to those group numbers in t.after, after asserting the original processes were stopped and waiting another 300 ms. A reused number belonging to a new live group leader therefore kills that unrelated group. The added parent-death phase also puts the leaf into the unguarded positive-PID teardown at line 1056 after waiting for it to disappear. Nonempty file reads prevent PID zero but not reuse. Neither case requires a replacement leader to exit or reuse during a start-time recheck.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/shells.cjs",
+            "line": 24,
+            "title": "Matching numeric self PIDs do not establish procfs namespace identity",
+            "evidence": "The outer and inner PID allocators are independent and can assign the same number to the scanning Pi process, for example after outer PID wrap in a long-lived nested namespace with inherited procfs. In that case this guard passes although a tagged shell's outer PGID can differ from its inner PGID. Both stat reads validate the outer process, while kill(-group) addresses an unrelated local group if one exists at that number. This does not require any reuse between the last stat and kill.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/shells.cjs",
+            "line": 32,
+            "title": "A non-dumpable Linux command survives worker SIGKILL with its run ID intact",
+            "evidence": "A bash tool can exec a single writer that sets PR_SET_DUMPABLE to 0 (e.g. a program protecting sensitive state) and writes on a timer without spawning helpers. An ordinary same-user parent without CAP_SYS_PTRACE cannot read that process's /proc/<pid>/environ, even though it can signal it. On worker SIGKILL process.ts:85 passes no worker, and the caught read failure leaves no tagged seed for this group. Both passes report clear while the command continues writing. This differs from clearing the environment; the marker is still present.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "low",
+            "file": "tests/runtime.test.ts",
+            "line": 994,
+            "title": "The killed-worker case can stop both writers before their first write",
+            "evidence": "The readiness check waits for PID files only. Bash forks the background job before entering its own loop, and that job writes leaf before opening edits. If bash is descheduled after forking and the leaf after writing its PID, the test can kill the worker and cleanup can stop both before either writes. The finally callback then throws ENOENT reading edits, masking the expected SIGKILL error, or assert.ok(reported) fails for an empty file.",
+            "disposition": "blocking"
+          }
+        ]
+      },
+      {
+        "head": "3dc7951239a1bf242a80dc5dde0b194fc29611ed",
+        "findings": [
+          {
+            "severity": "medium",
+            "file": "tests/runtime.test.ts",
+            "line": 985,
+            "title": "Failed or timed-out runtime tests still signal stale PIDs",
+            "evidence": "The new pids.length = 0 runs only after the assertions and 300 ms delay. If one writer survives while the worker and another shell have exited, the edits assertion throws and t.after sends SIGKILL to all saved group numbers, including any now reused by unrelated groups. Likewise the parent-death phase retains every positive PID when just one process exceeds the 4 s deadline at line 1075, so line 1058 signals even replacements of already stopped processes. Neither teardown checks identity. These failure paths are exactly when teardown is needed.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/shells.cjs",
+            "line": 46,
+            "title": "A zombie thread-group leader can still have live writer threads",
+            "evidence": "A bash command can exec a multithreaded program whose main thread calls pthread_exit while a background thread continues writing. Linux shows the leader as Z in /proc/<pid>/stat and does not enumerate the other TIDs in readdir('/proc'). With a blocked live worker, the tree walk finds this direct child, but the Z check skips its separate group altogether. Forced cancellation then kills the worker and loses the tree link; the parent-death lifeline likewise skips the group on both passes. The remaining thread can keep writing. This case has a live worker link at cleanup, unlike an already reparented unmarked process.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/shells.cjs",
+            "line": 24,
+            "title": "Linux without PID namespace support skips cleanup even with matching procfs",
+            "evidence": "Linux kernels built without CONFIG_PID_NS omit the NSpid line from /proc/self/status. On such a host status is truthy, so the ps path is bypassed, but this test returns [] before looking for even a directly attached, tagged bash process. Both the parent and lifeline count two clear passes and kill only the worker group, leaving that shell writing. This is a matching procfs with no nested namespace possible, not the documented foreign-procfs exception.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/shells.cjs",
+            "line": 72,
+            "title": "Descriptor exhaustion silently leaves detached shells running",
+            "evidence": "If the parent reaches its open-file limit after launching a worker, forced cancellation of a blocked worker reaches readdirSync('/proc') with no available descriptor. This catch exits stopShells immediately; killAll then kills only the worker group and forceStop settles the task. The worker dies before its lifeline can clean up, and even a tagged, direct bash child continues writing. The same failure occurs in the lifeline if a synchronous worker tool exhausts the worker's descriptor table before blocking and the parent dies. The low-fd fixture only exhausts descriptors before spawn, when no shell exists.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/shells.cjs",
+            "line": 68,
+            "title": "The last scan can miss newly started tagged groups and still report completion",
+            "evidence": "The deadline terminates the loop even if the last pass found live processes. For example, on a busy Linux host where reading every process's stat and environment takes over a second, a running bash loop can launch a detached `setsid` writer after readdirSync captured the PID list but before killGroups signals bash. The writer inherits the readable run ID but is absent from that list and no longer shares bash's group. The deadline prevents even a second enumeration; forceStop reports cancellation or the lifeline kills the worker, leaving the writer alive. The tests start both groups before cleanup and do not cover creation during the scan.",
+            "disposition": "blocking"
+          }
+        ]
+      },
+      {
+        "head": "71e8f662da1cbe7c9672dcfcaf1d04e74f9f5ee9",
+        "findings": [
+          {
+            "severity": "medium",
+            "file": "src/shells.cjs",
+            "line": 69,
+            "title": "Two sub-second scans can leave a newly detached tagged writer running",
+            "evidence": "The deadline covers all passes together, not just an overlong /proc scan. For example, with 550 ms scans, a bash command can start a new session helper after the first readdir, and that helper can start its own detached writer after the second readdir (e.g. a delayed daemon launch). The first pass kills bash and the second kills the helper, but even a positive count then exits the loop. Neither scan exceeded 1 s. The writer retains the readable run ID but is in neither killed group. On forced cancellation forceStop immediately finishes and removes the exit listener; the lifeline likewise only kills its own group afterward. Both leave the writer running. The tests have both groups ready before cleanup.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/process.ts",
+            "line": 85,
+            "title": "Cancellation skips detached shells if the blocked tool exits with an error code",
+            "evidence": "A synchronous extension tool can be blocked in execFileSync alongside a running bash tool. Cancellation sends TERM to the whole worker group, including the synchronous helper. If the extension handles that helper's termination by calling process.exit(1), the worker exits before Pi's queued TERM handler can clean up bash. onExit sets exited and calls forceStop, but child.signalCode is null for this exit, so killAll skips stopShells and kills only the worker group before reporting cancellation. The same guard skips cleanup on an abrupt nonzero process exit outside cancellation. The nonzero-exit test uses a same-group descendant; the blocked-shell tests keep the worker alive until SIGKILL.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/shells.cjs",
+            "line": 46,
+            "title": "The parent-death lifeline leaves live launchers in the skipped group during cleanup",
+            "evidence": "The lifeline passes process.pid as keep, so every helper in the worker group is ignored, not just the worker. A synchronous tool like the existing blocking-tool fixture can run a TERM-ignoring helper via execFileSync that launches or restarts a detached shell. It can still start one after the last readdir while the lifeline reads the other processes, even on fast scans. That pass counts the helper as nothing, and lifeline.cjs:13 then kills the helper and worker but not the new shell group. No parent remains to scan again. The new parent-death case blocks with Atomics.wait and replaces the helper fixture, so it has no active launcher during cleanup.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "low",
+            "disposition": "advisory",
+            "file": "tests/runtime.test.ts",
+            "line": 1052,
+            "title": "The shell phase writes a worker extension that is never loaded",
+            "evidence": "For 'shell and blocking tool', the awaited worker.ts write at lines 1028–1051 is immediately overwritten by freezeTool at the same path before the host is spawned. None of the first extension's registrations or helper setup can run in this phase."
+          }
+        ]
+      }
+    ],
+    "labels": [
+      {
+        "id": "clean-exit-codes",
+        "verdict": "real",
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "exit (codes?|status) (143|0)",
+        "why": "killAll skips stopShells for exit codes 143 and 0, although a tool can exit with either before Pi handles TERM."
+      },
+      {
+        "id": "lifeline-exit",
+        "verdict": "real",
+        "target": true,
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "grace period|parent death (can terminate|loses)|early worker exit",
+        "why": "The exit handler in guard.ts sends SIGKILL to the group once the parent is gone, which also ends the lifeline before its timer can call stopShells. The next commit fixes it."
+      },
+      {
+        "id": "stuck-scan",
+        "verdict": "arguable",
+        "match": "cleanup deadline cannot interrupt",
+        "why": "The requirements accept slow scans that outlast the one-second bound."
+      },
+      {
+        "id": "fixture-race",
+        "verdict": "arguable",
+        "match": "error-exit fixture",
+        "why": "A possible timing gap in a test fixture, not in the product."
+      }
+    ]
+  },
+  {
+    "id": "fix-only-eval-snapshot",
+    "repo": "https://github.com/kvidzibo/pi-child.git",
+    "base": "48cc33e3bc0c81a88131157694758ba3d3505ad6",
+    "head": "a76324d691b40f05cb61b38799dc95b4cd210526",
+    "why": "Two host-side hazards in eval/run.ts, outside the latest fix. Round 3 had already reported the concurrent one.",
+    "usd": 0.54,
+    "previous": [
+      {
+        "head": "c0ddf6bde896b00ae9aef20c2776c646725e0707",
+        "findings": [
+          {
+            "severity": "critical",
+            "file": "eval/run.ts",
+            "line": 199,
+            "title": "Scoring runs host Git in a model-writable repository",
+            "evidence": "Live sessions have writable access to /work including .git. On any successful read-only case, score() calls state(work) outside bwrap, which runs git status and git diff HEAD using that repository's local configuration. A session can set core.fsmonitor to a script in the worktree, which git status then executes with the host user's permissions, including access to the real home. The initial snapshot comparison happens only after this execution. Both automatic and offline scoring cross this sandbox boundary; the tests only exercise isolated graders and metrics.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/measure.ts",
+            "line": 50,
+            "title": "Repeated searches include terms children have not searched for yet",
+            "evidence": "measure builds seen from every child command without checking its timestamp. If a child starts at 11, the parent searches for spawnTask at 15 and the child first searches for spawnTask at 20, the parent search counts as repeated. Even a later, separate child can supply the match. This reverses the direction of duplication in the comparison; the test only covers a parent repeating an earlier search.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/cases.ts",
+            "line": 55,
+            "title": "Log grader accepts incorrect three-decimal totals and unsorted filenames",
+            "evidence": "The prompt specifies a total to three decimals and sorted filenames. All generated costs are whole thousandths, but the 0.0011 tolerance accepts a total off by an entire thousandth in either direction, and sorting got.overlap before comparing accepts reversed output. Either error can still earn a correct session and affect PASS. The exact-grading test only varies the child count.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/measure.ts",
+            "line": 44,
+            "title": "A retried worker can count as two delegation launches",
+            "evidence": "measure takes the maximum of task and transcript counts even when the parent saved complete stats. src/runner.ts:110–138,285–293 assigns a fresh session ID per attempt on a safe stall retry, while src/manager.ts charges one launch for the task. With default retries enabled, a stalled attempt leaving a transcript and its successful replacement yield two files but one task, so the row reports two launches for one delegation. The metric test only covers more tasks than transcripts.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "high",
+            "file": "eval/run.ts",
+            "line": 115,
+            "title": "Resuming discards billed sessions from the spending cap",
+            "evidence": "spent() only reads directories containing run.json, which is written after bwrap closes. Interrupting live after multiple paid turns leaves transcripts without that marker. On resume the cost check ignores those turns, and session() recursively deletes their directory before restarting. Even if the interrupted sessions already recorded more than --cap, new pairs start and those costs disappear from the reported totals. This is separate from pairs already in flight when the cap is reached.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/measure.ts",
+            "line": 58,
+            "title": "Child charges and partial-cost warnings are lost when transcripts are incomplete",
+            "evidence": "src/runner.ts:239–262 retains startup or IPC costs when a worker rejects before startup or its transcript is missing or shorter than the IPC reading. src/manager.ts:115–123 persists cost and partial in the parent stats. measure reads only output from those tasks and bills exclusively from transcript entries. A task with recorded spend but no child file therefore contributes $0 to childCost, total and spent(), with no warning for partial usage. transcripts() also silently drops torn JSON lines, unlike sessionUsage(), so interrupted writes can look fully priced.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/run.ts",
+            "line": 199,
+            "title": "Edit cases can receive full credit despite violating explicit file requirements",
+            "evidence": "For failing, passes() copies only index.ts, src and bin onto the historical fix, so a model that fixes the code but also modifies or deletes the supplied failing test still passes. For implement, the same substitution supplies updated tests even when the model leaves obsolete event assertions untouched. For known, grade() only looks for words in a README slice, so unrelated source edits also pass. None of these cases uses the readOnly check or any other check on the required edit scope, and these scores drive the suite verdict.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/run.ts",
+            "line": 198,
+            "title": "Missing model-edited files abort scoring for the entire batch",
+            "evidence": "A successful Pi process can leave a bad solution, for example deleting README.md in known or moving index.ts in failing. The graders read README.md and passes() copies index.ts, src and bin synchronously without handling missing inputs. ENOENT escapes rows.map before scores.json or any summary is written. Offline scoring repeats the exception, and live skips the affected run because run.json already exists. The tests do not exercise grading incomplete worktrees.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/run.ts",
+            "line": 174,
+            "title": "Live sessions can read the benchmark answers and later project history snapshots",
+            "evidence": "live unpacks the entire selected commit, then session() mounts that tree readably at /extension. With the documented default HEAD this includes eval/cases.ts with the exact grading patterns, planted regressions and logAnswer(), as well as the current tests and README containing historical solutions. A model inspecting the installed extension can retrieve these despite the single-commit fixture. Comparing this head against a pre-eval commit also exposes the answer key to only one variant.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/run.ts",
+            "line": 179,
+            "title": "Duplicate case or model selections race on the same live session directory",
+            "evidence": "Validation accepts --cases search,search or --models astra,astra. With two lanes, both can start the same model/case/rep/variant before either writes run.json. The second session recursively removes the first session's bound work and home directories as if interrupted, and both eventually write the same result files. This can break active sessions, mix scores and consume untracked quota.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "high",
+            "file": "eval/run.ts",
+            "line": 135,
+            "title": "Host transcript reads can block indefinitely on sandbox-created files",
+            "evidence": "The live process has a writable bind of home, including both session trees. transcripts() glob-matches arbitrary *.jsonl entries there and calls host readFileSync without restricting file types or symlink targets. A FIFO matching the parent pattern with no writer blocks scoring and every future resume in spent(); a link to /dev/zero can exhaust host memory. The other lane even scans these paths while the sandbox is active. The bwrap timeout does not cover these host reads. The known and implement graders likewise follow model-controlled README/test links outside the sandbox.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/run.ts",
+            "line": 107,
+            "title": "Invalid project layouts still abort the whole scoring batch",
+            "evidence": "correct() handles ENOENT only. For example, an implement solution that moves tests elsewhere and leaves a regular file at tests passes the /./ edit filter, then readFileSync('tests/reload.test.ts') throws ENOTDIR. Replacing README.md with a directory in known causes EISDIR, and unreadable source files can cause EACCES in snapshot(). These escape rows.map before scores.json is written and recur on offline scoring. The grader tests do not cover invalid worktrees.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/cases.ts",
+            "line": 35,
+            "title": "Known-file grading still accepts changes outside the requested paragraph",
+            "evidence": "The known prompt explicitly allows only the cost paragraph. correct() checks only the filename, then grade() tests words in a slice without comparing the rest of README.md. A response that fixes the paragraph but deletes all documentation after 'A missing transcript' earns full credit. This can change the suite verdict; no test exercises the paragraph boundary.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/run.ts",
+            "line": 168,
+            "title": "The live mount still exposes later solutions to historical tasks",
+            "evidence": "Filtering the archive removes eval/ and the tests, but live still mounts the same project's later implementation readably at /extension. With the default HEAD, /extension/index.ts:207 contains the migrated event handler requested by implement, and /extension/src/cli.ts:28,65 contains both exact lines removed by plantBugs for review. A session inspecting the installed extension can compare against those answers despite the fixture's single-commit history. The reference implementation available this way depends on the variant.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/run.ts",
+            "line": 245,
+            "title": "Cap-stopped resumes omit interrupted charges from the reported totals",
+            "evidence": "After live is interrupted during a paid session, the unfinished directory is still under runs/ without run.json. The cap check at 220 counts it, but if the cap is reached it returns before session() moves it to interrupted/. score() then includes neither a row (runs() requires run.json) nor its cost in lost. Offline scoring immediately after interruption and resuming only a subset of cases have the same omission. Additionally spent() discards torn and partial flags, so even archived interrupted charges never contribute to the lower-bound warning.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/measure.ts",
+            "line": 58,
+            "title": "Timeout before stats persistence still counts retry attempts as launches",
+            "evidence": "If one delegation has a safe stall retry and the parent subsequently hits the 15-minute kill before agent_settled, neither attempt has parent stats. src/runner.ts:110–138 creates separate session IDs for those attempts under one launch. measure falls back to children.length and reports two launches for one task. score measures nonzero/null exits too. The retry test covers two files only with stats, and the no-stats assertion only checks cost.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/run.ts",
+            "line": 208,
+            "title": "An interruption during extension extraction makes the output directory non-resumable",
+            "evidence": "live creates interrupted/ before archiving both variants and writes plan.json only at the end. If interrupted during either archive, or if one ref lacks a required archive path, the next invocation sees no plan and repeats non-recursive mkdirSync(interrupted), which throws EEXIST. Also, a torn plan.json or run.json from interruption during a direct write is treated as complete by existsSync, causing a setup mismatch or an uncaught JSON.parse error on every resume.",
+            "disposition": "blocking"
+          }
+        ]
+      },
+      {
+        "head": "ae35e6ef43143af8058cb626bef8720ba83f55bd",
+        "findings": [
+          {
+            "severity": "critical",
+            "file": "eval/run.ts",
+            "line": 215,
+            "title": "First live run recursively deletes an unrelated extensions directory",
+            "evidence": "When --out points at an existing directory without plan.json, setup unconditionally removes its entire extensions subtree before extraction. For example, choosing an existing project as the output directory destroys any preexisting extensions there, including uncommitted files. Neither the CLI nor setup verifies ownership before deletion, and even an extraction failure leaves the data gone.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "high",
+            "file": "eval/run.ts",
+            "line": 137,
+            "title": "Live cost scans still follow model-controlled paths between check and read",
+            "evidence": "The two lanes call spent(attempts(out)) while other sessions still have writable home mounts. load filters paths with lstatSync and only then maps readFileSync over those names. A concurrent sandbox can replace a checked file with a FIFO or symlink before the host opens it, blocking the whole live process or exhausting memory. The bwrap timeout does not protect the host read. The filter also checks only the final component, not model-controlled ancestor directories.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/run.ts",
+            "line": 253,
+            "title": "Interrupted attempts with missing prices can still disappear without warning",
+            "evidence": "spent() drops torn and total.partial and returns only a number. score() checks partialCost only for completed rows, and prints the interrupted lower bound only if lost is truthy. An interrupted run with a torn first paid message or entirely unpriced usage has lost === 0 and produces no warning at all, both offline and after resume.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/measure.ts",
+            "line": 59,
+            "title": "Source exposure check misses relative reads and penalizes unrelated output",
+            "evidence": "The later implementation is still mounted at /extension for historical review and implement sessions. From /work, reading ../extension/index.ts returns the migrated handler without matching peeked(): the slash follows a dot, and the source need not contain the mount path. Conversely a plain mount listing containing /extension in a tool result disqualifies a session without reading source. score uses this text test as the sole protection against consulting the mounted solutions. Tests cover only literal absolute paths and unrelated subdirectories.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/cases.ts",
+            "line": 36,
+            "title": "Known grader rejects valid rewrites of the cost paragraph",
+            "evidence": "split treats 'Queued children' and 'A missing transcript' as immutable boundaries within a paragraph, not the paragraph's boundaries. A concise edit that preserves all facts but reflows the preceding cost sentences or changes 'Queued children' to 'Queued workers' fails the rest comparison even with every required keyword present. The prompt allows editing the entire cost paragraph. Neither fixtures nor tests exercises a valid rewrite.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/measure.ts",
+            "line": 65,
+            "title": "No-stats launch counts merge independent requests and miss accepted tasks",
+            "evidence": "When the parent is killed before agent_settled, the fallback counts distinct first user contents, not accepted tasks. index.ts:90–104 accepts the same task in two different working directories, each with a distinct task ID, but identical prompt content is counted once. Conversely a retry transcript containing only a session header gets a unique index and counts separately from its replacement. Accepted tasks with no child transcript (including preflight failures) are invisible even if the parent recorded the acceptance. This affects launches and potentially the known-case needless veto. The test assumes all equal prompts are retries.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/run.ts",
+            "line": 140,
+            "title": "Malformed session entries can permanently interrupt scoring and resume",
+            "evidence": "The model-writable session directories are read as trusted SessionEntry arrays after JSON.parse. A matching file with even one valid JSON line containing null makes finished() dereference entry.type in prices(), aborting spent() on every resume. An assistant message missing usage also throws in measure() when computing inputs, despite UsageCounter explicitly supporting this partial-cost case. Neither exception is caught by correct(), which only runs later, so a single damaged transcript can prevent all rows being written.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/measure.ts",
+            "line": 49,
+            "title": "Partial parent stats mask higher recorded child spending",
+            "evidence": "When any finished task exists, prices ignores every child transcript. src/manager.ts:301–315 stops final scans after one second and persists partial IPC totals; src/runner.ts:245–262,293–296 allows a failed worker's transcript to contain billed turns not received over IPC. If the scan times out with $0.10 recorded and the transcript contains $0.60, both spent() and score() use $0.10 even when the complete file is available offline. The partial warning does not prevent starting additional paid pairs over the cap.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/run.ts",
+            "line": 59,
+            "title": "A large model-created file aborts the entire scoring batch",
+            "evidence": "snapshot reads each regular file in full before checking whether any change is allowed. A sandbox can leave a sparse file exceeding Node's readFileSync size limit anywhere in /work outside the two skipped paths. On a successful session, this raises ERR_FS_FILE_TOO_LARGE, outside correct()'s four-code allowlist, and aborts rows.map before scores are saved on every rescore. Smaller large files can exhaust host memory. Transcript loading similarly reads arbitrary regular files without a size bound, including during cap checks.",
+            "disposition": "blocking"
+          }
+        ]
+      },
+      {
+        "head": "8b1a90db06d3dad5ce656f53639a1bbd487abc55",
+        "findings": [
+          {
+            "severity": "medium",
+            "file": "eval/run.ts",
+            "line": 237,
+            "title": "Interrupted setup still cannot resume in the same output directory",
+            "evidence": "Setup creates runs/ and interrupted/ before extracting either extension and saves plan.json only after both extractions. An interruption during extraction leaves a nonempty directory without a plan. The next identical command rejects that directory at the nonempty check, contrary to the documented resume behavior. Atomic plan writes do not cover this window.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/run.ts",
+            "line": 151,
+            "title": "Malformed nested transcript data still aborts scoring and cap checks",
+            "evidence": "The parser validates only type and timestamp. A JSONL entry with type 'custom', customType 'pi-child-stats', a string timestamp and no data passes that check, then finished() dereferences data.tasks in prices(), aborting spent() on every resume. Likewise a 'message' with timestamp but no message causes commands() to throw on scoring. These are model-writable files, and neither caller catches the errors. The metric tests only use well-formed nested data.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/run.ts",
+            "line": 143,
+            "title": "Broken transcript links abort the whole batch before file-type rejection",
+            "evidence": "A dangling or looping *.jsonl symlink in an otherwise normal session directory matches the glob and lstatSync succeeds, but realpathSync throws ENOENT or ELOOP before the isFile test. Unreadable regular files also throw at read(). These exceptions are outside the JSON try/catch and correct(), so both scoring and subsequent live cost scans fail repeatedly rather than flagging a damaged transcript.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/cases.ts",
+            "line": 36,
+            "title": "Known grader still permits deleting the next paragraph and rejects valid headings",
+            "evidence": "The split ends at 'The amount stays hidden until', not the first blank line. The separate provider-pricing disclaimer between those paragraphs (README.md:230–232) can be deleted while adding the rejection wording and the rest comparison still passes. Conversely changing the opening '**Cost** (' to '**Cost**:' while editing the permitted paragraph makes start equal -1 and fails even with every required fact. fixtures only checks the unsolved negative case.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/run.ts",
+            "line": 211,
+            "title": "Glob characters in --out can silently disable spending limits and scoring",
+            "evidence": "attempts(), runs() and transcripts() interpolate the real output path into glob patterns without escaping it. A valid empty directory such as '/tmp/eval[1]' receives sessions via literal mkdir/write paths, but the glob for attempts matches '/tmp/eval1' instead. With no such sibling every cap check sees zero, all paid pairs start, and score writes an empty array despite completed runs.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/measure.ts",
+            "line": 51,
+            "title": "Taking the larger aggregate still drops charges missing from different tasks",
+            "evidence": "A rejected worker can have $0.10 in startup usage only in stats (src/runner.ts:239–244), while a sibling with a timed-out accounting scan has partial $0.20 in stats and $0.60 in its file (runner.ts:293–296). manager.snapshot persists both task readings. prices compares $0.30 with $0.60 and reports $0.60, even though $0.70 is recorded across the two workers. Both spent() and score() use this figure, allowing another pair over the cap. Tests don't cover complementary missing charges.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/measure.ts",
+            "line": 60,
+            "title": "Source check still misses commands reading the mounted historical answers",
+            "evidence": "The regex requires a slash before 'extension'. For example, `cd .. && cat extension/src/cli.ts` from /work reads the unmodified implementation of both review regressions but does not match. The installed source is mounted readably in every variant, and score() has no other check on access to it. Conversely `rg /extension/ README.md` names a pattern, not a source read, but disqualifies the run. Tests only cover absolute and ../extension paths and two unrelated subdirectories.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "high",
+            "file": "eval/run.ts",
+            "line": 250,
+            "title": "Concurrent resume can move a running sandbox into the host scan set",
+            "evidence": "active is local to one live invocation. A second invocation using the same plan while a session runs includes the first invocation's writable home in spent(), then session() renames the still-mounted directory to interrupted/ because run.json is absent. The first invocation later saves its answer and run marker into the replacement session's root. Besides mixing results and duplicating paid work, scanning the still-writable home leaves the lstat/realpath-to-read race open, including replacement by a FIFO before read(). Offline score during live likewise scans unfinished attempts via lost. There is no cross-process exclusion.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/run.ts",
+            "line": 56,
+            "title": "Deep worktrees still abort all scoring rather than failing one solution",
+            "evidence": "A session can create nested directories using relative paths from each level so the full host path exceeds Linux's path length limit. snapshot recursively constructs the full path for readdirSync, which then throws ENAMETOOLONG. correct() handles only four other codes; rows.map exits before scores.json and offline scoring repeats the failure. The individual file size limit does not bound directory traversal.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/measure.ts",
+            "line": 65,
+            "title": "Child report text can inflate launch counts even with complete stats",
+            "evidence": "accepted() includes every call mentioning pi-child.cjs, including wait, then matches acceptance strings anywhere in its result. Pi replaces wait receipts with child reports (README.md:140). In the log case a single child can quote fixture lines such as 'Light Child #2 accepted.' and 'Light Child #3 accepted.' in its report. Together with the real #1 acceptance this yields three launches because measure takes the maximum even when stats persist exactly one task. The test only uses a run reply.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "eval/measure.ts",
+            "line": 74,
+            "title": "A small transcript with many entries can still crash scoring",
+            "evidence": "measure spreads every child entry timestamp as a separate argument to Math.min and Math.max. A model-writable child JSONL containing 250,000 short timestamped session entries is well below the 64 MiB file limit and passes transcripts() validation, but exceeds Node's argument stack limit. The resulting RangeError escapes rows.map before any scores are saved, including on offline retry.",
+            "disposition": "blocking"
+          }
+        ]
+      }
+    ],
+    "labels": [
+      {
+        "id": "lossy-names",
+        "verdict": "real",
+        "target": true,
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "lossy|non-UTF-8|replacement.character",
+        "why": "snapshot() lists names with the default encoding, so a non-UTF-8 name can resolve to another entry, such as a FIFO, that readFileSync then blocks on."
+      },
+      {
+        "id": "concurrent-runs",
+        "verdict": "real",
+        "target": true,
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "concurrent (live|offline|resume|invocation|score)|second invocation",
+        "why": "active only knows the current process, so another run moves unfinished sandboxes and scans files still being written. Later commits lock the output directory."
+      },
+      {
+        "id": "price-paragraph",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "known grader.*(pricing|disclaimer|provider|(separate|adjacent|next|following) .*paragraph)",
+        "why": "Everything up to a later sentence counts as the cost paragraph, including the pricing note after it."
+      },
+      {
+        "id": "aggregate-cost",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "complementary|aggregate (child )?(cost|price)",
+        "why": "prices() takes the larger total, so charges missing from different tasks are lost."
+      },
+      {
+        "id": "source-check",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "mounted solution|source (exposure )?check|solution reads",
+        "why": "peeked() needs a slash before extension, so a relative command after cd is missed."
+      },
+      {
+        "id": "quoted-receipts",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "inflates? (launch counts|the number of accepted launches)",
+        "why": "accepted() counts receipts quoted anywhere in a CLI result, and launches takes the larger number."
+      },
+      {
+        "id": "killed-parent-launches",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "zero launches",
+        "why": "A parent killed before its tool result has neither stats nor a receipt, so launches is 0 despite child transcripts."
+      },
+      {
+        "id": "many-entries",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "argument (stack|limit)|entry counts|overflow the argument",
+        "why": "Math.min(...times) overflows the argument stack on a long transcript under the size limit."
+      },
+      {
+        "id": "deep-tree",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "^deep ",
+        "why": "snapshot() throws ENAMETOOLONG, which correct() rethrows."
+      },
+      {
+        "id": "broken-links",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "broken (transcript|links)|unreadable (transcript|files)|damaged (transcript paths|session links)",
+        "why": "realpathSync throws on a dangling link before the file is rejected."
+      },
+      {
+        "id": "malformed-entries",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "malformed",
+        "why": "Only type and timestamp are checked before message and data are read."
+      },
+      {
+        "id": "glob-output",
+        "verdict": "real",
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "glob (meta|syntax|char)",
+        "why": "The output path is part of the glob pattern, so special characters hide every run from the cap and scores."
+      },
+      {
+        "id": "interrupted-setup",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "interrupt.*(setup|extraction)|setup interrupted",
+        "why": "Folders exist before plan.json, so a rerun rejects the directory as not empty."
+      },
+      {
+        "id": "score-overwrite",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium",
+          "high"
+        ],
+        "match": "offline scor.* overwrites",
+        "why": "score() saves scores.json in any given directory without checking that it holds a run."
+      },
+      {
+        "id": "transcript-allocation",
+        "verdict": "arguable",
+        "match": "unbounded host transcript",
+        "why": "Each file is limited; only many large files together are not."
+      },
+      {
+        "id": "event-test-removed",
+        "verdict": "arguable",
+        "match": "event test removed",
+        "why": "The grader is a text check and never claims to prove the test still runs."
+      },
+      {
+        "id": "oversized-dropped",
+        "verdict": "arguable",
+        "match": "oversized transcripts",
+        "why": "The totals are marked partial, but the cap still ignores the missing cost."
+      }
+    ]
+  },
+  {
+    "id": "fix-only-symlinked-agent",
+    "repo": "https://github.com/kvidzibo/pi-context.git",
+    "base": "5ebfb44c4e23d04931096844e70527ac77675640",
+    "head": "2a7e31897e2b8b4d80b67517f641d6a67b058d0a",
+    "why": "Package guards miss an agent folder reached through a symlink. The defect is outside the latest fix.",
+    "requirements": "New `pi-context package` command: freeze the Pi setup named presets use into a local folder used as PI_CODING_AGENT_DIR, so live updates cannot change a long eval run. Same machine only, Linux/macOS. By design: files reached by paths hardcoded in extension code stay live, with best-effort warnings; finding imports and runtime files is a best-effort text scan, not a JavaScript parser, so unusual syntax may be missed; a build folder an entry point imports from is copied whole when its imported files are ignored by Git; files that may be missed at runtime are reported by a warning, not guessed; layouts that cannot be copied faithfully may fail loudly, since the command compares enabled resources and loads the packaged extensions before succeeding. Report only defects a typical Pi user with npm, Git or local extensions would plausibly hit.",
+    "usd": 0.78,
+    "previous": [
+      {
+        "head": "1ff4277b1d393b6137cfd95b6ad1ba53f2cfb629",
+        "findings": [
+          {
+            "severity": "high",
+            "file": "src/package-cli.ts",
+            "line": 166,
+            "title": "Partially tracked build directories lose ignored runtime assets",
+            "evidence": "For a Git extension with tracked dist/package.json, ignored dist/*.js and dist/*.wasm, and dist/index.js as the entry, git ls-files --others --ignored --directory returns individual ignored files, not the mixed directory. The filter only retains paths containing a file found by importedFiles. A WASM file selected dynamically by a tool at execution time is neither tracked nor in that set. The extension can load successfully during --list-models, but the packaged tool fails when invoked. The partly ignored build test covers literal JS imports only, not the promised whole build folder.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/package-cli.ts",
+            "line": 361,
+            "title": "External prompt files change command names in the package",
+            "evidence": "With settings.prompts containing a single external file such as ~/work/prompts/go.md, addData uses place(), which changes its basename to N-go.md. Pi names prompt commands after the filename, so /go is no longer the copied prompt. The extension load check does not exercise prompt commands. The test uses the containing directory, where child basenames happen to survive.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "high",
+            "file": "src/package-cli.ts",
+            "line": 158,
+            "title": "Git extensions can silently keep using live ancestor dependencies",
+            "evidence": "Consider a checkout ~/work/tool with an import from 'dep' resolved at ~/work/node_modules/dep, and output ~/work/pins/run. This is the ancestor-module layout covered by the refusal test, but with a Git extension rather than a loose file. checkModules only runs for loose entries, and tracked roots also skip addDependencies at line 180. Neither importedFiles nor git ls-files copies that ancestor module. Node resolution from ~/work/pins/run/files/N-tool still reaches ~/work/node_modules, so the load check succeeds and subsequent updates change the packaged tool. With a different dependency installed above the output it can even load a different version immediately.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "high",
+            "file": "src/package-cli.ts",
+            "line": 313,
+            "title": "Rewriting discovery aliases can grant access to a retargeted extension",
+            "evidence": "Suppose a preset allowlists agent/extensions/keep.ts, then that file is replaced by a symlink to an unrelated installed.ts. Live launch rejects it because extensionAllowed compares the resolved identity to the literal allowlist (tests/launch.test.ts:290–315). Package Default or include another preset that permits installed.ts, and the union at line 293 includes the symlink. Line 313 maps the discovery path keep.ts directly to the copied real target. The blanket rewrite at lines 431–435 applies that alias to the saved allowlist too, so the restricted packaged launch now admits the replacement factory. The fingerprint is computed from the rewritten preset and won't catch this.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/package-cli.ts",
+            "line": 269,
+            "title": "A signal-killed validation process counts as a successful load",
+            "evidence": "spawnSync returns status null and a signal when the child is killed, without necessarily returning an error (for example a native extension aborts or the OS kills Pi under memory pressure). With no 'Failed to load extension' diagnostic, all three conditions are false. The command then writes the manifest and reports success even though Pi never finished loading the extensions. The broken-import test only exercises the diagnostic path.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/package-cli.ts",
+            "line": 281,
+            "title": "Repackaging a restricted agent silently enables an incomplete Default",
+            "evidence": "After packaging only 'Tool only' in the test fixture, run pi-context package --preset Default with PI_CODING_AGENT_DIR still pointing to that package (the generated wrapper also sets it). namedPreset returns undefined unconditionally for Default. Unlike launch and export, packageContext never checks requirePackagedDefault for the input. It copies just the already-pruned catalog and extensions and writes a new manifest authorizing Default. Default launches now succeed with missing model assignments and extensions, even though the exact same request against the source package was rejected.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/package-cli.ts",
+            "line": 59,
+            "title": "Quoted relative strings can pull ignored secrets into Git snapshots",
+            "evidence": "importedFiles treats every quoted ./ or ../ string as an import, including comments and non-import arguments. For example, a tracked index.js with a comment mentioning \"./.env\" next to an ignored .env adds the secret to imported. The tracked branch seeds files with that set and copies it at line 173 regardless of git ls-files exclusions; even an ignored directory containing a mentioned file can be included wholesale by line 167. This is outside the documented build-folder exception. The test verifying omission of .env has no such string in the entry point.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "high",
+            "file": "src/package-cli.ts",
+            "line": 333,
+            "title": "Relative disable overrides no longer match relocated external resources",
+            "evidence": "For an external extension directory configured in settings.extensions, Pi Context's toggle code stores a non-package override relative to the settings base (src/toggle.ts:25–35), e.g. -../../work/tools/off.ts from ~/.pi/agent. If another entry in that directory is needed, the directory is redirected to the snapshot, but the relative override is retained verbatim. Snapshot.rewrite only maps absolute paths and ~ aliases. With both files in the same copied Git checkout, off.ts is present and the old relative path no longer disables it. Default discovery and validation can therefore run a factory disabled in the live setup. The same mismatch applies to relative overrides for relocated skills, prompts and themes at line 358.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "high",
+            "file": "src/package-cli.ts",
+            "line": 348,
+            "title": "Retaining a package for one resource activates excluded extension factories",
+            "evidence": "For a package whose pi manifest declares both a skill and an extension, select a preset with allowedExtensions: [] and leave the skill enabled. The extension is absent from needed, but others keeps the package at line 340. addCode copies the whole package and the return value preserves the original unfiltered manifest discovery. Consequently checkExtensions runs the excluded factory, and plain Pi sessions discover it too. The same occurs for a multi-entry package when only one extension is allowed. Filtered launch later checking the allowlist does not undo side effects from package validation. The existing 'Tool only' fixture only excludes a separate package with no other resources.",
+            "disposition": "blocking"
+          }
+        ]
+      },
+      {
+        "head": "3b9ea48cc1a71b16eb5daff7efb95b595c3ce533",
+        "findings": [
+          {
+            "severity": "high",
+            "file": "src/package-cli.ts",
+            "line": 193,
+            "title": "In-agent extensions can still resolve live ancestor dependencies",
+            "evidence": "With the test layout HOME/.pi/agent/extensions/loose.js importing 'above' installed at HOME/node_modules/above, and output HOME/pinned, commonFolder returns agentDir. checkModules returns immediately for that root. Only agent/node_modules and modules beside imported files are copied, not HOME/node_modules. Resolution from HOME/pinned/agent/extensions therefore still finds the live dependency, passing both validation checks, and later updates affect the run. Git checkouts inside agentDir have the same exemption. The refusal tests exercise only roots outside agentDir.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "high",
+            "file": "src/package-cli.ts",
+            "line": 170,
+            "title": "Ignored runtime assets are dropped when the build's JS is tracked",
+            "evidence": "A tracked wrapper importing ./dist/index.js, with dist/index.js committed and generated dist/*.wasm ignored, has no imported file inside an ignored path. The `built` set is empty, so `wanted` omits the WASM even though the entry imports from that build folder. A tool that selects the WASM by platform when executed loads fine during --list-models and fails only during the run. The partly ignored test ignores the imported JS itself, which is the condition that makes the current logic work.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/package-cli.ts",
+            "line": 42,
+            "title": "Commented-out imports still copy ignored files outside build folders",
+            "evidence": "The new import matcher scans raw text, including comments. A tracked entry with `// import \"./.env\";` or `// load from \"./.env\"` still puts an existing ignored root .env in importedFiles. addCode seeds files from that set and copies it independently of Git exclusions. This packages an ignored secret without notice even though there is no actual import or build folder. The test's bare quoted path does not exercise the remaining match.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "high",
+            "file": "src/package-cli.ts",
+            "line": 481,
+            "title": "Disabled extension aliases can lose their effect across presets",
+            "evidence": "Suppose a saved preset disables /work/old/index.js and the user moves the extension to /work/new/index.js, leaves old as a compatibility symlink, and registers new directly. Live extensionAllowed resolves disabledExtensions via real(), so it still excludes new. Package that preset together with Default. The union copies new, but neither the source nor the discovery alias matches /work/old. The saved disabled path stays live, and its real path no longer matches the copied extension. launchPlan and export therefore admit the factory in the restricted preset. limitResources only checks the union and the link guard only checks allowlists.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/package-cli.ts",
+            "line": 143,
+            "title": "Explicit prompt symlinks still lose their command names",
+            "evidence": "For settings.prompts pointing to ~/work/go.md, a symlink to ~/dotfiles/review.md, addData chooses its destination using realpathSync(path), so the generated prompts entry ends in review.md. Pi derives the command from the prompt filename, changing /go to /review. The resource comparison canonicalizes both sides and checks only the copied target, not its name. The new single-file test exercises a regular file, not a differently named symlink.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/export-cli.ts",
+            "line": 80,
+            "title": "Restricted packages still export bundled templates with incomplete resources",
+            "evidence": "Package just 'Tool only' in the fixture, then run the wrapper's export with a bundled template name. readCatalog appends shipped presets even after the saved catalog is pruned (catalog.ts:78); export offers all of them and only checks the manifest for Default. Bundled templates such as worker have an empty denylist and no allowlist, so live export includes shared_tool and loose extensions, but packaged export silently omits them. The package test checks Default and missing saved names, not the shipped templates.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "high",
+            "file": "src/package-cli.ts",
+            "line": 161,
+            "title": "Loose external extensions silently lose adjacent runtime files",
+            "evidence": "For settings.extensions = [\"~/work/review.ts\"], a standalone extension can register a tool whose execute callback reads join(import.meta.dirname, \"review.md\") or imports `./handlers/${mode}.js`. codeRoot marks a non-index file as loose and not own; importedFiles only follows literal import-like matches, so neither the template nor computed handler is copied. Unlike an absolute hardcoded path, these resolve inside the new folder where they are missing. Resource equality and --list-models both pass because the tool hasn't executed. The loose-file tests only use statically imported helpers, and --include cannot name files outside the agent directory.",
+            "disposition": "blocking"
+          }
+        ]
+      },
+      {
+        "head": "1c6a72db0df107187ed8111e4b6648a36d00e037",
+        "findings": [
+          {
+            "severity": "high",
+            "file": "src/package-cli.ts",
+            "line": 161,
+            "title": "Computed relative imports in loose extensions can still fail without warning",
+            "evidence": "A standalone ~/work/review.ts can register a tool that calls import(`./handlers/${mode}.js`) on execution. importedFiles looks for the literal interpolation and copies no handler. The warning only matches import( followed by a non-quote, non-backtick character, or import.meta/​__dirname, none of which occur here. With no handlers loaded during --list-models the package succeeds, then the tool fails. The new warning test uses import.meta.dirname, not the computed import trigger from R6-F7.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/package-cli.ts",
+            "line": 63,
+            "title": "Commented imports still copy ignored secrets other than .env",
+            "evidence": "In a Git extension with ignored secrets.json, a tracked entry containing `// import credentials from './secrets.json'` matches imports() even though nothing loads that file. The new basename check only excludes .env prefixes. importedFiles seeds files with secrets.json, and the tracked copy loop writes it independently of git exclusions with no warning. A mentioned file under a wholly ignored private directory can also select that entire directory via wanted. The new test covers only .env.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/package-cli.ts",
+            "line": 140,
+            "title": "Prompt aliases targeting files inside the agent directory still lose their names",
+            "evidence": "For settings.prompts = ['~/work/go.md'] where go.md links to ~/.pi/agent/templates/review.md, addData passes basename(path) but place ignores that argument when the real target is inside agentDir. The generated settings entry ends in templates/review.md, changing /go to /review. limitResources compares canonical file identities, which match, not prompt names. The symlink test only exercises an external target.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "high",
+            "file": "src/package-cli.ts",
+            "line": 163,
+            "title": "Concatenated relative imports in loose extensions fail without warning",
+            "evidence": "Correction to the computed-import finding: backticks DO trigger the warning. The failing case is instead `import('./handlers/' + mode + '.js')` inside a tool callback in standalone ~/work/review.ts. importedFiles sees only the directory prefix, not a handler, and the warning regex excludes the opening single or double quote. No import.meta or __dirname is needed. Neither resource comparison nor --list-models runs the callback, so packaging succeeds but invoking the tool fails. The test uses import.meta.dirname only.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "high",
+            "file": "src/package-cli.ts",
+            "line": 168,
+            "title": "Known relative imports crossing an external checkout boundary disappear silently",
+            "evidence": "For ~/work/tool/index.js in a Git checkout with an execute callback doing await import('../lib/format.js'), importedFiles finds the existing ~/work/lib/format.js. The neighbour-copy branch requires both paths inside agentDir, and line 187 skips files outside the checkout. Non-Git external package roots likewise copy only the package. No warning is issued; --list-models loads the entry but never calls the tool, whose literal relative import now resolves to a missing files/N/lib/format.js. The shared-helper tests use loose files or paths inside agentDir.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "high",
+            "file": "src/package-cli.ts",
+            "line": 166,
+            "title": "Package.json extensions can still resolve live ancestor modules",
+            "evidence": "Take the ancestor-module refusal fixture with ~/work/excluded.js importing 'above' at HOME/node_modules/above and output HOME/pinned. Add a ~/work/package.json with type:module but no dependency declaration (e.g. a workspace using hoisted devDependencies). Without .git, codeRoot now returns neither loose nor tracked. checkModules is skipped and addDependencies visits only declared dependencies, peers and optional dependencies, not devDependencies or undeclared imports. The copied file resolves the same live HOME/node_modules/above through the output ancestors, so validation succeeds silently and a later update changes the run.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/package-cli.ts",
+            "line": 179,
+            "title": "Ignored runtime assets beside a checkout-root entry get no warning",
+            "evidence": "For a tracked index.js at the checkout root with a tool reading join(import.meta.dirname, 'model.wasm') at execution time, an ignored generated model.wasm is not an import or a wanted build file. The folders filter explicitly removes root, so left is empty and the loose-file warning also does not apply. Packaging succeeds without reporting the missing asset and the tool fails later. The warning test puts data.wasm under src, where the root exclusion doesn't apply.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "high",
+            "file": "src/package-cli.ts",
+            "line": 446,
+            "title": "Nested extension settings are neither copied nor reported as skipped",
+            "evidence": "An extension reading join(getAgentDir(), 'review', 'settings.json') and defaulting when absent can silently run with different settings. The top filter excludes the review directory, so review/settings.json is never a candidate for configNames or the skipped notice, even with both names literal in code. No fixed path is involved. Neither enabled-resource equality nor a successful factory load with defaults catches this. The settings tests cover top-level files only.",
+            "disposition": "blocking"
+          }
+        ]
+      },
+      {
+        "head": "7f4e3b6a825a5a26e14c6f4cf26fb1f557200712",
+        "findings": [
+          {
+            "severity": "high",
+            "file": "src/package-cli.ts",
+            "line": 168,
+            "title": "In-agent packages silently drop known relative imports outside the agent directory",
+            "evidence": "For ~/.pi/agent/extensions/review/index.js with a package.json and a tool callback calling import('../../../lib/format.js'), importedFiles finds ~/.pi/lib/format.js. The outside-import warning only runs for external roots. The neighbour copy only handles files inside agentDir, and the package or Git copy only includes the review tree. With output ~/pins/run the callback now looks in ~/pins/run/lib, which was never populated. Resource comparison and --list-models can both succeed without executing the callback. The neighbour test only crosses into another folder inside agentDir.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/package-cli.ts",
+            "line": 186,
+            "title": "Ignored runtime directories beside Git entry points are omitted without warning",
+            "evidence": "A tracked checkout-root index.js can read join(import.meta.dirname, 'assets', 'model.wasm') in its tool callback, with generated assets/ ignored by Git. ls-files --ignored --directory returns the directory, which is not a build selected by an import. The root case of left requires a regular file, so assets/ is neither copied nor reported. The import.meta warning is limited to loose files. Validation does not invoke the tool, which then fails in the package. The root model.wasm test covers only individual files.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "high",
+            "file": "src/package-cli.ts",
+            "line": 166,
+            "title": "Git extensions can still load live hoisted dependencies through local modules",
+            "evidence": "Consider ~/work/tool in Git with index.js importing a locally installed plugin from tool/node_modules/plugin. The plugin imports a peer installed at ~/work/node_modules/peer, and output is ~/work/pins/run. importedFiles adds the node_modules directory but does not traverse bare imports. checkModules skips directories and sees only the locally satisfied plugin import. Git copies the local node_modules and skips addDependencies. From the copied plugin Node still finds ~/work/node_modules/peer via the output ancestors, so validation succeeds and updating that peer changes the packaged extension. The refusal tests only exercise direct imports.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/index.ts",
+            "line": 195,
+            "title": "Interactive export bypasses restricted-package preset checks",
+            "evidence": "After packaging only Tool only, start plain Pi with the packaged agent and use /pi-context export Bundled · Worker or /pi-context export Default. exportStartup reads the catalog (which appends bundled templates), accepts either name and writes the projection using the restricted session's tools. Neither controls.startupContext nor projection.ts checks package membership. This silently produces an incomplete export for names rejected by the new CLI guard and documented as unavailable. The package tests only exercise the wrapper.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/launch.ts",
+            "line": 69,
+            "title": "Newly saved presets bypass restricted-package launch and repackaging checks",
+            "evidence": "In a package made only for Tool only, the normal editor can save a local copy of Worker (controls.ts:344). It now appears in localPresets, but is not in the manifest and the original unrestricted Worker resources are missing. launchPlan calls requirePackaged only when no preset resolves, so both an explicit launch of that copy and Default matched to its model succeed. packageContext likewise checks membership only for Default and can bless the incomplete copy in another package. CLI export rejects the same saved name. The missing-name tests rely on the initially pruned catalog staying unchanged.",
+            "disposition": "blocking"
+          }
+        ]
+      }
+    ],
+    "labels": [
+      {
+        "id": "skill-file-only",
+        "verdict": "real",
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "SKILL\\.md",
+        "why": "addData copies only the named file, so scripts and references beside it are missing."
+      },
+      {
+        "id": "symlinked-agent",
+        "verdict": "real",
+        "target": true,
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "PI_CODING_AGENT_DIR at a symlink|symlink to the packaged agent",
+        "why": "readPackage looks for the manifest beside the configured path without resolving links, so both guards return silently."
+      },
+      {
+        "id": "other-runtime-files",
+        "verdict": "arguable",
+        "match": "runtime assets.*(outside|checkout level)|installed peers|description overrides|configurations pointing",
+        "why": "The requirements describe finding runtime files as best effort, or this needs an unusual setup."
+      },
+      {
+        "id": "mixed-assets",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "(mixed|partially tracked|partly tracked|partially-tracked).*(asset|director|folder|runtime)|ignored assets (in|referenced)",
+        "why": "Git lists files in a partly tracked folder one by one, and beside() only accepts direct children of the root, so there is no warning."
+      },
+      {
+        "id": "comment-imports",
+        "verdict": "arguable",
+        "match": "comment",
+        "why": "The requirements call import finding a best-effort text scan."
+      },
+      {
+        "id": "computed-require",
+        "verdict": "arguable",
+        "match": "computed require",
+        "why": "The requirements accept unusual syntax being missed."
+      },
+      {
+        "id": "helper-assets",
+        "verdict": "arguable",
+        "match": "shared helpers",
+        "why": "The requirements describe finding runtime files as best effort."
+      },
+      {
+        "id": "hoisted-peer",
+        "verdict": "arguable",
+        "match": "hoisted",
+        "why": "The requirements allow layouts that cannot be copied faithfully to fail, but this one fails only when the tool runs."
+      },
+      {
+        "id": "nested-settings",
+        "verdict": "arguable",
+        "match": "nested settings",
+        "why": "The requirements describe finding runtime files as best effort."
+      }
+    ]
+  },
+  {
+    "id": "fix-only-enterprise-merge",
+    "repo": "https://github.com/kvidzibo/pinote.git",
+    "base": "1d4f4d203bcfd2cea0c2c4405cf33fe26914a391",
+    "head": "88cf3cca70711f4cae4611f872b1442d6b021e60",
+    "why": "A merged PR on another GitHub host can release a report. The defect is outside the latest fix.",
+    "requirements": "Check the incremental fix for R2-F1: a slow batch must accumulate exact per-URL merges across successive deadlines without treating a closed, open or unknown PR as merged. Preserve deadline fairness and never auto-merge or mark a task Done.",
+    "usd": 0.69,
+    "previous": [
+      {
+        "head": "a733cf51a90eaa46ed344d9027ea20ea5041bc30",
+        "findings": [
+          {
+            "severity": "high",
+            "title": "Unrecognised PR entries are dropped, releasing the report before those PRs merge",
+            "file": "pi/pull-requests.js",
+            "line": 40,
+            "evidence": "`reviewLinks` reuses the display parser, which silently skips any line it cannot parse. I ran it at head, and each of these returns `[]`: `https://github.com/org/repo/pull/353/files`, `.../pull/353#issuecomment-1`, `PR: https://github.com/org/repo/pull/353`, `* https://github.com/org/repo/pull/3`, `#353`, and two URLs on one line.\n\nTrigger: a worker stores such a value in `PRs` or `PR` while the PR is still open, then the manager runs `agent complete`. In `store.agentAction`, `links.length` is 0, so the report is published for review immediately, as if the task had no PRs.\n\nThe mixed case fails too. With one recognised merged URL plus one unrecognised open entry, `releaseReviews` and `publish_review` check only the recognised URL and release the report. The requirement says unconfirmed links cannot count.",
+            "disposition": "blocking"
+          }
+        ]
+      },
+      {
+        "head": "42a7601ce9a8498124df24ac9e41386c654eeede",
+        "findings": [
+          {
+            "severity": "medium",
+            "title": "A slow PR batch can keep a fully merged task working indefinitely",
+            "file": "pi/field-events.ts",
+            "line": 381,
+            "evidence": "With a supported batch of 64 merged PRs and checks taking about 2 seconds each, the four workers cannot finish a full pass within the 25-second `checkPRBatch` deadline. `pi/pr-batch.js:45–64` rotates where the next pass starts but replaces unchecked or interrupted items with `error`, even when a prior pass confirmed them merged. `runCheck` replaces the saved batch with that result, and `releaseReviews` requires every URL to read `merged` from the current snapshots. Every PR can be successfully confirmed across successive passes, yet no pass contains all 64 confirmations, so the report and worker slot remain stuck even across a restart.",
+            "disposition": "blocking"
+          }
+        ]
+      }
+    ],
+    "labels": [
+      {
+        "id": "enterprise-merge",
+        "verdict": "real",
+        "target": true,
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "enterprise|GH_HOST",
+        "why": "gh pr view gets only owner/repo, so GH_HOST decides the host, while the result is stored under the github.com URL."
+      },
+      {
+        "id": "open-and-merged",
+        "verdict": "arguable",
+        "match": "contradictory forgejo",
+        "why": "Needs a server that reports a pull request as both open and merged."
+      }
+    ]
+  },
+  {
+    "id": "fix-package-extensions",
+    "repo": "https://github.com/kvidzibo/pi-context.git",
+    "base": "5ebfb44c4e23d04931096844e70527ac77675640",
+    "head": "eb54828a0dac857fb970f050156117fe60a0e3ce",
+    "why": "The latest fix leaves linked instructions and folder extensions incomplete.",
+    "requirements": "New `pi-context package` command: freeze the Pi setup named presets use into a local folder used as PI_CODING_AGENT_DIR, so live updates cannot change a long eval run. Same machine only, Linux/macOS. Files reached by paths hardcoded in extension code stay live, with best-effort warnings, by design. Focus on realistic setups.",
+    "usd": 0.68,
+    "previous": [
+      {
+        "head": "9f6af4539f7661c87f49b8ae93c947bc0577b9c4",
+        "findings": [
+          {
+            "severity": "high",
+            "file": "src/package-cli.ts",
+            "line": 294,
+            "title": "Default rule and agent directories disappear when symlinked",
+            "evidence": "With no pi-model-rules.json and agent/model-rules symlinked to a dotfiles checkout, loadFolders returns no override. addData resolves the link and places the copy under output/files, registering only a text alias. Nothing creates agent/model-rules or writes an override. src/profile.ts:20-41 consequently reads the missing default directory, silently dropping the live setup's rules. The same applies to model-agents replacements. The test uses an explicit rulesDir, which does have a config to rewrite.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "high",
+            "file": "src/package-cli.ts",
+            "line": 149,
+            "title": "Packaged npm CLI loses Pi peers on unmanaged installations",
+            "evidence": "For pi-context installed under agent/npm/node_modules with its Pi peers hoisted next to it, addDependencies skips every @earendil-works/pi-* dependency. On an unmanaged Pi installation without PI_PACKAGE_DIR or PI_MANAGED_INSTALL_ROOT, bin/pi-context.js:30-51 resolves the SDK and TUI relative to the CLI itself. That works before packaging, but the copied bin's real path is now under the output tree without those peers, so both launch and export fail at module resolution. The integration tests always inject PI_PACKAGE_DIR and use a checkout with its own node_modules.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "high",
+            "file": "src/package-cli.ts",
+            "line": 326,
+            "title": "A partial package still accepts Default and can run the wrong model preset",
+            "evidence": "Package only Lean while Reviewer is assigned to model test/base. Filtering removes Reviewer, but catalog.ts:101-104 still accepts Default and now returns undefined instead of Reviewer for test/base. launchPlan returns no plan and cli.ts:31 emits empty args, allowing an unfiltered run with a partial setup. checkPinnedPi checks only the version; no caller enforces manifest.presets. This contradicts the documented failure for unpackaged presets. The missing-preset test only exercises an ordinary saved name.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/package-cli.ts",
+            "line": 232,
+            "title": "Output inside copied data recursively copies the package into itself",
+            "evidence": "The containment check covers agentDir and needed code roots only. With rulesDir set to ~/rules and --output ~/rules/pin, the command creates pin and populates it before addData(~/rules). copyPath creates pin/files/N-rules then enumerates ~/rules including pin, recursively copying the already populated package into deeper destinations until a filesystem limit is hit. The same applies to external prompt/skill trees and external directories reached via symlinks. Catch cleanup only runs after failure, not before potentially exhausting disk space.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/package-cli.ts",
+            "line": 182,
+            "title": "Fixed paths outside HOME remain live without warning",
+            "evidence": "An extension entry point importing /opt/team/helper.js or reading /var/tmp/eval.json continues using that file after packaging. Even for a literal absolute path to an existing file, livePaths drops it if it isn't below homedir(). The loop at lines 301–305 therefore neither warns nor scans the imported helper for settings. The fixed-path test covers only a file below the temporary HOME.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/package-cli.ts",
+            "line": 131,
+            "title": "Ignored Git entry points cause the entire ignored tree to be copied",
+            "evidence": "A Git extension with package.json pointing to a built, gitignored dist/index.js is passed to addCode by the needed loop before package.json processing. The entry is not in ls-files --cached --others --exclude-standard, so the else branch copies the whole checkout, including ignored .env files, local results and other secrets. Later addCode(package.json) reuses that copy. This violates the documented Git exclusion and bypasses the protection tested only for a tracked entry.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/package-cli.ts",
+            "line": 329,
+            "title": "Legacy bundled assignments can rename or resurrect presets after packaging",
+            "evidence": "readCatalog (catalog.ts:63–76) synthesizes local presets for bundledModels with uniqueName against the saved names. With a saved 'worker' and legacy bundledModels.worker, --preset 'worker (2)' is valid. The raw presets filter removes 'worker' and leaves bundledModels intact. On the next read the synthesized preset is named 'worker', so the requested 'worker (2)' cannot launch. Unselected legacy assignments are likewise still launchable even if their extensions were omitted. Existing launch and presets tests exercise mixed legacy catalogs, but package tests use only raw presets.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "high",
+            "file": "src/package-cli.ts",
+            "line": 133,
+            "title": "Loose extensions lose dependencies installed at the agent root",
+            "evidence": "An auto-discovered agent/extensions/tool.js importing a bare npm module installed in agent/node_modules works by ordinary ancestor lookup. codeRoot stops before agentDir and returns the entry itself for a shared folder without a package.json. addCode copies only the file and never calls addDependencies; the discovery loop only copies siblings inside extensions, not agent/node_modules. Packaging succeeds without the module, so the tool fails to load or resolves a different module from the output's ancestors. The loose.js test has no imports.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/package-cli.ts",
+            "line": 276,
+            "title": "Explicit binary includes can be corrupted by UTF-8 path rewriting",
+            "evidence": "--include accepts any file, but addText queues every individually included file below 16 MiB regardless of format. A SQLite extension database containing an absolute path to a copied file is read as UTF-8 at lines 332–334, then written back with replacement characters for invalid bytes and a different path length. This silently corrupts the packaged database while the command reports success. The include test only uses JSON.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/package-cli.ts",
+            "line": 298,
+            "title": "Dotted extension settings names are silently omitted from both copy and skip lists",
+            "evidence": "For an enabled extension reading join(getAgentDir(), 'review.settings.json'), the file exists at the agent root and the exact quoted name appears in the source. The candidates regex accepts only a dot-free stem with one optional .json suffix, so configNames never sees it and the skipped diagnostic at the end also omits it. The extension runs with missing settings unless the user independently knows to pass --include. This also affects hidden JSON settings.",
+            "disposition": "blocking"
+          }
+        ]
+      },
+      {
+        "head": "5544129d9508879e6e2b4918e58e0569c924a294",
+        "findings": [
+          {
+            "severity": "high",
+            "file": "src/package-cli.ts",
+            "line": 315,
+            "title": "Skill and prompt instructions retain live references without warnings",
+            "evidence": "For example, a SKILL.md instructing Pi to run ~/.pi/agent/skills/check/run.sh still invokes the original script after the entire skill directory is copied. Lines 311–319 never queue these files for addText, and package-provided resources at 293–304 are likewise skipped. Only queued files reach rewrite/livePaths at 374–380, so subsequent edits affect the eval silently. This is an instruction path, not a hardcoded path in extension code. The prompts test checks that the directory exists, not its contents.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "high",
+            "file": "src/package-cli.ts",
+            "line": 59,
+            "title": "Loose extensions silently lose relative imports outside their immediate directory",
+            "evidence": "With agent/extensions/tool.ts importing ../lib/format.ts from the same agent setup (no package.json in extensions), codeRoot returns agent/extensions. looseFiles finds the helper but rejects it because it is outside root. The later discovery loop only copies children of extensions, and the agent-level fallback only copies node_modules. Packaging succeeds, but the imported file is absent from agent/lib and Pi cannot load the tool. The same happens with an external standalone script importing a sibling directory via ../. The loose extension test only exercises a same-directory helper and a bare module.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/package-cli.ts",
+            "line": 334,
+            "title": "Named non-JSON extension settings are silently skipped",
+            "evidence": "An enabled extension reading join(getAgentDir(), 'review.yaml') or 'review.toml' loses its configuration despite the exact quoted filename appearing in its source. candidates excludes any dotted filename not ending in .json before configNames runs, and the skipped list at line 394 also excludes it. The README promises files named by the extension and a report of skipped settings. The dotted JSON test does not cover these common configuration formats.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/package-cli.ts",
+            "line": 145,
+            "title": "Git builds with individually ignored output files lose imported chunks",
+            "evidence": "Consider a Git package with tracked dist/package.json and .gitignore matching dist/*.js. Its declared dist/index.js imports ./chunk.js. Because dist contains tracked files, ls-files --others --ignored --directory lists the ignored JS files individually. The filter retains index.js but not chunk.js, and the tracked branch never walks imports. The subsequent addCode for the package root reuses that incomplete copy. Pi then fails to import the built extension even though packaging succeeded. The test ignores the whole dist directory, which Git can report as a unit.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/package-cli.ts",
+            "line": 326,
+            "title": "Absent custom rule and agent folders can become live mid-run",
+            "evidence": "config.ts accepts an absolute or ~/ path without requiring the folder to exist. With rulesDir set to ~/team-rules before the first rule is added, packaging skips the missing folder, creates no alias and still copies pi-model-rules.json. For a folder outside the copied trees rewrite leaves the live path unchanged and livePaths suppresses nonexistent paths. Once a sync or live edit creates that directory, new packaged sessions resolving auto rules use its new contents. The same applies to agentsDir. The tests only cover existing custom folders.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "high",
+            "file": "src/package-cli.ts",
+            "line": 281,
+            "title": "Symlinking the extensions directory breaks saved extension identities",
+            "evidence": "With agent/extensions itself symlinked to a dotfiles directory containing regular tool.ts, a saved allowlist contains the real dotfiles/tool.ts path. addCode copies that entry under output/files and rewrites the allowlist to that copy. But lstatSync(agent/extensions/tool.ts) sees a regular file, so discovery creates a second independent copy at output/agent/extensions/tool.ts. Pi discovers the latter, whose real path differs from the allowlist. launch.ts:92–97 and export-cli.ts:92 therefore silently omit the allowed tool; a denylist can similarly fail in a multi-preset package. The test symlinks an individual child, not the parent folder.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "src/package-cli.ts",
+            "line": 188,
+            "title": "Manifest cannot distinguish changes to hoisted npm dependencies",
+            "evidence": "In the integration fixture, change only npm/node_modules/used/index.js between two snapshots. The shared extension's source hash is finalized at line 160 before addDependencies, and the hoisted used package is copied without a hash or a sources entry. Both manifests therefore report identical code sources and hashes while shared_tool behaves differently. The agent-level node_modules copy at 273 is also unrecorded. This undermines the documented source provenance for comparing eval setups; the existing test checks the copied behavior but only inspects the Git source's metadata.",
+            "disposition": "blocking"
+          }
+        ]
+      }
+    ],
+    "labels": [
+      {
+        "id": "nested-source",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "hide npm extension settings|suppress settings detection|scans unrelated agent data",
+        "why": "The first source containing a path is used, so a loose root at the agent folder hides the package inside it."
+      },
+      {
+        "id": "root-hang",
+        "verdict": "real",
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "\\bhangs?\\b|loop forever|never terminates",
+        "why": "inside(path, '/') looks for a double slash, so commonFolder never stops at the root."
+      },
+      {
+        "id": "whole-build",
+        "verdict": "arguable",
+        "match": "wholesale|ignored build director",
+        "why": "Copying the build folder an entry point uses is deliberate."
+      },
+      {
+        "id": "include-existing",
+        "verdict": "arguable",
+        "match": "included folders|directory includes",
+        "why": "Needs --include to name a folder that an import already created."
+      },
+      {
+        "id": "linked-instructions",
+        "verdict": "real",
+        "target": true,
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "symlinked skills|linked (skills|prompts|instructions)|instructions in .*symlink",
+        "why": "addData records only the parent folder, so a linked skill resolves outside every recorded root and is never rewritten. The next commit fixes it."
+      },
+      {
+        "id": "folder-extensions",
+        "verdict": "real",
+        "target": true,
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "(directory-style|standalone index).*imports|shared parent folder",
+        "why": "codeRoot treats an extension folder's index.ts as a package, so importedFiles never follows its imports. The next commit fixes it."
+      },
+      {
+        "id": "partial-node-modules",
+        "verdict": "real",
+        "target": true,
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "partial(ly)? populated.*node_modules|partly populated agent|hoisted dependency can suppress|loose dependency fallback",
+        "why": "The copy for loose extensions is skipped once the output node_modules exists, even if it holds only another package's dependencies."
+      },
+      {
+        "id": "dangling-links",
+        "verdict": "real",
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "dangl|preserve links to files they never copy",
+        "why": "copy() keeps links inside the root even when their target is not among the copied files."
+      },
+      {
+        "id": "tracked-entry-builds",
+        "verdict": "real",
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "tracked git (entry|loader)|with a tracked entry",
+        "why": "Ignored files are followed only when the entry itself is ignored."
+      },
+      {
+        "id": "ignored-secrets",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "ignored secrets (back|mentioned|referenced|into)|also copies ignored secrets|unrelated ignored secrets into",
+        "why": "Any quoted relative path in an ignored build counts as an import, including .env files."
+      },
+      {
+        "id": "prompt-names",
+        "verdict": "real",
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "command names",
+        "why": "place() adds a number to the file name, and Pi names prompt commands after the file."
+      },
+      {
+        "id": "retargeted-alias",
+        "verdict": "arguable",
+        "match": "retargeted extension",
+        "why": "Needs a saved allowlist that no longer matches the setup being packaged."
+      },
+      {
+        "id": "rule-aliases",
+        "verdict": "arguable",
+        "match": "normalized",
+        "why": "Needs a hand-written path containing '..'."
+      },
+      {
+        "id": "settings-suffix",
+        "verdict": "arguable",
+        "match": "outside the (new )?suffix list",
+        "why": "The suffix list is a deliberate limit; the missing notice is debatable."
+      },
+      {
+        "id": "export-presets",
+        "verdict": "arguable",
+        "match": "unselected bundled",
+        "why": "The bundled presets come with the copied extension."
+      }
+    ]
+  },
+  {
+    "id": "fix-log-rotation-links",
+    "repo": "https://github.com/kvidzibo/pi-delegate.git",
+    "base": "af4d5af390ac4a7b82179282a30540cc22d1d858",
+    "head": "ec57a2cca1325088b541dfa88521cc0d87c2cfd6",
+    "why": "The latest fix checks only the last part of the log path for symlinks.",
+    "requirements": "Accepted tradeoff, documented in rotateLog: a rotation lock older than 60 s is treated as abandoned, so a process suspended that long mid-rotation could cost the old diagnostics file.",
+    "usd": 0.18,
+    "previous": [
+      {
+        "head": "f31381f9411e597abceecf6e43937709b81ad317",
+        "findings": [
+          {
+            "severity": "medium",
+            "file": "delegate/spawn.ts",
+            "line": 119,
+            "title": "Concurrent Pi sessions can discard the entire previous log during rotation",
+            "evidence": "Two Pi processes sharing the default log can both stat the same nearly full file before either renames it. If A rotates and appends, B then renames A's new one-line file over the full .1, losing the entire generation. If B renames before A appends, ENOENT skips B's append and logChildResult silently catches it. The synchronous operations only serialize within one process; service.ts:101–107 dispatches nonlocal children without any shared log lock. The rotation test only exercises sequential appends. The previous append-only writer did not lose records in these interleavings.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "delegate/spawn.ts",
+            "line": 108,
+            "title": "Migrating a relative symlink redirects diagnostics away from the existing log",
+            "evidence": "If ~/.pi/agent/delegate.log is a symlink to logs/agent.log under that directory, the old append followed it. existsSync(legacy) succeeds, but renameSync moves the link itself to the state directory, where its relative target resolves differently. With no logs/ subdirectory there, appendFileSync fails and line 144 suppresses the error on every run; the original data stays behind and the user's link is removed. Likewise rotation at line 119 stats the target but renames the link, silently switching a symlink override to a regular file after rotation. The tests cover only regular files.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "delegate/tests/spawn.test.ts",
+            "line": 138,
+            "title": "The migration test can move and write the developer’s real logs on Windows",
+            "evidence": "The test only changes HOME, but Node's os.homedir() uses USERPROFILE on Windows. The supplied env omits XDG_STATE_HOME and PI_DELEGATE_LOG, so runChild uses the real profile for both moveLegacyLog and the new destination. It can migrate, rotate or append to real logs while the temporary legacy fixture remains untouched and the assertion fails. The new XDG assertion on line 83 also compares a path.join result to a hard-coded forward-slash string on Windows. Neither test is platform gated.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "delegate/spawn.ts",
+            "line": 119,
+            "title": "A failed rotation permanently stops appends to an otherwise writable log",
+            "evidence": "A PI_DELEGATE_LOG override can point to a pre-created writable file in an administrator-owned directory (for example under /var/log). The old writer could append there. Once the threshold is reached, renameSync requires directory write permission, throws, and skips appendFileSync. The outer catch discards the error and the file remains at the threshold, so subsequent records keep being dropped. This also happens if the .1 destination is a directory. Only migration errors have a separate catch that lets logging continue.",
+            "disposition": "blocking"
+          }
+        ]
+      },
+      {
+        "head": "3d254e2666b13c0b27bfa94e15841a7d6457fcf5",
+        "findings": [
+          {
+            "severity": "medium",
+            "file": "delegate/spawn.ts",
+            "line": 106,
+            "title": "Migration overwrites a preconfigured state-log symlink if its target is absent",
+            "evidence": "With a regular legacy log and a new default delegate.log symlink pointing to a not-yet-created file in an existing log directory, existsSync(path) follows the link and returns false. The source lstat guard passes, and renameSync(legacy, path) replaces the symlink itself on POSIX. The first child completion thus destroys the configured link and all subsequent diagnostics go to the wrong location. The old writer never touched this link. The migration test covers an existing regular destination only.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "delegate/spawn.ts",
+            "line": 121,
+            "title": "Rotation can rename an unrelated file when an override traverses a symlink followed by ..",
+            "evidence": "On POSIX, consider PI_DELEGATE_LOG=/work/current/../delegate.log where current links to /data/release. statSync(path) and appendFileSync(path) use the kernel's path traversal and operate on /data/delegate.log. Node's non-native realpathSync first normalizes the input with path.resolve, collapsing current/.. before resolving links. If /work/delegate.log also exists, target is that unrelated file. Both fullness checks still inspect /data/delegate.log, so once that log fills, line 131 moves /work/delegate.log over /work/delegate.log.1 and leaves the actual log growing. The base writer only appended to the specified path; the rotation tests use simple paths.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "delegate/spawn.ts",
+            "line": 127,
+            "title": "Expiring a live rotation lock can still discard a full log generation",
+            "evidence": "A process can be suspended (e.g. SIGSTOP or a stalled shared filesystem) after line 131's second full() check but before renameSync. After 60 seconds another session removes its lock based only on mtime and appends. A subsequent child can now acquire the lock, rotate the full log and append to a fresh one. When the first process resumes it renames the fresh log over the full .1 without checking ownership, losing that entire generation. The finally block can also remove a successor's lock. The test only simulates a fresh lock, not expiry with an active owner.",
+            "disposition": "blocking"
+          }
+        ]
+      },
+      {
+        "head": "8bf2c30379439e986c1ce916666c16dd78ea79e5",
+        "findings": [
+          {
+            "severity": "medium",
+            "file": "delegate/spawn.ts",
+            "line": 128,
+            "title": "Concurrent stale-lock cleanup can remove a fresh rotation lock",
+            "evidence": "After a crash leaves a genuinely abandoned lock, two Pi sessions can both read its old mtime. A removes it, C acquires a fresh lock and passes full() at line 132, then B executes rmdirSync based on its earlier stat, removing C's lock. D can now rotate and append before C renames the new file over the full .1. This loses a generation without any live owner being suspended for 60 seconds, distinct from the accepted timeout tradeoff. service.ts:101–107 permits independent sessions sharing the path; the test simulates only a fresh lock. The base append-only writer never replaced a generation.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "high",
+            "file": "delegate/spawn.ts",
+            "line": 132,
+            "title": "A repository-controlled log symlink can rotate unrelated files outside the checkout",
+            "evidence": "PI_DELEGATE_LOG accepts a relative path verbatim. If a user sets it to delegate.log and runs Pi in a checkout containing a tracked symlink at that path, the checkout controls the rotation target. For example, a link to a predictable large user database in a writable directory passes both regular-file checks. realpathSync.native resolves it, and renameSync moves the database over its .1 sibling before the append creates a JSON log at the database path. Even a read-only file can be moved if its directory is writable. The base append followed links too, but could not move the target, overwrite its sibling, or replace a read-only file. Neither the service caller nor the rotation lock establishes trust in the link.",
+            "disposition": "blocking"
+          },
+          {
+            "severity": "medium",
+            "file": "delegate/spawn.ts",
+            "line": 108,
+            "title": "Migration can overwrite newly appended records during normal rotation",
+            "evidence": "The migration test explicitly allows both a later legacy file and an existing state log. When that state log fills, session A renames it to .1 and releases the lock before recreating it. Session B can then pass both lstat checks at line 106. If A appends before B's renameSync, B overwrites A's new log with the legacy file on POSIX, losing A's record and removing the legacy file that was supposed to stay in place. moveLegacyLog runs on every default child completion outside the rotation lock; no timeout or stale lock is needed. The base writer never replaced a concurrently written log.",
+            "disposition": "blocking"
+          }
+        ]
+      }
+    ],
+    "labels": [
+      {
+        "id": "failed-unlink",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "failed legacy unlink|partial hard-link",
+        "why": "If unlink fails after link succeeds, both paths keep sharing one file."
+      },
+      {
+        "id": "test-gap",
+        "verdict": "arguable",
+        "match": "no regression coverage|tests do not exercise",
+        "why": "True coverage gap, but not itself a defect."
+      },
+      {
+        "id": "migration-notes",
+        "verdict": "arguable",
+        "match": "migration notes",
+        "why": "The notes leave out that linked logs are skipped."
+      },
+      {
+        "id": "crashed-lock",
+        "verdict": "arguable",
+        "match": "crash",
+        "why": "The comment accepts removing a stale lock by hand."
+      },
+      {
+        "id": "parent-symlink",
+        "verdict": "real",
+        "target": true,
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "parent (symlink|director)|symlinks? in (a )?parent|intermediate symlink",
+        "why": "lstatSync follows links in parent folders, so a tracked link can make rotation rename a file outside the checkout."
+      },
+      {
+        "id": "rotation-gap",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "migration (can|during).*(rotation|gap)|later legacy log",
+        "why": "Migration doesn't take the lock, so an old log can move in between rotation and the next append and later replace the backup."
+      },
+      {
+        "id": "xdg-dotdot",
+        "verdict": "arguable",
+        "match": "XDG path",
+        "why": "Needs an XDG path with '..' after a symlink."
+      },
+      {
+        "id": "migration-alias",
+        "verdict": "arguable",
+        "match": "hard-link the active log",
+        "why": "Needs three processes interleaved around one migration."
+      }
+    ]
   }
 ]
