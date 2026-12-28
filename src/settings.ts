@@ -22,7 +22,16 @@ export function parseSettings(raw: string): Settings {
 	}
 	const settings = { ...defaults, ...current };
 	if (!Value.Check(settingsSchema, settings)) {
-		throw new Error("Invalid review.json. Expected optional agentInterface (cli, tools), model and fallbackModel (provider/id), contextPreset (preset name), providerExtensions (PROVIDER=PATH strings), thinking, fallbackThinking, fullRounds (1–100), mediumLimit (0–100), highOnlyFrom (1–100), timeLimitMinutes (1–1440), taskSummary (compact, detailed, issues, off), adaptive (enabled boolean, optional savingModel claude-bridge/id, integer points 0 ≤ returnAt < switchAt ≤ 100), statusIcon (boolean), bottomBar (short, round, elapsed, findings, result, runs, total, cost as booleans).");
+		const unknown = new Set<string>(), invalid = new Set<string>();
+		for (const error of Value.Errors(settingsSchema, settings)) {
+			const path = error.instancePath.split("/").slice(1);
+			if (error.keyword === "additionalProperties") {
+				for (const key of error.params.additionalProperties) unknown.add([...path, key].join("."));
+			} else if (error.keyword !== "boolean") invalid.add(path.join(".")); // "boolean" repeats each unknown key.
+		}
+		const names = [["Unknown", unknown], ["Invalid", invalid]] as const;
+		const bad = names.filter(([, keys]) => keys.size).map(([label, keys]) => `${label}: ${plain([...keys].join(", "))}. `).join("");
+		throw new Error(`Invalid review.json. ${bad}Expected optional agentInterface (cli, tools), model and fallbackModel (provider/id), contextPreset (preset name), providerExtensions (PROVIDER=PATH strings), thinking, fallbackThinking, fullRounds (1–100), mediumLimit (0–100), highOnlyFrom (1–100), timeLimitMinutes (1–1440), taskSummary (compact, detailed, issues, off), adaptive (enabled boolean, optional savingModel claude-bridge/id, integer points 0 ≤ returnAt < switchAt ≤ 100), statusIcon (boolean), bottomBar (short, round, elapsed, findings, result, runs, total, cost as booleans).`);
 	}
 	return settings;
 }

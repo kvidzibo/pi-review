@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Repair reviewer searches whose script strings lost a backslash. `\b` works as a word boundary again instead of silently finding nothing. An invalid regex is retried once with literal parentheses, and the result says so.
+
+- Name the unknown or invalid keys when `review.json` can't be used.
+
 - Save why adaptive switching chose the model (usage, saving and reason) with each finished review, including after a fallback. See it in `/review history` or the expanded card. A failed usage check now says whether it timed out or Claude Code was not signed in.
 
 - Shorten the README and move reference details to topic guides in `docs/`, included in the package.

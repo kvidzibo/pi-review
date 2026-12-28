@@ -255,18 +255,31 @@ export class InvalidPattern extends Error {}
 
 export async function grep(cwd: string, sha: string, query: { pattern: string; path?: string; literal?: boolean; ignoreCase?: boolean }) {
 	const path = scope(query.path);
-	const args = ["--literal-pathspecs", "grep", "--no-color", "--no-column", "--no-textconv", "--no-recurse-submodules", "-n", "-I"];
-	if (query.ignoreCase) args.push("-i");
-	args.push(query.literal ? "-F" : "-E", "-e", query.pattern, sha, "--");
-	if (path) args.push(path);
-	const output = await git(cwd, args, true).catch(error => {
-		// Git reports regex errors against the option that supplied the pattern, after any trace output.
-		if (!query.literal && error.code === 128 && /^fatal: -e option, /m.test(error.stderr)) {
-			throw new InvalidPattern(`Invalid regex ${JSON.stringify(query.pattern)}. Use literal: true for plain text. In script strings, escape with two backslashes or String.raw.`);
-		}
-		throw error;
-	});
-	return output.replace(new RegExp(`^${sha}:`, "gm"), "") || "No matches";
+	const search = async (pattern: string) => {
+		const args = ["--literal-pathspecs", "grep", "--no-color", "--no-column", "--no-textconv", "--no-recurse-submodules", "-n", "-I"];
+		if (query.ignoreCase) args.push("-i");
+		args.push(query.literal ? "-F" : "-E", "-e", pattern, sha, "--");
+		if (path) args.push(path);
+		const output = await git(cwd, args, true).catch(error => {
+			// Git reports regex errors against the option that supplied the pattern, after any trace output.
+			if (!query.literal && error.code === 128 && /^fatal: -e option, /m.test(error.stderr)) {
+				throw new InvalidPattern(`Invalid regex ${JSON.stringify(query.pattern)}. Use literal: true for plain text. In script strings, escape with two backslashes or String.raw.`);
+			}
+			throw error;
+		});
+		return output.replace(new RegExp(`^${sha}:`, "gm"), "") || "No matches";
+	};
+	// Script strings turn \b into a backspace, and \( into an unescaped parenthesis.
+	const pattern = query.pattern.replaceAll("\b", "\\b");
+	try {
+		return await search(pattern);
+	} catch (error) {
+		if (!(error instanceof InvalidPattern)) throw error;
+		// Skip parentheses that are already escaped or inside a bracket expression.
+		const repaired = pattern.replace(/\\.|\[\^?\]?(?:\[:\w+:\]|[^\]])*\]|[()]/g, part => /^[()]$/.test(part) ? `\\${part}` : part);
+		if (repaired === pattern) throw error;
+		return `[Invalid regex ${JSON.stringify(query.pattern)}. Searched with literal parentheses instead: ${repaired}]\n${await search(repaired)}`;
+	}
 }
 
 async function* gitChunks(cwd: string, args: string[]): AsyncGenerator<string> {

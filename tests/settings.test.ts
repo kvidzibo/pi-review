@@ -628,6 +628,17 @@ test("bottom bar respects a settings lock", async t => {
 	assert.ok(!existsSync(path));
 });
 
+test("settings errors name the unknown and invalid keys", () => {
+	const settings = { newOption: 1, fullRounds: 0, bottomBar: { extra: true }, adaptive: { enabled: 1, switchAt: 15, returnAt: 5 } };
+	assert.throws(() => parseSettings(JSON.stringify(settings)), (error: Error) => {
+		const [, unknown, invalid] = /^Invalid review\.json\. Unknown: (.+?)\. Invalid: (.+?)\. Expected/.exec(error.message)!;
+		assert.deepEqual(unknown.split(", ").sort(), ["bottomBar.extra", "newOption"]);
+		assert.deepEqual(invalid.split(", ").sort(), ["adaptive.enabled", "fullRounds"]);
+		return true;
+	});
+	assert.throws(() => parseSettings('{"newOption":1}'), /^Error: Invalid review\.json\. Unknown: newOption\. Expected/);
+});
+
 test("legacy bashOnly accepts and discards booleans without relaxing validation", () => {
 	assert.ok(!Object.hasOwn(defaults, "bashOnly"));
 	for (const bashOnly of [true, false]) {
