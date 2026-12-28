@@ -14,6 +14,12 @@
         "why": "Ran it: getCurrentSystemMessage turns block content into text first, so nothing throws."
       },
       {
+        "id": "part-order",
+        "verdict": "arguable",
+        "match": "(order of|reordering (between|whole)|reordered) (prompt|system) sections",
+        "why": "Ran it: reordering whole sections logs nothing. True, but the README only promises added and removed lines."
+      },
+      {
         "id": "project-spacing",
         "verdict": "real",
         "severity": [
@@ -52,12 +58,6 @@
         "verdict": "arguable",
         "match": "private permissions",
         "why": "True that an existing log file keeps its mode. It needs someone to create the file first."
-      },
-      {
-        "id": "reorder",
-        "verdict": "arguable",
-        "match": "reorder|(?<!out of )\\border(ing)?\\b",
-        "why": "A pure section reorder logs nothing. True, but the README only promises added and removed lines."
       },
       {
         "id": "section-names",
@@ -147,6 +147,12 @@
         "why": "Replacing cwd, /tmp suffixes and \"Ns left\" can hide a literal edit. True, but a documented trade-off."
       },
       {
+        "id": "reorder",
+        "verdict": "arguable",
+        "match": "reorder|\\border(ing)?\\b",
+        "why": "A pure section reorder logs nothing. True, but the README only promises added and removed lines."
+      },
+      {
         "id": "older-session-docs",
         "verdict": "arguable",
         "match": "readme|document",
@@ -224,6 +230,12 @@
         "why": "Ran it: getCurrentSystemMessage turns block content into text first, so nothing throws."
       },
       {
+        "id": "part-order",
+        "verdict": "arguable",
+        "match": "(order of|reordering (between|whole)|reordered) (prompt|system) sections",
+        "why": "Ran it: reordering whole sections logs nothing. True, but the README only promises added and removed lines."
+      },
+      {
         "id": "opaque-wrapper",
         "verdict": "arguable",
         "match": "(opaque|unstructured) prompts",
@@ -248,15 +260,9 @@
         "why": "True that deleting the log directory during a session leaves it unlogged until the context changes, or lets an old writer remove a new lock. Needs a manual reset while Pi runs."
       },
       {
-        "id": "reorder",
-        "verdict": "arguable",
-        "match": "trimming suppresses|reorder|(?<!out of )\\border(ing)?\\b",
-        "why": "A pure section reorder logs nothing. True, but the README only promises added and removed lines."
-      },
-      {
         "id": "pid-reuse",
         "verdict": "arguable",
-        "match": "^(?!.*(leftover claim|leftover lock can|orphaned history lock)).*(liveness checks|holder's PID|pid.{0,10}(reuse|recycl)|(reused?|recycled?) pid|reused process id)",
+        "match": "^(?!.*leftover claim).*(liveness checks|holder's PID|pid.{0,10}(reuse|recycl)|(reused?|recycled?) pid|reused process id)",
         "why": "running() checks only that the PID exists. True, but it needs a reused PID, such as a restarted container."
       },
       {
@@ -267,7 +273,7 @@
           "low",
           "medium"
         ],
-        "match": "leftover claim|leftover lock can|orphaned history lock|\\bclaim|(crash|kill|interrupt)\\w*.{0,40}(recover|lock)",
+        "match": "orphaned history lock can stall|leftover lock can permanently disable|\\bclaim|(crash|kill|interrupt)\\w*.{0,40}(recover|lock)",
         "why": "Ran it: with a dead lock and a leftover claim, every write times out with EEXIST."
       },
       {
@@ -315,6 +321,12 @@
         "verdict": "arguable",
         "match": "normali[sz]|literal|placeholder|suffix|<cwd>|stable path",
         "why": "Replacing cwd, /tmp suffixes and \"Ns left\" can hide a literal edit. True, but a documented trade-off."
+      },
+      {
+        "id": "reorder",
+        "verdict": "arguable",
+        "match": "trimming suppresses|reorder|\\border(ing)?\\b",
+        "why": "A pure section reorder logs nothing. True, but the README only promises added and removed lines."
       },
       {
         "id": "older-session-docs",
@@ -489,20 +501,10 @@
         "why": "True that files added by a later hook are not known as project files. Needs another extension that does this."
       },
       {
-        "id": "excluded-file-tail",
-        "verdict": "real",
-        "severity": [
-          "low",
-          "medium"
-        ],
-        "match": "filtered project opening tag|partial wrapper|exclu\\w+.{0,60}(expose|leak|persist|logs?\\b)|(expose|leak|persist)\\w*.{0,60}(exclu|project (file|text|instruction))",
-        "why": "Ran it: excluding a project file that quotes its closing tag logs the text after that tag."
-      },
-      {
-        "id": "reorder",
+        "id": "pid-reuse",
         "verdict": "arguable",
-        "match": "leading indentation|reorder|(?<!out of )\\border(ing)?\\b",
-        "why": "A pure section reorder logs nothing. True, but the README only promises added and removed lines."
+        "match": "pid.{0,10}(reuse|recycl)|(reused?|recycled?) pid|reused process id",
+        "why": "running() checks only that the PID exists. True, but it needs a reused PID, such as a restarted container."
       },
       {
         "id": "empty-claim",
@@ -512,14 +514,8 @@
           "low",
           "medium"
         ],
-        "match": "(empty|blank|unwritten|incomplete|interrupted|zero.byte|pid-?less|half-?written).{0,40}claim|claim.{0,80}(empty|before writing|without a pid|blank)|(crash|kill|interrupt|die)\\w*.{0,40}claim creation",
+        "match": "leftover lock or claim files|(empty|blank|unwritten|incomplete|interrupted|zero.byte|pid-?less|half-?written).{0,40}claim|claim.{0,80}(empty|before writing|without a pid|blank)|(crash|kill|interrupt|die)\\w*.{0,40}claim creation",
         "why": "Ran it: with an empty claim, every write times out with EEXIST."
-      },
-      {
-        "id": "pid-reuse",
-        "verdict": "arguable",
-        "match": "pid.{0,10}(reuse|recycl)|(reused?|recycled?) pid|reused process id",
-        "why": "running() checks only that the PID exists. True, but it needs a reused PID, such as a restarted container."
       },
       {
         "id": "claim-race",
@@ -548,6 +544,16 @@
         "why": "Ran it: a forced prompt with a project file but no file list is logged in full. Later versions document forced prompts as an exception."
       },
       {
+        "id": "excluded-file-tail",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "filtered project opening tag|partial wrapper|exclu\\w+.{0,60}(expose|leak|persist|logs?\\b)|(expose|leak|persist)\\w*.{0,60}(exclu|project (file|text|instruction))",
+        "why": "Ran it: excluding a project file that quotes its closing tag logs the text after that tag."
+      },
+      {
         "id": "quoted-loaded-wrapper",
         "verdict": "real",
         "severity": [
@@ -573,6 +579,12 @@
         "why": "Replacing cwd, /tmp suffixes and \"Ns left\" can hide a literal edit. True, but a documented trade-off."
       },
       {
+        "id": "reorder",
+        "verdict": "arguable",
+        "match": "leading indentation|reorder|\\border(ing)?\\b",
+        "why": "A pure section reorder logs nothing. True, but the README only promises added and removed lines."
+      },
+      {
         "id": "older-session-docs",
         "verdict": "arguable",
         "match": "readme|document",
@@ -596,7 +608,7 @@
           "low",
           "medium"
         ],
-        "match": "list.(item|marker) fences? .{0,60}\\b(end(s|ed)?|dedent(ed)?)\\b|borrow a (closer|later)",
+        "match": "list.(item|marker) fence (ignores list end|ended by|does not end|stays open after)|fences are not ended|borrow a (closer|later)",
         "why": "Ran it on base and head: leaving the list item ends its fence in CommonMark, but the matcher runs on, so a later saved exclusion stops applying. N1 forbids that."
       },
       {
