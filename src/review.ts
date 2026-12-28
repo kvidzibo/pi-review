@@ -25,14 +25,16 @@ export const reviewsFiles = (run: Run) => run.branch.startsWith(filePrefix);
 async function uncommittedWarnings(cwd: string, signal: AbortSignal) {
 	const names = await uncommitted(cwd, signal).catch(() => undefined);
 	if (!names) return ["Could not check for uncommitted changes."];
+	// Warnings stay inline when a result is too large for the reply, so bound them.
+	const shown = names.slice(0, 10).map(name => name.length > 200 ? "…" + name.slice(-200) : name).join(", ");
 	const more = names.length > 10 ? ` and ${names.length - 10} more` : "";
-	return names.length ? [`Uncommitted changes to tracked files were not reviewed: ${names.slice(0, 10).join(", ")}${more}.`] : [];
+	return names.length ? [`Uncommitted changes to tracked files were not reviewed: ${shown}${more}.`] : [];
 }
 
-async function headWarnings(cwd: string, pinned: string) {
-	const now = await commit(cwd, "HEAD").catch(() => undefined);
+async function headWarnings(cwd: string, pinned: string, signal: AbortSignal) {
+	const now = await commit(cwd, "HEAD", signal).catch(() => undefined);
 	if (now === pinned) return [];
-	return [now ? `HEAD moved from ${pinned.slice(0, 10)} to ${now.slice(0, 10)} during the review. Only ${pinned.slice(0, 10)} was reviewed.`
+	return [now ? `HEAD moved from ${pinned.slice(0, 10)} to ${now.slice(0, 10)} during the review. The new HEAD was not reviewed.`
 		: "Could not check whether HEAD moved during the review."];
 }
 
@@ -128,7 +130,9 @@ export async function review({ cwd, dir, sessionCwd = cwd }: Worktree, input: In
 					progress?.(run, attempt);
 				},
 			});
-			signal.throwIfAborted();
+			warnings.push(...await headWarnings(cwd, pinned, signal));
+			signal.throwIfAborted(); // Nothing below waits, so a completed review can't also be cancelled.
+			if (warnings.length) run.warnings = warnings;
 			run.summary = report.summary + note;
 			run.limits.push(...report.limits);
 			if (run.limits.length && (report.blocked || (continuing && last.head === head && last.partial && last.status === "completed"))) {
@@ -143,8 +147,6 @@ export async function review({ cwd, dir, sessionCwd = cwd }: Worktree, input: In
 			run.summary += note;
 		}
 		run.durationMs = Date.now() - start;
-		if (!signal.aborted) warnings.push(...await headWarnings(cwd, pinned));
-		if (warnings.length) run.warnings = warnings;
 		decide(run, settings, reviewed);
 		let report = "";
 		try { report = writeReport(dir, runs); }

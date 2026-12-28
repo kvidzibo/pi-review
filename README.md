@@ -93,7 +93,7 @@ The verdict applies only to the commits pinned at the start. Moving HEAD, switch
 
 `warnings` in the result lists changes the review may have missed. They never affect the verdict or `rereview`:
 
-- **HEAD moved during the review:** only the original commit was reviewed.
+- **HEAD moved during the review:** the new commits were not reviewed.
 - **Uncommitted changes:** tracked files, staged or not, that differed from HEAD when the review started. Untracked files are ignored. Reviews of named files skip this check.
 
 If the JSON exceeds 32 KiB, both interfaces return the verdict, counts and a `fullResult` path instead of risking truncated findings. Read the complete, line-formatted JSON there before acting. The file stays private to the session and is removed on shutdown or reload.

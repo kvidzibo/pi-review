@@ -54,7 +54,7 @@ test("review is pinned to commits, not working files, even during changes", asyn
 	assert.equal(r.head, head);
 	assert.equal(r.rereview, false);
 	assert.deepEqual(r.limits, []);
-	const moved = `HEAD moved from ${head.slice(0, 10)} to ${git("rev-parse", "HEAD").slice(0, 10)} during the review. Only ${head.slice(0, 10)} was reviewed.`;
+	const moved = `HEAD moved from ${head.slice(0, 10)} to ${git("rev-parse", "HEAD").slice(0, 10)} during the review. The new HEAD was not reviewed.`;
 	assert.deepEqual(r.warnings, ["Uncommitted changes to tracked files were not reviewed: code.", moved]);
 	assert.deepEqual(history(tree.dir)[0].warnings, r.warnings);
 	assert.match(readFileSync(r.report, "utf8"), /Warning:.*Uncommitted changes.*Warning:.*HEAD moved/s);
@@ -83,6 +83,13 @@ test("only tracked changes present at the start warn, without affecting the verd
 	for (let i = 0; i < 12; i++) writeFileSync(join(cwd, `staged-${i}`), "");
 	git("add", ".");
 	assert.match((await warnings())![0], /staged-0, .* and 2 more\.$/);
+	git("commit", "-qm", "staged");
+	const deep = Array.from({ length: 15 }, () => "d".repeat(200)).join("/");
+	mkdirSync(join(cwd, deep), { recursive: true });
+	writeFileSync(join(cwd, deep, "end"), "");
+	git("add", ".");
+	const [long] = (await warnings())!;
+	assert.ok(long.length < 300 && long.endsWith("/end."), long);
 	// A failed check is reported, not mistaken for a clean worktree.
 	writeFileSync(join(cwd, ".git", "index"), "corrupt");
 	assert.deepEqual(await warnings(), ["Could not check for uncommitted changes."]);
@@ -772,6 +779,9 @@ test("failed, cancelled and concurrent runs cannot report clean or drop logged f
 	assert.deepEqual(errors, [r.summary]); // Cancellation after the reviewer returned a valid report.
 	assert.equal(r.findings.length, 1);
 	assert.equal(r.rereview, true);
+	const late = new AbortController();
+	const stopped = await run(async () => { setImmediate(() => late.abort()); return done; }, {}, late.signal);
+	assert.equal(stopped.status, "cancelled"); // Cancelled while checking HEAD.
 	const failed = await run(async () => { throw new Error("offline"); });
 	assert.equal(failed.status, "failed");
 	assert.equal(failed.outcome, "failed");
