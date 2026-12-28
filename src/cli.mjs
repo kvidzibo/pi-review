@@ -3,8 +3,10 @@ import { lstatSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname } from "node:path";
 
-const [, , path, ...args] = process.argv;
+const args = process.argv.slice(2);
 const session = process.env.PI_SESSION_ID;
+// Pi gives shell commands the path of its private socket.
+const path = process.env["PI_REVIEW_CLI_" + Buffer.from(session ?? "").toString("hex")];
 try {
 	const dir = lstatSync(dirname(path));
 	if (!session || !dir.isDirectory() || dir.uid !== process.getuid() || (dir.mode & 0o077)) throw new Error();
@@ -22,6 +24,6 @@ try {
 		if (result.status !== "completed") process.exitCode = 1;
 	}
 } catch {
-	console.error("Pi Review session unavailable or reply lost. Use the current Pi Bash command; check /review history before retrying.");
+	console.error("Pi Review session unavailable or reply lost. Use Pi's Bash tool; after an update, run /reload. Check /review history before retrying.");
 	process.exitCode = 1;
 }

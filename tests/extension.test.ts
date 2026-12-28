@@ -503,11 +503,11 @@ async function parentSession(t: TestContext, only = false) {
 for (const only of [false, true]) test(`Pi sends only the session command and runs it via ${only ? "Codemode" : "built-in Bash"}`, async t => {
 	const { answers, requests, session, sessionManager, preview } = await parentSession(t, only);
 	const [startup] = preview();
-	assert.match(startup, /<session-dir>\/cli/);
+	assert.match(startup, /\/src\/cli\.mjs' \[OPTIONS\]/);
 	let command = "";
 	answers.push(() => {
 		const prompt = String(requests[0].messages[0].content);
-		command = prompt.match(/Review: (node '.+?\/src\/cli\.mjs' '\/tmp\/pi-review-\w+\/cli') \[OPTIONS\]\. Commit first\. Once the commit succeeds, run this alone with a long timeout; never in parallel with a commit\. For reports or plans, use --file PATH \(no commit needed\)\. Run without options for defaults; --help for options\./)?.[1] ?? "";
+		command = prompt.match(/Review: (node '.+?\/src\/cli\.mjs') \[OPTIONS\]\. Commit first\. Once the commit succeeds, run this alone with a long timeout; never in parallel with a commit\. For reports or plans, use --file PATH \(no commit needed\)\. Run without options for defaults; --help for options\./)?.[1] ?? "";
 		return [only ? call("codemode", { code: `return (await tools.bash({ command: ${JSON.stringify(command)} })).output` })
 			: call("bash", { command: command || "false" })];
 	}, reviewDiff, finishReview(), []);
@@ -590,7 +590,7 @@ test("reload switches the parent request and Pi Context preview together, withou
 	config("cli");
 	await session.reload();
 	assert.equal(sources().length, 1);
-	assert.match(preview()[0], /<session-dir>\/cli/);
+	assert.match(preview()[0], /\/src\/cli\.mjs' \[OPTIONS\]/);
 	assert.ok(!session.getAllTools().some(t => t.name === "review"));
 	answers.push([]);
 	await session.prompt("Back to CLI");
@@ -598,7 +598,7 @@ test("reload switches the parent request and Pi Context preview together, withou
 	assert.ok(!last.tools.some(t => t.function.name === "review"));
 	const restored = String(last.messages[0].content);
 	assert.ok(restored.includes(preview()[0]));
-	assert.ok(!restored.includes(live));
+	assert.ok(restored.includes(live), "the same command keeps the prompt cache");
 	assert.doesNotMatch(restored, /review\.reviewer|Independent static Git review/);
 });
 
