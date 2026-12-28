@@ -108,7 +108,7 @@ test("/pi-review and /review settings retain the raw editor in RPC mode", async 
 	} };
 	await commands["pi-review"].handler("", ctx);
 	await commands.review.handler("settings", ctx);
-	assert.deepEqual(JSON.parse(edits[0]), { agentInterface: "cli", fullRounds: 9, mediumLimit: 2, timeLimitMinutes: 60, taskSummary: "compact" });
+	assert.deepEqual(JSON.parse(edits[0]), { agentInterface: "cli", fullRounds: 9, mediumLimit: 2, highOnlyFrom: 3, timeLimitMinutes: 60, taskSummary: "compact" });
 	assert.equal(JSON.parse(edits[1]).thinking, "low");
 	assert.equal(readFileSync(join(agentDir, "review.json"), "utf8"), edits[1]);
 	assert.deepEqual(notices, [`Saved ${join(agentDir, "review.json")}`]);
@@ -116,7 +116,7 @@ test("/pi-review and /review settings retain the raw editor in RPC mode", async 
 
 test("settings are strict, optional, and cannot inject custom tools", () => {
 	assert.equal(parseSettings('{"model":"test/reviewer","thinking":"high"}').fullRounds, 9);
-	for (const bad of [{ model: "oops" }, { bashOnly: "true" }, { tools: ["bash"] }, { mediumLimit: -1 }, { timeLimitMinutes: 0 }, { timeLimitMinutes: 1441 }, { thinking: "oops" }, { taskSummary: "always" },
+	for (const bad of [{ model: "oops" }, { bashOnly: "true" }, { tools: ["bash"] }, { mediumLimit: -1 }, { highOnlyFrom: 0 }, { highOnlyFrom: 101 }, { timeLimitMinutes: 0 }, { timeLimitMinutes: 1441 }, { thinking: "oops" }, { taskSummary: "always" },
 		{ bottomBar: false }, { bottomBar: { short: 1 } }, { bottomBar: { unknown: true } }]) {
 		assert.throws(() => parseSettings(JSON.stringify(bad)));
 	}

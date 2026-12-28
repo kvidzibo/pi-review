@@ -10,7 +10,7 @@ import { history, locked } from "../src/history.ts";
 import { review, type Reviewer } from "../src/review.ts";
 import { defaults, result, type Issue, type Input } from "../src/schema.ts";
 
-async function fixture(t: TestContext, fullRounds = defaults.fullRounds) {
+async function fixture(t: TestContext, settings: Partial<typeof defaults> = {}) {
 	const cwd = mkdtempSync(join(tmpdir(), "pi-review-test-"));
 	t.after(() => rmSync(cwd, { force: true, recursive: true }));
 	const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "commit.gpgSign=false", ...args], { cwd, encoding: "utf8" }).trim();
@@ -27,7 +27,7 @@ async function fixture(t: TestContext, fullRounds = defaults.fullRounds) {
 	const tree = await worktree(cwd);
 	type Request = Parameters<Reviewer>[0] & { inspection: Awaited<ReturnType<typeof gitInspector>> };
 	const run = (reviewer: (request: Request) => ReturnType<Reviewer>, input: Input = {}, signal = new AbortController().signal) =>
-		review(tree, input, { ...defaults, fullRounds }, "fake/test", signal, async task =>
+		review(tree, input, { ...defaults, ...settings }, "fake/test", signal, async task =>
 			reviewer({ ...task, inspection: await gitInspector(task.cwd, task.run.base, task.run.head) }));
 	return { cwd, git, tree, change, base, head, run };
 }
@@ -204,7 +204,7 @@ test("submodules without a checkout are skipped only when empty, and scans can b
 });
 
 test("a folder keeps its rounds when its files change", async t => {
-	const { run, cwd, git, change } = await fixture(t, 1);
+	const { run, cwd, git, change } = await fixture(t, { fullRounds: 1 });
 	mkdirSync(join(cwd, "audit"));
 	writeFileSync(join(cwd, "audit", "first.md"), "first\n");
 	git("add", "audit");
@@ -251,7 +251,7 @@ test("different files never share a snapshot path, and symlinks resolve before p
 });
 
 test("file and code reviews keep separate rounds, findings and requirements", async t => {
-	const { run, cwd, tree, change, base } = await fixture(t, 1);
+	const { run, cwd, tree, change, base } = await fixture(t, { fullRounds: 1 });
 	const code = await run(async ({ log }) => { log(issue); return done; }, { base, requirements: "code criteria" });
 	writeFileSync(join(cwd, "report.md"), "first\n");
 	const files = ["report.md"];
@@ -420,7 +420,7 @@ test("clean reviews need no checks and do not inherit legacy validation", async 
 });
 
 test("returning to a branch restores its inputs but starts a fresh full review", async t => {
-	const { git, cwd, run, base, head, tree } = await fixture(t, 1);
+	const { git, cwd, run, base, head, tree } = await fixture(t, { fullRounds: 1 });
 	git("branch", "staging", base);
 	git("branch", "-f", "main", head);
 	writeFileSync(join(cwd, "extra"), "extra");
@@ -532,7 +532,7 @@ test("ancestry errors other than a missing old object propagate", async t => {
 });
 
 test("same-tree fix falls back to a full review in the same cycle and next round", async t => {
-	const { tree, git, base, head, run } = await fixture(t, 1);
+	const { tree, git, base, head, run } = await fixture(t, { fullRounds: 1 });
 	await run(async () => done);
 	git("commit", "--allow-empty", "-qm", "Metadata only");
 	const next = await run(async ({ inspection }) => {
@@ -549,7 +549,7 @@ test("same-tree fix falls back to a full review in the same cycle and next round
 });
 
 test("same-tree fix with an empty full fallback fails before recording an attempt", async t => {
-	const { tree, git, change, run } = await fixture(t, 1);
+	const { tree, git, change, run } = await fixture(t, { fullRounds: 1 });
 	await run(async () => done);
 	change("base text");
 	assert.equal((await run(async () => done)).scope, "fix");
@@ -640,8 +640,30 @@ test("advisories cannot mask inspection gaps or failed reviews", async t => {
 	assert.equal((await run(async () => done)).round, 1);
 });
 
+test("mediums stop triggering re-review from the configured round, but high findings always do", async t => {
+	for (const highOnlyFrom of [defaults.highOnlyFrom, 1]) {
+		const { run, change } = await fixture(t, { highOnlyFrom });
+		const mediums = () => run(async ({ log }) => {
+			for (let i = 0; i < 3; i++) log({ ...issue, severity: "medium" });
+			return done;
+		});
+		for (let round = 1; round <= 4; round++) {
+			const r = await mediums();
+			assert.equal(r.round, round);
+			assert.equal(r.rereview, round < highOnlyFrom);
+			assert.equal(r.outcome, "changes_required");
+			assert.equal(r.findings.length, 3);
+			change(`fix ${round}`);
+		}
+		for (const severity of ["high", "critical"] as const) {
+			assert.equal((await run(async ({ log }) => { log({ ...issue, severity }); return done; })).rereview, true);
+			change(severity);
+		}
+	}
+});
+
 test("severity thresholds and round 10 fix diff; partial reruns never skip changes", async t => {
-	const { run, change, base } = await fixture(t);
+	const { run, change, base } = await fixture(t, { highOnlyFrom: 10 });
 	let last = "";
 	for (let round = 1; round <= 9; round++) {
 		const r = await run(async ({ log }) => {
