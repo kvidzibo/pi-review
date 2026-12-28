@@ -149,7 +149,7 @@
       {
         "id": "log-reset",
         "verdict": "arguable",
-        "match": "(documented|directory) reset|resetting the directory|deleting the log",
+        "match": "resetting the directory|deleting the log",
         "why": "True that deleting the log directory during a session leaves it unlogged until the context changes, or lets an old writer remove a new lock. Needs a manual reset while Pi runs."
       },
       {
@@ -341,7 +341,7 @@
       {
         "id": "log-reset",
         "verdict": "arguable",
-        "match": "(documented|directory) reset|resetting the directory|deleting the log",
+        "match": "resetting the directory|deleting the log",
         "why": "True that deleting the log directory during a session leaves it unlogged until the context changes, or lets an old writer remove a new lock. Needs a manual reset while Pi runs."
       }
     ]
@@ -479,7 +479,7 @@
       {
         "id": "pid-reuse",
         "verdict": "arguable",
-        "match": "pid.{0,10}(reuse|recycl)|(reused?|recycled?) pid|reused process id",
+        "match": "^(?!.*leaves an empty claim).*(pid.{0,10}(reuse|recycl)|(reused?|recycled?) pid|reused process id)",
         "why": "running() checks only that the PID exists. True, but it needs a reused PID, such as a restarted container."
       },
       {
@@ -490,7 +490,7 @@
           "low",
           "medium"
         ],
-        "match": "leftover lock or claim files can still stall|(empty|blank|unwritten|incomplete|interrupted|zero.byte|pid-?less|half-?written).{0,40}claim|claim.{0,80}(empty|before writing|without a pid|blank)|(crash|kill|interrupt|die)\\w*.{0,40}claim creation",
+        "match": "(empty|blank|unwritten|incomplete|interrupted|zero.byte|pid-?less|half-?written).{0,40}claim|claim.{0,80}(empty|before writing|without a pid|blank)|(crash|kill|interrupt|die)\\w*.{0,40}claim creation",
         "why": "Ran it: with an empty claim, every write times out with EEXIST."
       },
       {
@@ -575,7 +575,7 @@
       {
         "id": "log-reset",
         "verdict": "arguable",
-        "match": "(documented|directory) reset|resetting the directory|deleting the log",
+        "match": "resetting the directory|deleting the log",
         "why": "True that deleting the log directory during a session leaves it unlogged until the context changes, or lets an old writer remove a new lock. Needs a manual reset while Pi runs."
       },
       {
@@ -822,7 +822,7 @@
       {
         "id": "managed-task",
         "verdict": "arguable",
-        "match": "actions on (assigned open|managed) tasks|managed task blocks",
+        "match": "non-handoff kitty actions on|blocks (permitted|a previously available)",
         "why": "True that an edited action without start and handoff is refused on an assigned open task. Needs the opt-in and an edited action, and it says why."
       }
     ]
@@ -872,7 +872,7 @@
       {
         "id": "last-row",
         "verdict": "arguable",
-        "match": "terminal's last row",
+        "match": "always the terminal's last row",
         "why": "True that a footer with another row below the status gets no fallback. Needs another extension that wraps the footer."
       },
       {
