@@ -12,18 +12,22 @@ const env: NodeJS.ProcessEnv = { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_OPT
 for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX", "GIT_ATTR_SOURCE"]) delete env[key];
 
 export async function git(cwd: string, args: string[], allowOne = false, signal?: AbortSignal,
-	extra: { env?: Record<string, string>; input?: Buffer; complete?: boolean } = {}) {
+	extra: { env?: Record<string, string>; input?: Buffer; complete?: boolean; onStderr?: (text: string) => void } = {}) {
 	signal?.throwIfAborted();
 	try {
 		const pending = exec("git", [...gitOptions, ...args],
 			{ cwd, env: { ...env, ...extra.env }, signal, timeout: 15000, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" });
 		if (extra.input) pending.child.stdin!.on("error", () => {}).end(extra.input); // Git's exit reports the failure.
 		const { stdout, stderr } = await pending;
+		extra.onStderr?.(stderr);
 		// Listing files skips unreadable directories and ignore rules but still exits 0.
 		if (extra.complete && /^warning: (could not open directory|unable to access)/m.test(stderr)) throw new Error(stderr.trim());
 		return stdout;
 	} catch (error) {
-		if (allowOne && (error as { code?: number }).code === 1) return "";
+		if (allowOne && (error as { code?: number }).code === 1) {
+			extra.onStderr?.((error as { stderr: string }).stderr);
+			return "";
+		}
 		throw error;
 	}
 }
@@ -259,7 +263,7 @@ export async function readBlob(cwd: string, sha: string, path: string, start: nu
 }
 // Attributes can hide text from a search, and Git has no option to ignore .git/info/attributes.
 // Search the same objects through an empty repository, so only file content decides what is binary.
-async function withoutAttributes(cwd: string, args: string[]) {
+async function withoutAttributes(cwd: string, args: string[], onStderr: (text: string) => void) {
 	const { dir } = await worktree(cwd);
 	const format = (await git(cwd, ["rev-parse", "--show-object-format"])).trim();
 	const objects = (await git(cwd, ["rev-parse", "--git-path", "objects"])).replace(/\n$/, "");
@@ -269,7 +273,8 @@ async function withoutAttributes(cwd: string, args: string[]) {
 	atomic(join(empty, "HEAD"), "ref: refs/heads/none\n");
 	atomic(join(empty, "config"), `[core]\n\trepositoryFormatVersion = 1\n\tbare = true\n[extensions]\n\tobjectFormat = ${format}\n`);
 	return git(empty, ["-c", "core.attributesFile=/dev/null", ...args], true, undefined,
-		{ env: { GIT_DIR: empty, GIT_OBJECT_DIRECTORY: resolve(cwd, objects), GIT_ATTR_NOSYSTEM: "1" } });
+		// Callers match Git's messages, so keep them in English without changing how text is matched.
+		{ env: { GIT_DIR: empty, GIT_OBJECT_DIRECTORY: resolve(cwd, objects), GIT_ATTR_NOSYSTEM: "1", LANGUAGE: "C" }, onStderr });
 }
 
 // Safe to show the reviewer: it only contains its own pattern.
@@ -282,14 +287,24 @@ export async function grep(cwd: string, sha: string, query: { pattern: string; p
 		if (query.ignoreCase) args.push("-i");
 		args.push(query.literal ? "-F" : "-E", "-e", pattern, sha, "--");
 		if (path) args.push(path);
-		const output = await withoutAttributes(cwd, args).catch(error => {
+		// Partial clones can lack files outside the checkout. Git skips them and exits as if it had searched everything.
+		let unread = false;
+		const onStderr = (text: string) => { unread = /^error: '.*': unable to read /m.test(text); };
+		const output = await withoutAttributes(cwd, args, onStderr).catch(error => {
+			// Thousands of missing files overflow stderr and stop the search. Keep the complete lines found so far.
+			if (error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" && error.message.startsWith("stderr")) {
+				onStderr(error.stderr);
+				if (unread) return error.stdout.slice(0, error.stdout.lastIndexOf("\n") + 1) as string;
+			}
 			// Git reports regex errors against the option that supplied the pattern, after any trace output.
 			if (!query.literal && error.code === 128 && /^fatal: -e option, /m.test(error.stderr)) {
 				throw new InvalidPattern(`Invalid regex ${JSON.stringify(query.pattern)}. Use literal: true for plain text. In script strings, escape with two backslashes or String.raw.`);
 			}
 			throw error;
 		});
-		return output.replace(new RegExp(`^${sha}:`, "gm"), "") || "No matches";
+		// The notice comes first because long results lose their end.
+		return (unread ? "[Incomplete search: some files could not be searched because their content is not available locally. They may contain matches. A narrower path may help.]\n" : "")
+			+ (output.replace(new RegExp(`^${sha}:`, "gm"), "") || "No matches");
 	};
 	// Script strings turn \b into a backspace, and \( into an unescaped parenthesis.
 	const pattern = query.literal ? query.pattern : query.pattern.replaceAll("\b", "\\b");
