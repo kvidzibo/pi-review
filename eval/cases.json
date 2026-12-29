@@ -2378,7 +2378,7 @@
           "medium",
           "high"
         ],
-        "match": "partial(ly)? populated.*node_modules|partly populated agent|hoisted dependency can suppress|loose dependency fallback|agent-level node_modules|part(ial)?ly copied folders",
+        "match": "partial(ly)? populated.*node_modules|partly populated agent|hoisted dependency can suppress|loose dependency fallback|agent-level node_modules is (left|skipped)|part(ial)?ly copied folders",
         "why": "The copy for loose extensions is skipped once the output node_modules exists, even if it holds only another package's dependencies."
       },
       {
