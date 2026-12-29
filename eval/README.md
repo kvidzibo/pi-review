@@ -85,8 +85,8 @@ Result on 2026-12-28 with Astra medium, 5 runs per case and value, all in round 
 
 | `--full-rounds` | targets outside the fix | other serious targets | all real | false blockers | arguable blockers | USD/run | s/run |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2 (fix only) | 10/25 | 17/20 | 137/195 | 0 | 18 | 0.32 | 61 |
-| 9 (whole range) | 18/25 | 19/20 | 147/195 | 0 | 51 | 0.51 | 97 |
+| 2 (fix only) | 10/25 | 17/20 | 137/315 | 0 | 18 | 0.32 | 61 |
+| 9 (whole range) | 18/25 | 19/20 | 147/315 | 0 | 51 | 0.51 | 97 |
 
 Fix-only reviews cost 38% less, but called `fix-only-enterprise-merge` clean in all 5 runs, while every full review blocked it. So `fullRounds` stays at 9.
 
