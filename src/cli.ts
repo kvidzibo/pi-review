@@ -118,15 +118,17 @@ export function registerCli(pi: ExtensionAPI, run: Run) {
 		path ??= await listen(async (line, closed) => {
 			const request = JSON.parse(line);
 			const signal = ctx.signal;
-			if (!signal || signal.aborted || request.session !== ctx.sessionManager.getSessionId() ||
-				!hasBash(pi.getActiveTools())) throw new Error("Use this Pi session’s active Bash tool.");
-			if (!Array.isArray(request.args) || !request.args.every((v: unknown) => typeof v === "string") ||
-				typeof request.cwd !== "string" || !isAbsolute(request.cwd)) throw new Error("Invalid review request.");
-			if (request.args.length === 1 && request.args[0] === "--help") return { help };
+			const wantsHelp = Array.isArray(request.args) && request.args.length === 1 && request.args[0] === "--help";
 			let args: Input;
-			try { args = parseReviewArgs(request.args); }
-			catch (error) {
-				logRun({ event: "rejected", parentId: request.session, cwd: request.cwd, error: plain(String(error)) });
+			try {
+				if (!signal || signal.aborted || request.session !== ctx.sessionManager.getSessionId() ||
+					!hasBash(pi.getActiveTools())) throw new Error("Use this Pi session’s active Bash tool.");
+				if (!Array.isArray(request.args) || !request.args.every((v: unknown) => typeof v === "string") ||
+					typeof request.cwd !== "string" || !isAbsolute(request.cwd)) throw new Error("Invalid review request.");
+				if (wantsHelp) return { help };
+				args = parseReviewArgs(request.args);
+			} catch (error) {
+				if (!wantsHelp) logRun({ event: "rejected", via: "cli", parentId: request.session, cwd: request.cwd, error: plain(String(error)) });
 				throw error;
 			}
 			args.cwd = resolve(request.cwd, args.cwd ?? ".");

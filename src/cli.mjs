@@ -25,7 +25,7 @@ try {
 		if (result.status !== "completed") process.exitCode = 1;
 	}
 } catch (error) {
-	logRun({ event: "unavailable", parentId: session, cwd: process.cwd(), error: error.message || "Unsafe or missing session socket." });
+	if (args.join() !== "--help") logRun({ event: "unavailable", parentId: session, cwd: process.cwd(), error: error.message || "Unsafe or missing session socket." });
 	console.error("Pi Review session unavailable or reply lost. Use Pi's Bash tool; after an update, run /reload. Check /review history before retrying.");
 	process.exitCode = 1;
 }

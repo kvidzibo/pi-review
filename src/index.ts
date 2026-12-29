@@ -102,6 +102,8 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 				...(run && { attempt, round: run.round, scope: run.scope, target: run.target, base: run.base, head: run.head,
 					model: run.model, thinking: run.thinking, fallback: run.fallback, sessionId: run.sessionId, cost: run.cost,
 					outcome: run.outcome, blocked: run.blocked, rereview: run.rereview, ...findingStats(run.findings), limits: run.limits.length }),
+				// A failed final save happens after the run was marked completed.
+				...(run && error !== undefined && { outcome: "failed", blocked: false, rereview: true }),
 				status: error === undefined ? run?.status : aborted ? "cancelled" : run ? "failed" : "rejected",
 				error: error !== undefined ? plain(String(error)) : run?.status === "completed" ? undefined : run?.summary });
 		};

@@ -82,10 +82,12 @@ test("native review keeps compact, strict parameters and rejects invalid input b
 	for (const args of [{ reviewer: { model: reviewer.model } }, { reviewer: { thinking: "high" } },
 		{ reviewer: { ...reviewer, thinking: "auto" } }, { reviewer: { ...reviewer, fallback: true } },
 		{ validation: [] }, { tools: ["bash"] }]) assert.ok(!Value.Check(parameters, args));
-	await assert.rejects(tool.execute("id", { requirements: "x".repeat(16001) }), /requirements.*16000/);
-	await assert.rejects(tool.execute("id", { reviewer: { ...reviewer, model: "bare" } }), /reviewer\/model/);
-	await assert.rejects(tool.execute("id", { cwd: " " }), /cwd/);
-	await assert.rejects(tool.execute("id", { base: "" }), /base/);
+	const ctx = { cwd, sessionManager: { getSessionId: () => "invalid-input" } };
+	await assert.rejects(tool.execute("id", { requirements: "x".repeat(16001) }, undefined, undefined, ctx), /requirements.*16000/);
+	await assert.rejects(tool.execute("id", { reviewer: { ...reviewer, model: "bare" } }, undefined, undefined, ctx), /reviewer\/model/);
+	await assert.rejects(tool.execute("id", { cwd: " " }, undefined, undefined, ctx), /cwd/);
+	await assert.rejects(tool.execute("id", { base: "" }, undefined, undefined, ctx), /base/);
+	assert.equal(readFileSync(logPath(), "utf8").match(/"event":"rejected".*"parentId":"invalid-input"/g)?.length, 4);
 });
 
 test("/pi-review and /review settings retain the raw editor in RPC mode", async t => {
@@ -1077,6 +1079,16 @@ test("the central log records completed and rejected reviews without worktree hi
 	assert.equal(start.cwd, cwd);
 	assert.deepEqual([end.id, end.outcome, end.head, end.sessionId, end.count], [start.id, "changes_required", result.head, result.sessionId, 1]);
 	assert.match(rejected.error, /No committed changes/);
+
+	const state = process.env.XDG_STATE_HOME;
+	t.after(() => { process.env.XDG_STATE_HOME = state; });
+	process.env.XDG_STATE_HOME = join(cwd, "code");
+	git("checkout", "-q", "feature");
+	answers.push(reviewDiff, finishReview);
+	const warnings: string[] = [];
+	const unlogged = await run({ ...ctx, hasUI: true, ui: { notify: (message: string) => warnings.push(message) } } as unknown as ExtensionContext, { cwd });
+	assert.equal(unlogged.result.status, "completed", unlogged.result.summary);
+	assert.match(warnings.join(), /^Could not write the review log: /);
 });
 
 test("agent review runs a separate Pi CLI with an isolated transcript and rejects false completion", async t => {

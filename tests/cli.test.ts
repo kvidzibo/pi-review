@@ -8,6 +8,7 @@ import { test, type TestContext } from "node:test";
 import { promisify } from "node:util";
 import { createEventBus, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { parseReviewArgs, registerCli } from "../src/cli.ts";
+import { logPath } from "../src/log.mjs";
 import type { Input, Result } from "../src/schema.ts";
 import "./isolated-state.ts";
 
@@ -116,6 +117,7 @@ test("one private session command supports defaults, help and one-call overrides
 	assert.deepEqual((await prompt()).promptGuidelines, []);
 	bash.sourceInfo.source = "builtin";
 	const { rule, invoke, path } = await command(prompt);
+	const logged = existsSync(logPath()) ? readFileSync(logPath(), "utf8").trim().split("\n").length : 0;
 	assert.deepEqual((await prompt()).promptGuidelines, [rule]);
 	assert.equal((await prompt({ customPrompt: "custom" })).sections.pi_review, rule);
 	assert.equal((await prompt({ forceSystemPrompt: "fixed" })).forceSystemPrompt, "fixed\n\n" + rule);
@@ -141,7 +143,11 @@ test("one private session command supports defaults, help and one-call overrides
 	await assert.rejects(invoke(), /active Bash/);
 	shutdown();
 	await assert.rejects(invoke(), /session unavailable/);
+	await assert.rejects(invoke(["--help"]), /session unavailable/);
 	assert.equal(existsSync(dirname(path)), false);
+	// Every refused review is logged once, but help never is.
+	assert.deepEqual(readFileSync(logPath(), "utf8").trim().split("\n").map(line => JSON.parse(line).event).slice(logged),
+		["rejected", "unavailable", "rejected", "rejected", "unavailable"]);
 });
 
 test("a reload keeps the same command, and closing the old session late leaves the new one connected", async t => {
