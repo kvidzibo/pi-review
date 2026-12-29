@@ -1,4 +1,5 @@
-import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { join, resolve } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Value } from "typebox/value";
 import { AdaptiveReviewer } from "./adaptive.ts";
@@ -7,6 +8,7 @@ import { registerCli } from "./cli.ts";
 import { disposition, findingCount, findingStats } from "./findings.ts";
 import { diffSize, worktree } from "./git.ts";
 import { describe, history, plain } from "./history.ts";
+import { logRun } from "./log.mjs";
 import { review, reviewsFiles } from "./review.ts";
 import { createReviewer } from "./reviewer.ts";
 import { defaults, sessionReview, type CardResult, type Input, type Progress, type Result, type Run, type Settings } from "./schema.ts";
@@ -85,8 +87,36 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 		} catch (error) { ctx.ui.notify(plain(String(error)), "error"); }
 	});
 
+	// Worktree history is deleted with its worktree and omits reviews rejected during setup.
 	async function start(ctx: ExtensionContext, args: Input, signal: AbortSignal | undefined,
 		update: (line: string, details?: Progress) => void, via?: Settings["agentInterface"]) {
+		const id = randomUUID();
+		const started = performance.now();
+		const failure = logRun({ event: "start", id, pid: process.pid, via: via ?? "command", parentId: ctx.sessionManager.getSessionId(),
+			cwd: resolve(ctx.cwd, args.cwd ?? "."), base: args.base, files: args.files, reviewer: args.reviewer });
+		if (failure && ctx.hasUI) ctx.ui.notify(plain(`Could not write the review log: ${failure.message}`), "warning");
+		let run: Run | undefined, attempt: number | undefined;
+		const end = (error?: unknown) => {
+			const aborted = error instanceof Error && error.name === "AbortError";
+			logRun({ event: "end", id, durationMs: Math.round(performance.now() - started),
+				...(run && { attempt, round: run.round, scope: run.scope, target: run.target, base: run.base, head: run.head,
+					model: run.model, thinking: run.thinking, fallback: run.fallback, sessionId: run.sessionId, cost: run.cost,
+					outcome: run.outcome, blocked: run.blocked, rereview: run.rereview, ...findingStats(run.findings), limits: run.limits.length }),
+				status: error === undefined ? run?.status : aborted ? "cancelled" : run ? "failed" : "rejected",
+				error: error !== undefined ? plain(String(error)) : run?.status === "completed" ? undefined : run?.summary });
+		};
+		try {
+			const output = await execute(ctx, args, signal, update, via, (current, number) => { run = current; attempt = number; });
+			end();
+			return output;
+		} catch (error) {
+			end(error);
+			throw error;
+		}
+	}
+
+	async function execute(ctx: ExtensionContext, args: Input, signal: AbortSignal | undefined,
+		update: (line: string, details?: Progress) => void, via: Settings["agentInterface"] | undefined, onRun: (run: Run, attempt: number) => void) {
 		const settings = readSettings(config);
 		if (ctx.mode === "tui") status.configure(ctx, settings);
 		const started = performance.now();
@@ -155,6 +185,7 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 			const r = await review(tree, args, { ...settings, thinking }, model, cancel, reviewer, (run, number) => {
 				current = run;
 				attempt = number;
+				onRun(run, number);
 				if (ctx.mode === "tui" && !display) {
 					display = status.start(ctx, tree.cwd);
 					// Count the pinned range once, without delaying the reviewer or recounting on fallback.

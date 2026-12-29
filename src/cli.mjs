@@ -2,6 +2,7 @@
 import { lstatSync } from "node:fs";
 import { connect } from "node:net";
 import { dirname } from "node:path";
+import { logRun } from "./log.mjs";
 
 const args = process.argv.slice(2);
 const session = process.env.PI_SESSION_ID;
@@ -23,7 +24,8 @@ try {
 		console.log(JSON.stringify(result));
 		if (result.status !== "completed") process.exitCode = 1;
 	}
-} catch {
+} catch (error) {
+	logRun({ event: "unavailable", parentId: session, cwd: process.cwd(), error: error.message || "Unsafe or missing session socket." });
 	console.error("Pi Review session unavailable or reply lost. Use Pi's Bash tool; after an update, run /reload. Check /review history before retrying.");
 	process.exitCode = 1;
 }

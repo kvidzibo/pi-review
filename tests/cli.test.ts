@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 import { createEventBus, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { parseReviewArgs, registerCli } from "../src/cli.ts";
 import type { Input, Result } from "../src/schema.ts";
+import "./isolated-state.ts";
 
 const exec = promisify(execFile);
 const result: Result = { status: "completed", outcome: "clean", round: 1, scope: "full", model: "fake/test",

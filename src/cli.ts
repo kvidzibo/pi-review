@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { reviewCard } from "./card.ts";
 import { plain } from "./history.ts";
+import { logRun } from "./log.mjs";
 import { reviewReplies } from "./reply.ts";
 import { thinkingLevels, validateInput, type Input, type Progress, type Result } from "./schema.ts";
 
@@ -122,7 +123,12 @@ export function registerCli(pi: ExtensionAPI, run: Run) {
 			if (!Array.isArray(request.args) || !request.args.every((v: unknown) => typeof v === "string") ||
 				typeof request.cwd !== "string" || !isAbsolute(request.cwd)) throw new Error("Invalid review request.");
 			if (request.args.length === 1 && request.args[0] === "--help") return { help };
-			const args = parseReviewArgs(request.args);
+			let args: Input;
+			try { args = parseReviewArgs(request.args); }
+			catch (error) {
+				logRun({ event: "rejected", parentId: request.session, cwd: request.cwd, error: plain(String(error)) });
+				throw error;
+			}
 			args.cwd = resolve(request.cwd, args.cwd ?? ".");
 			const key = `pi-review-live-${++sequence}`;
 			const tui = ctx.mode === "tui";

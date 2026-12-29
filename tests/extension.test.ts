@@ -8,6 +8,7 @@ import { createAgentSession, createCodemodeExtension, createEventBus, DefaultRes
 import { backgroundAnsi, Container, getKeybindings, parseColor, stripTerminalSequences, visibleWidth, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { duration, reviewCard, type ReviewDisplay } from "../src/card.ts";
 import { history } from "../src/history.ts";
+import { logPath } from "../src/log.mjs";
 import { overview, type Entry } from "../src/overview.ts";
 import { result as resultSchema, type Progress, type Result } from "../src/schema.ts";
 import { taskSummary } from "../src/summary.ts";
@@ -1056,6 +1057,26 @@ test("only current task review results reach the terminal once at settlement", a
 	await settle();
 	assert.equal(notices.at(-1)!.match(/\[review summary\]/g)?.length, 2);
 	assert.match(notices.at(-1)!, /Code first.*Code last.*HEAD · report\.md.*Report between/s);
+});
+
+test("the central log records completed and rejected reviews without worktree history", async t => {
+	const { cwd, git } = featureRepo(t);
+	const { answers, modelRegistry, model } = await mockProvider(t, cwd);
+	const run = registerReviews({ events: createEventBus(), on() {}, registerCommand() {}, appendUsage() {}, appendEntry() {} } as any);
+	const sessionManager = SessionManager.create(cwd, join(cwd, "sessions"));
+	const ctx = { cwd, sessionManager, mode: "print", ui: {}, model: model(), modelRegistry } as unknown as ExtensionContext;
+	answers.push(reviewDiff, [call("log_an_issue", { disposition: "blocking", severity: "high", title: "Fault", evidence: "observed" })], finishReview);
+	const { result } = await run(ctx, { cwd });
+	assert.equal(result.status, "completed", result.summary);
+	git("checkout", "-q", "main");
+	await assert.rejects(run(ctx, { cwd, base: "main" }), /No committed changes/);
+	const entries = readFileSync(logPath(), "utf8").trim().split("\n").map(line => JSON.parse(line))
+		.filter((e, _i, all) => all.some(s => s.id === e.id && s.parentId === sessionManager.getSessionId()));
+	assert.deepEqual(entries.map(e => [e.event, e.status]), [["start", undefined], ["end", "completed"], ["start", undefined], ["end", "rejected"]]);
+	const [start, end, , rejected] = entries;
+	assert.equal(start.cwd, cwd);
+	assert.deepEqual([end.id, end.outcome, end.head, end.sessionId, end.count], [start.id, "changes_required", result.head, result.sessionId, 1]);
+	assert.match(rejected.error, /No committed changes/);
 });
 
 test("agent review runs a separate Pi CLI with an isolated transcript and rejects false completion", async t => {
