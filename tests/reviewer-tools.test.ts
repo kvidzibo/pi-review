@@ -465,6 +465,27 @@ test("a duplicate advisory cannot resolve a rejected blocker with its retry ID",
 	assert.deepEqual(result.findings, [{ ...advisory, id: "R1-F1" }, { ...corrected, id: "R1-F2" }]);
 });
 
+test("an unrelated finding cannot clear a rejected blocker, even when it is rejected too", async t => {
+	const { answers, run, requests, diff, finish } = await fallbackReview(t);
+	const advisory = { disposition: "advisory", severity: "low", title: "Cleanup", evidence: "Redundant" };
+	const blocker = { disposition: "blocking", severity: "critical", title: "Data loss", evidence: "Overwrite" };
+	const corrected = { ...blocker, file: "code", evidence: "Overwrites existing data" };
+	const other = { ...blocker, title: "Leak", evidence: "Unclosed handle" };
+	const log = (args: object) => call("log_an_issue", args);
+	answers.push([...diff, log({ ...blocker, file: "/abs/code" })], [log({ ...advisory, retryId: 1 })], finish,
+		[log({ ...other, title: "x".repeat(181), retryId: 1 })], [log({ ...other, retryId: 2 })], finish,
+		[log({ ...corrected, severity: "Critical", retryId: 1 })], [log({ ...corrected, retryId: 1 })], finish);
+	const result = (await run()).details;
+	assert.equal(result.status, "completed", result.summary);
+	assert.equal(result.outcome, "changes_required");
+	assert.match(JSON.stringify(requests[2].messages.at(-1)), /Logged advisory finding\. retryId 1 is still pending/);
+	assert.match(JSON.stringify(requests[3].messages.at(-1)), /pending retryId before finishing: 1/);
+	assert.match(JSON.stringify(requests[4].messages.at(-1)), /Resubmit this finding with retryId: 2/);
+	assert.match(JSON.stringify(requests[6].messages.at(-1)), /pending retryId before finishing: 1(?!,)/);
+	assert.match(JSON.stringify(requests[7].messages.at(-1)), /Resubmit this finding with retryId: 1/);
+	assert.deepEqual(result.findings, [advisory, other, corrected].map((finding, i) => ({ ...finding, id: `R1-F${i + 1}` })));
+});
+
 test("a missing-file correction without a retry ID counts once at the medium limit", async t => {
 	const { cwd, config, answers, run, requests, diff, finish } = await fallbackReview(t);
 	config({ mediumLimit: 1 });

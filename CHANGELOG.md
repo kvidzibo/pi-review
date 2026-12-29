@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep a rejected finding pending until that finding is corrected. Previously logging a different finding with its `retryId` cleared it, so a blocker could vanish and the review could finish clean.
+
 - Release the review lock when Pi quits during a review. Previously later reviews in that worktree were refused until the lock was removed by hand.
 
 - Keep a base such as `HEAD~1` at its original commit in later default reviews. Previously it moved after a fix, so the next review skipped the original changes and earlier findings.
