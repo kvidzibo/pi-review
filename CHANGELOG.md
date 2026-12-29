@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Log every review, including ones rejected before they start, to `~/.local/state/pi-review/runs.jsonl`. The log survives worktree deletion. See [Data and limits](docs/data.md).
+
 - Repair reviewer searches whose script strings lost a backslash. `\b` works as a word boundary again instead of silently finding nothing. An invalid regex is retried once with literal parentheses, and the result says so.
 
 - Name the unknown or invalid keys when `review.json` can't be used.

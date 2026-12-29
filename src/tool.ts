@@ -5,6 +5,7 @@ import { Value } from "typebox/value";
 import { duration, label, reviewCard } from "./card.ts";
 import { plain } from "./history.ts";
 import type { registerReviews } from "./index.ts";
+import { logRun } from "./log.mjs";
 import { reviewReplies } from "./reply.ts";
 import { cardResult, input, progress, result, validateInput, type CardResult, type Input, type Progress } from "./schema.ts";
 
@@ -26,7 +27,12 @@ export function registerReviewTool(pi: ExtensionAPI, run: ReturnType<typeof regi
 			"Give review criteria; don't seek approval. Follow the review result's guidance. Read fullResult in full if present.",
 		],
 		async execute(_id, args, signal, update, ctx) {
-			const validated = validateInput(args);
+			let validated: Input;
+			try { validated = validateInput(args); }
+			catch (error) {
+				logRun({ event: "rejected", via: "tools", parentId: ctx.sessionManager.getSessionId(), cwd: ctx.cwd, error: plain(String(error)) });
+				throw error;
+			}
 			const turn = ctx.signal;
 			const cancel = signal && turn ? AbortSignal.any([signal, turn]) : signal ?? turn;
 			const { result, details } = await run(ctx, validated, cancel,

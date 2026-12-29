@@ -10,6 +10,7 @@ import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { type Progress } from "../src/schema.ts";
 import { type ProviderResponse } from "@earendil-works/pi-ai";
 import { registerReviews } from "../src/index.ts";
+import "./isolated-state.ts";
 
 // Node runs each test file in its own process. Exercise the parent entrypoint even in a child CI shell.
 delete process.env.PI_SUBAGENT_DEPTH;
