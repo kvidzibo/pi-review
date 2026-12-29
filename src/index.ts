@@ -40,6 +40,7 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 	const config = join(agentDir, "review.json");
 	const discovering = new Set<AbortController>();
 	const active = new Map<string, { controller: AbortController; checkpoint: () => void }>();
+	const running = new Set<Promise<unknown>>();
 	const exhausted = new Set<string>();
 	const adaptive = new AdaptiveReviewer(agentDir, () => !!readSettings(config).adaptive?.enabled);
 	pi.on("after_provider_response", (event, ctx) => {
@@ -64,16 +65,20 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 		catch (error) { ctx.ui.notify(plain(String(error)), "error"); }
 		status.restore(ctx, finished, settings ?? {});
 	});
-	pi.on("session_shutdown", event => {
+	pi.on("session_shutdown", async event => {
 		lifetime.abort();
-		// Record interrupted attempts while Pi still points at the outgoing session.
-		// Their async cleanup can finish after the extension has been replaced.
-		for (const attempt of active.values()) attempt.checkpoint();
-		// On quit Pi can leave the last footer in the terminal transcript.
-		// Deleting its Kitty placements would blank the printed verdict.
-		if (event.reason !== "quit") status.clear();
-		pending.clear();
-		latest = [];
+		try {
+			// Record interrupted attempts while Pi still points at the outgoing session.
+			for (const attempt of active.values()) attempt.checkpoint();
+			// On quit Pi can leave the last footer in the terminal transcript.
+			// Deleting its Kitty placements would blank the printed verdict.
+			if (event.reason !== "quit") status.clear();
+			pending.clear();
+			latest = [];
+		} finally {
+			// Pi exits once this handler settles. Let cancelled reviews save their history and release the lock first.
+			await Promise.allSettled(running);
+		}
 	});
 	// agent_end can precede retries and queued follow-ups. Only notify once Pi is idle.
 	pi.on("agent_settled", (_event, ctx) => {
@@ -107,14 +112,16 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 				status: error === undefined ? run?.status : aborted ? "cancelled" : run ? "failed" : "rejected",
 				error: error !== undefined ? plain(String(error)) : run?.status === "completed" ? undefined : run?.summary });
 		};
+		const work = execute(ctx, args, signal, update, via, (current, number) => { run = current; attempt = number; });
+		running.add(work);
 		try {
-			const output = await execute(ctx, args, signal, update, via, (current, number) => { run = current; attempt = number; });
+			const output = await work;
 			end();
 			return output;
 		} catch (error) {
 			end(error);
 			throw error;
-		}
+		} finally { running.delete(work); }
 	}
 
 	async function execute(ctx: ExtensionContext, args: Input, signal: AbortSignal | undefined,

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Release the review lock when Pi quits during a review. Previously later reviews in that worktree were refused until the lock was removed by hand.
+
+- Keep a base such as `HEAD~1` at its original commit in later default reviews. Previously it moved after a fix, so the next review skipped the original changes and earlier findings.
+
+- Find text in reviewer searches even when Git attributes mark it `-diff` or `binary`.
+
 - Log every review, including ones rejected before they start, to `~/.local/state/pi-review/runs.jsonl`. The log survives worktree deletion. See [Data and limits](docs/data.md).
 
 - Repair reviewer searches whose script strings lost a backslash. `\b` works as a word boundary again instead of silently finding nothing. An invalid regex is retried once with literal parentheses, and the result says so.

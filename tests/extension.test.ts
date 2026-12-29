@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -782,6 +782,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	const restart = async (reason: "reload" | "fork" | "resume", manager: SessionManager) => {
 		const previousSessionFile = ctx.sessionManager.getSessionFile()!;
 		await events.session_shutdown({ type: "session_shutdown", reason, targetSessionFile: manager.getSessionFile() }, ctx);
+		assert.equal(existsSync(join(cwd, ".git", "pi-review", ".lock")), false, "Pi may exit once shutdown settles");
 		statuses.delete("pi-review");
 		ctx.sessionManager = session.sessionManager = manager;
 		original = new FooterComponent(session as any, data);
@@ -816,6 +817,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	});
 	assert.ok(reload);
 	await reload;
+	assert.equal(history(join(cwd, ".git", "pi-review")).at(-1)?.status, "cancelled");
 	assert.match(line(), / Cancelled ↻ 8 runs .+ \$0\.28 Tasks 2$/);
 	assert.ok(click(4)?.handled);
 	assert.match(screen(), /R7 +× Cancelled.*—.*Diff size unavailable/);

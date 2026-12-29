@@ -1,13 +1,15 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
+import { mkdirSync } from "node:fs";
 import { join, posix, resolve } from "node:path";
 import { promisify } from "node:util";
+import { atomic } from "./history.ts";
 
 const exec = promisify(execFile);
 const gitOptions = ["--no-pager", "--no-replace-objects", "-c", "core.fsmonitor=false"];
 export const inspectionLimit = 16000;
 const env: NodeJS.ProcessEnv = { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_OPTIONAL_LOCKS: "0" };
-for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX"]) delete env[key];
+for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX", "GIT_ATTR_SOURCE"]) delete env[key];
 
 export async function git(cwd: string, args: string[], allowOne = false, signal?: AbortSignal,
 	extra: { env?: Record<string, string>; input?: Buffer; complete?: boolean } = {}) {
@@ -40,6 +42,11 @@ export async function commit(cwd: string, ref: string, signal?: AbortSignal) {
 export async function uncommitted(cwd: string, signal?: AbortSignal) {
 	const status = await git(cwd, ["status", "--porcelain", "-z", "--no-renames", "--untracked-files=no", "--ignore-submodules=untracked"], false, signal);
 	return status.split("\0").filter(Boolean).map(entry => entry.slice(3));
+}
+// Branches, tags and remote refs. Not HEAD, SHAs or expressions such as HEAD~1.
+export async function namedRef(cwd: string, target: string, signal?: AbortSignal) {
+	// Resolve a name shared by a tag, branch or file to the same ref as commit() instead of failing.
+	return (await git(cwd, ["-c", "core.warnAmbiguousRefs=false", "rev-parse", "--symbolic-full-name", target, "--"], false, signal)).startsWith("refs/");
 }
 export async function branch(cwd: string, signal?: AbortSignal) {
 	return (await git(cwd, ["symbolic-ref", "-q", "HEAD"], true, signal)).trim() || "detached";
@@ -250,6 +257,21 @@ export async function readBlob(cwd: string, sha: string, path: string, start: nu
 	const lines = blob.replace(/\n$/, "").split("\n");
 	return `${lines.length} lines. From line ${start}:\n` + lines.slice(start - 1, start + 199).map((line, i) => `${start + i}: ${line}`).join("\n");
 }
+// Attributes can hide text from a search, and Git has no option to ignore .git/info/attributes.
+// Search the same objects through an empty repository, so only file content decides what is binary.
+async function withoutAttributes(cwd: string, args: string[]) {
+	const { dir } = await worktree(cwd);
+	const format = (await git(cwd, ["rev-parse", "--show-object-format"])).trim();
+	const objects = (await git(cwd, ["rev-parse", "--git-path", "objects"])).replace(/\n$/, "");
+	// Reuse one beside the history. A stopped review kills its worker before it could clean up a temporary one.
+	const empty = join(dir, "search.git");
+	mkdirSync(join(empty, "refs"), { recursive: true, mode: 0o700 });
+	atomic(join(empty, "HEAD"), "ref: refs/heads/none\n");
+	atomic(join(empty, "config"), `[core]\n\trepositoryFormatVersion = 1\n\tbare = true\n[extensions]\n\tobjectFormat = ${format}\n`);
+	return git(empty, ["-c", "core.attributesFile=/dev/null", ...args], true, undefined,
+		{ env: { GIT_DIR: empty, GIT_OBJECT_DIRECTORY: resolve(cwd, objects), GIT_ATTR_NOSYSTEM: "1" } });
+}
+
 // Safe to show the reviewer: it only contains its own pattern.
 export class InvalidPattern extends Error {}
 
@@ -260,7 +282,7 @@ export async function grep(cwd: string, sha: string, query: { pattern: string; p
 		if (query.ignoreCase) args.push("-i");
 		args.push(query.literal ? "-F" : "-E", "-e", pattern, sha, "--");
 		if (path) args.push(path);
-		const output = await git(cwd, args, true).catch(error => {
+		const output = await withoutAttributes(cwd, args).catch(error => {
 			// Git reports regex errors against the option that supplied the pattern, after any trace output.
 			if (!query.literal && error.code === 128 && /^fatal: -e option, /m.test(error.stderr)) {
 				throw new InvalidPattern(`Invalid regex ${JSON.stringify(query.pattern)}. Use literal: true for plain text. In script strings, escape with two backslashes or String.raw.`);
