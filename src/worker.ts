@@ -18,29 +18,39 @@ function invalidLocation({ file, line }: { file?: string; line?: number }) {
 	return (line && !file) || file?.split("/").some(s => !s || s === ".." || s === ".");
 }
 
+type RejectedIssue = Record<string, unknown> | undefined;
+
 // A missing file can be fixed by supplying it or by omitting the line too.
-function repairsLocation(old: ToolCall["arguments"] | undefined, finding: Issue) {
+function repairsLocation(old: RejectedIssue, finding: Issue) {
 	return typeof old?.line === "number" && old.file === undefined &&
 		old.disposition === finding.disposition && old.severity === finding.severity && old.title === finding.title && old.evidence === finding.evidence &&
 		(old.line === finding.line || (!finding.file && !finding.line));
 }
 
-// A correction may rewrite evidence or location, but not turn the rejected finding
-// into another one. Invalid fields can't conflict. Without a shared title,
-// the evidence must agree.
-function corrects(old: ToolCall["arguments"] | undefined, finding: ToolCall["arguments"] | undefined) {
-	const agrees = (field: "disposition" | "severity" | "title" | "evidence") => old?.[field] === finding?.[field] ||
-		[old, finding].some(args => !Value.Check(issue.properties[field], args?.[field]));
-	return agrees("disposition") && agrees("severity") && agrees("title") &&
-		(agrees("evidence") || old?.title === finding?.title);
+const issueFields = ["disposition", "severity", "title", "evidence", "file", "line"] as const;
+type IssueField = typeof issueFields[number];
+
+function validField(args: RejectedIssue, field: IssueField) {
+	return Value.Check(issue.properties[field], args?.[field]) && (field !== "file" || !invalidLocation({ file: args?.file as string }));
+}
+
+// A correction may change or drop invalid fields and, under the same title, rewrite
+// evidence. Any other change to a valid field makes it a different finding.
+function corrects(old: RejectedIssue, finding: RejectedIssue) {
+	return issueFields.every(field => old?.[field] === finding?.[field] || !validField(old, field) || !validField(finding, field) ||
+		(field === "evidence" && old?.title === finding?.title));
+}
+
+// Keep valid fields through failed corrections, so they can't loosen what must be resubmitted.
+function mergeRejected(old: RejectedIssue, retry: RejectedIssue) {
+	const kept = issueFields.filter(field => validField(old, field) && !(field === "evidence" && validField(retry, field)));
+	return { ...retry, ...Object.fromEntries(kept.map(field => [field, old?.[field]])) };
 }
 
 // An explicit ID can also confirm a schema repair logged while this ID was pending.
 // Invalid fields may have changed, but not the valid identifying details.
-function confirmsEdit(old: ToolCall["arguments"] | undefined, finding: Issue) {
-	return old && (["disposition", "severity", "title", "evidence", "file", "line"] as const).every(field =>
-		old[field] === finding[field] || !Value.Check(issue.properties[field], old[field]) ||
-		(field === "file" && typeof old.file === "string" && invalidLocation({ file: old.file })));
+function confirmsEdit(old: RejectedIssue, finding: Issue) {
+	return old && issueFields.every(field => old[field] === finding[field] || !validField(old, field));
 }
 
 const reads: Tool[] = [
@@ -138,7 +148,7 @@ export default async function worker(pi: ExtensionAPI) {
 	if (!inspection) return;
 	const { inspect, remaining } = inspection;
 	const { inspections, tools } = reviewTools(bash, dispositions);
-	const pending = new Map<number, ToolCall["arguments"] | undefined>();
+	const pending = new Map<number, RejectedIssue>();
 	const logged = new Map<string, number>(); // Next retry ID at first log.
 	const resolved = new Map<number, string>();
 	let nextRetry = 1, corrections = 0, turns = 0, sequence = 0;
@@ -213,7 +223,7 @@ export default async function worker(pi: ExtensionAPI) {
 					}
 					const status = disposition ? `Logged ${disposition} finding` : "Logged";
 					return result(retryId === undefined || correction !== undefined ? status :
-						`${status}. retryId ${retryId} is still pending: this is a different finding. Resubmit the rejected one with its original disposition, severity and title, changing only invalid values.`);
+						`${status}. retryId ${retryId} is still pending: this is a different finding. Resubmit the rejected one unchanged except for its invalid values.`);
 				}
 				if (name === "finish_review") {
 					if (calls.length !== 1) throw new Error("Call finish_review alone.");
@@ -300,9 +310,9 @@ export default async function worker(pi: ExtensionAPI) {
 			const rejected = calls.find(call => call.id === message.toolCallId)?.arguments;
 			const raw = rejected?.retryId;
 			const id = typeof raw === "string" ? Number(raw) : raw;
-			// Keep the original through failed corrections, so they can't loosen what must be resubmitted.
-			const retryId = typeof id === "number" && pending.has(id) && corrects(pending.get(id), rejected) ? id : nextRetry++;
-			if (!pending.has(retryId)) pending.set(retryId, rejected);
+			const isRetry = typeof id === "number" && pending.has(id) && corrects(pending.get(id), rejected);
+			const retryId = isRetry ? id : nextRetry++;
+			pending.set(retryId, isRetry ? mergeRejected(pending.get(id), rejected) : rejected);
 			const error = message.content[0];
 			const detail = error?.type === "text" ? error.text.split("Received arguments:")[0].slice(0, 800) : "Invalid issue.";
 			const text = `Resubmit this finding with retryId: ${retryId}. Correct the error: ${detail}`;

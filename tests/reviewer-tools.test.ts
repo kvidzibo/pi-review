@@ -486,6 +486,25 @@ test("an unrelated finding cannot clear a rejected blocker, even when it is reje
 	assert.deepEqual(result.findings, [advisory, other, corrected].map((finding, i) => ({ ...finding, id: `R1-F${i + 1}` })));
 });
 
+test("a retry ID stays with its finding through partial repairs and shared titles", async t => {
+	const { answers, run, requests, diff, finish } = await fallbackReview(t);
+	const issue = { severity: "medium", title: "Missing guard", evidence: "Unprotected write" };
+	const blocker = { ...issue, disposition: "blocking", file: "code" };
+	const advisory = { ...issue, disposition: "advisory", evidence: "Redundant" };
+	const elsewhere = { ...blocker, evidence: "Unprotected delete", file: "delete.ts" };
+	const log = (args: object) => call("log_an_issue", args);
+	answers.push([...diff, log({ ...issue, file: "/abs/code" })], [log({ ...blocker, file: "/abs/code", retryId: 1 })],
+		[log({ ...advisory, retryId: 1 })], [log({ ...blocker, retryId: 1 })],
+		[log({ ...blocker, evidence: "Second write", line: 0 })], [log({ ...elsewhere, retryId: 2 })], finish,
+		[log({ ...blocker, evidence: "Second write", line: 1, retryId: 2 })], finish);
+	const result = (await run()).details;
+	assert.equal(result.status, "completed", result.summary);
+	assert.match(JSON.stringify(requests[3].messages.at(-1)), /retryId 1 is still pending/);
+	assert.match(JSON.stringify(requests[7].messages.at(-1)), /pending retryId before finishing: 2/);
+	assert.deepEqual(result.findings, [advisory, blocker, elsewhere, { ...blocker, evidence: "Second write", line: 1 }]
+		.map((finding, i) => ({ ...finding, id: `R1-F${i + 1}` })));
+});
+
 test("a missing-file correction without a retry ID counts once at the medium limit", async t => {
 	const { cwd, config, answers, run, requests, diff, finish } = await fallbackReview(t);
 	config({ mediumLimit: 1 });
