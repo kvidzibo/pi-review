@@ -9,7 +9,7 @@ const exec = promisify(execFile);
 const gitOptions = ["--no-pager", "--no-replace-objects", "-c", "core.fsmonitor=false"];
 export const inspectionLimit = 16000;
 const env: NodeJS.ProcessEnv = { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_OPTIONAL_LOCKS: "0" };
-for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX"]) delete env[key];
+for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX", "GIT_ATTR_SOURCE"]) delete env[key];
 
 export async function git(cwd: string, args: string[], allowOne = false, signal?: AbortSignal,
 	extra: { env?: Record<string, string>; input?: Buffer; complete?: boolean } = {}) {
