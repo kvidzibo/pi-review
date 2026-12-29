@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Say when a reviewer search skipped files that a partial clone hasn't downloaded. Previously it answered "No matches" or listed only matches from local files.
+
 - Keep a rejected finding pending until that finding is corrected. Previously logging a different finding with its `retryId` cleared it, so a blocker could vanish and the review could finish clean.
 
 - Release the review lock when Pi quits during a review. Previously later reviews in that worktree were refused until the lock was removed by hand.

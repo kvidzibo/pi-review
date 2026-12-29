@@ -464,6 +464,33 @@ test("grep finds committed text whatever the attributes say, but never binaries"
 	await check();
 });
 
+test("grep says when a partial clone lacks some of the files", async t => {
+	const { git, cwd } = await fixture(t);
+	mkdirSync(join(cwd, "app"));
+	mkdirSync(join(cwd, "lib"));
+	writeFileSync(join(cwd, "app", "main"), "present\n");
+	writeFileSync(join(cwd, "lib", "caller"), "removed\n");
+	git("add", "app", "lib");
+	git("commit", "-qm", "Add caller");
+	git("config", "uploadpack.allowFilter", "true");
+	const clone = join(cwd, "clone");
+	git("clone", "-q", "--filter=blob:none", "--sparse", `file://${cwd}`, clone);
+	git("-C", clone, "sparse-checkout", "set", "app");
+	const head = git("rev-parse", "HEAD");
+	assert.match(await grep(clone, head, { pattern: "removed" }), /^\[.*some files could not be searched.*\]\nNo matches$/);
+	assert.match(await grep(clone, head, { pattern: "present" }), /^\[.*some files could not be searched.*\]\napp\/main:1:present\n$/);
+	assert.equal(await grep(clone, head, { pattern: "present", path: "app" }), "app/main:1:present\n");
+	assert.equal(await grep(cwd, head, { pattern: "removed" }), "lib/caller:1:removed\n");
+
+	// Too many missing files stop Git before it reaches the last one, which is available.
+	const missing = Array.from({ length: 12000 }, (_, i) => `100644 blob ${"1".repeat(40)}\t${"a".repeat(200)}${i}`);
+	const input = [...missing, `100644 blob ${git("rev-parse", "HEAD:app/main")}\tz`].join("\n") + "\n";
+	const tree = execFileSync("git", ["mktree", "--missing"], { cwd, encoding: "utf8", input }).trim();
+	const large = git("commit-tree", tree, "-m", "Many missing files");
+	assert.match(await grep(cwd, large, { pattern: "present" }), /^\[.*stopped early.*narrower path.*\]\n/);
+	assert.equal(await grep(cwd, large, { pattern: "present", path: "z" }), "z:1:present\n");
+});
+
 test("find streams past 4 MiB of unrelated paths and bounds broad results", async t => {
 	const { cwd, git } = await fixture(t);
 	const tree = (entries: string[]) => execFileSync("git", ["mktree"], { cwd, encoding: "utf8", input: entries.join("\n") + "\n" }).trim();
