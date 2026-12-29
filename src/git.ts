@@ -1,9 +1,9 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync } from "node:fs";
 import { join, posix, resolve } from "node:path";
 import { promisify } from "node:util";
+import { atomic } from "./history.ts";
 
 const exec = promisify(execFile);
 const gitOptions = ["--no-pager", "--no-replace-objects", "-c", "core.fsmonitor=false"];
@@ -259,16 +259,17 @@ export async function readBlob(cwd: string, sha: string, path: string, start: nu
 }
 // Attributes can hide text from a search, and Git has no option to ignore .git/info/attributes.
 // Search the same objects through an empty repository, so only file content decides what is binary.
-async function withoutAttributes<T>(cwd: string, search: (dir: string, env: Record<string, string>) => Promise<T>) {
+async function withoutAttributes(cwd: string, args: string[]) {
+	const { dir } = await worktree(cwd);
 	const format = (await git(cwd, ["rev-parse", "--show-object-format"])).trim();
 	const objects = (await git(cwd, ["rev-parse", "--git-path", "objects"])).replace(/\n$/, "");
-	const dir = mkdtempSync(resolve(tmpdir(), "pi-review-grep-"));
-	try {
-		mkdirSync(join(dir, "refs"));
-		writeFileSync(join(dir, "HEAD"), "ref: refs/heads/none\n");
-		writeFileSync(join(dir, "config"), `[core]\n\trepositoryFormatVersion = 1\n\tbare = true\n[extensions]\n\tobjectFormat = ${format}\n`);
-		return await search(dir, { GIT_DIR: dir, GIT_OBJECT_DIRECTORY: resolve(cwd, objects), GIT_ATTR_NOSYSTEM: "1" });
-	} finally { rmSync(dir, { recursive: true, force: true }); }
+	// Reuse one beside the history. A stopped review kills its worker before it could clean up a temporary one.
+	const empty = join(dir, "search.git");
+	mkdirSync(join(empty, "refs"), { recursive: true, mode: 0o700 });
+	atomic(join(empty, "HEAD"), "ref: refs/heads/none\n");
+	atomic(join(empty, "config"), `[core]\n\trepositoryFormatVersion = 1\n\tbare = true\n[extensions]\n\tobjectFormat = ${format}\n`);
+	return git(empty, ["-c", "core.attributesFile=/dev/null", ...args], true, undefined,
+		{ env: { GIT_DIR: empty, GIT_OBJECT_DIRECTORY: resolve(cwd, objects), GIT_ATTR_NOSYSTEM: "1" } });
 }
 
 // Safe to show the reviewer: it only contains its own pattern.
@@ -277,11 +278,11 @@ export class InvalidPattern extends Error {}
 export async function grep(cwd: string, sha: string, query: { pattern: string; path?: string; literal?: boolean; ignoreCase?: boolean }) {
 	const path = scope(query.path);
 	const search = async (pattern: string) => {
-		const args = ["-c", "core.attributesFile=/dev/null", "--literal-pathspecs", "grep", "--no-color", "--no-column", "--no-textconv", "--no-recurse-submodules", "-n", "-I"];
+		const args = ["--literal-pathspecs", "grep", "--no-color", "--no-column", "--no-textconv", "--no-recurse-submodules", "-n", "-I"];
 		if (query.ignoreCase) args.push("-i");
 		args.push(query.literal ? "-F" : "-E", "-e", pattern, sha, "--");
 		if (path) args.push(path);
-		const output = await withoutAttributes(cwd, (dir, env) => git(dir, args, true, undefined, { env })).catch(error => {
+		const output = await withoutAttributes(cwd, args).catch(error => {
 			// Git reports regex errors against the option that supplied the pattern, after any trace output.
 			if (!query.literal && error.code === 128 && /^fatal: -e option, /m.test(error.stderr)) {
 				throw new InvalidPattern(`Invalid regex ${JSON.stringify(query.pattern)}. Use literal: true for plain text. In script strings, escape with two backslashes or String.raw.`);

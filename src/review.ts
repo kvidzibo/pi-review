@@ -60,9 +60,9 @@ export async function review({ cwd, dir, sessionCwd = cwd }: Worktree, input: In
 		const last = runs.findLast(same);
 		let target = files ? `HEAD · ${files.names[0]}${files.names.length > 1 ? ` +${files.names.length - 1}` : ""}`
 			: input.base ?? last?.target ?? await defaultTarget(cwd, signal);
-		let tip = files ? pinned : await commit(cwd, target, signal);
-		// HEAD~1 moves with every fix. Only follow refs, or the next default review would skip the original changes.
-		if (!files && !input.base && last && tip !== last.tip && !await namedRef(cwd, target, signal)) target = tip = last.tip;
+		const tip = files ? pinned : await commit(cwd, target, signal);
+		// HEAD~1 moves with every fix. Save its commit, or the next default review would skip the original changes.
+		if (input.base && !await namedRef(cwd, target, signal)) target = tip;
 		const mergeBase = files?.base ?? (await git(cwd, ["merge-base", tip, head], false, signal)).trim();
 		const continuing = last && last.tip === tip
 			// The files in a folder, and so their base, can change between rounds.
