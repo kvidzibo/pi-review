@@ -1,5 +1,5 @@
 import { isBlocking } from "./findings.ts";
-import { ancestor, branch, commit, defaultTarget, git, uncommitted } from "./git.ts";
+import { ancestor, branch, commit, defaultTarget, git, namedRef, uncommitted } from "./git.ts";
 import { locked, save, writeReport } from "./history.ts";
 import { snapshotFiles } from "./snapshot.ts";
 import type { Input, Issue, Result, Run, Settings } from "./schema.ts";
@@ -58,9 +58,11 @@ export async function review({ cwd, dir, sessionCwd = cwd }: Worktree, input: In
 		// Inputs survive branch switches, but only consecutive code reviews can share a cycle.
 		const same = (r: Run) => r.branch === name && (name !== "detached" || r.head === head);
 		const last = runs.findLast(same);
-		const target = files ? `HEAD · ${files.names[0]}${files.names.length > 1 ? ` +${files.names.length - 1}` : ""}`
+		let target = files ? `HEAD · ${files.names[0]}${files.names.length > 1 ? ` +${files.names.length - 1}` : ""}`
 			: input.base ?? last?.target ?? await defaultTarget(cwd, signal);
-		const tip = files ? pinned : await commit(cwd, target, signal);
+		let tip = files ? pinned : await commit(cwd, target, signal);
+		// HEAD~1 moves with every fix. Only follow refs, or the next default review would skip the original changes.
+		if (!files && !input.base && last && tip !== last.tip && !await namedRef(cwd, target, signal)) target = tip = last.tip;
 		const mergeBase = files?.base ?? (await git(cwd, ["merge-base", tip, head], false, signal)).trim();
 		const continuing = last && last.tip === tip
 			// The files in a folder, and so their base, can change between rounds.

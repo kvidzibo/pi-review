@@ -438,6 +438,32 @@ test("discovery and grep inspect only the requested committed tree", async t => 
 	await assert.rejects(listTree(cwd, head, "code"));
 });
 
+test("grep finds committed text whatever the attributes say, but never binaries", async t => {
+	const { git, cwd } = await fixture(t);
+	writeFileSync(join(cwd, "binary"), "feature\0");
+	writeFileSync(join(cwd, ".gitattributes"), "code -diff\n");
+	git("add", ".");
+	git("commit", "-qm", "attributes");
+	const head = git("rev-parse", "HEAD");
+	const linked = join(cwd, "linked");
+	git("worktree", "add", "-q", "--detach", linked);
+	const check = async () => {
+		for (const tree of [cwd, linked]) assert.equal(await grep(tree, head, { pattern: "feature" }), "code:1:feature text\n");
+	};
+	await check();
+	writeFileSync(join(cwd, ".gitattributes"), "code binary\nbinary diff\n");
+	await check();
+	git("checkout", "-q", ".gitattributes");
+	mkdirSync(join(cwd, ".git", "info"), { recursive: true });
+	writeFileSync(join(cwd, ".git", "info", "attributes"), "code -diff\nbinary diff\n");
+	await check();
+	const global = join(cwd, "global");
+	writeFileSync(global, "code -diff\nbinary diff\n");
+	git("config", "core.attributesFile", global);
+	rmSync(join(cwd, ".git", "info", "attributes"));
+	await check();
+});
+
 test("find streams past 4 MiB of unrelated paths and bounds broad results", async t => {
 	const { cwd, git } = await fixture(t);
 	const tree = (entries: string[]) => execFileSync("git", ["mktree"], { cwd, encoding: "utf8", input: entries.join("\n") + "\n" }).trim();
@@ -506,6 +532,26 @@ test("returning to a branch restores its inputs but starts a fresh full review",
 	assert.deepEqual(history(tree.dir).slice(-4).map(r => [r.target, r.requirements]), [
 		["main", "Check both files"], ["main", "Updated"], ["main", "Only extra"], ["main", "Updated"],
 	]);
+});
+
+test("a base relative to HEAD stays put after a fix, while a branch base still moves", async t => {
+	const { git, run, change, base, head } = await fixture(t);
+	const flagged: Reviewer = async ({ log }) => { log(issue); return done; };
+	await run(flagged, { base: "HEAD~1" });
+	for (const round of [2, 3]) {
+		const fixed = change(`fix ${round}`);
+		const r = await run(async ({ previous, run }) => {
+			assert.equal(previous[0].title, issue.title);
+			assert.equal(run.target, base);
+			return done;
+		});
+		assert.deepEqual([r.round, r.base, r.head, r.outcome], [round, base, fixed, "clean"], r.summary);
+	}
+
+	await run(async () => done, { base: "main" });
+	git("branch", "-f", "main", head);
+	const moved = await run(async () => done);
+	assert.deepEqual([moved.round, moved.base], [1, head]);
 });
 
 test("detached reviews retain inputs only for the same commit", async t => {
