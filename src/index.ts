@@ -67,15 +67,18 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 	});
 	pi.on("session_shutdown", async event => {
 		lifetime.abort();
-		// Record interrupted attempts while Pi still points at the outgoing session.
-		for (const attempt of active.values()) attempt.checkpoint();
-		// On quit Pi can leave the last footer in the terminal transcript.
-		// Deleting its Kitty placements would blank the printed verdict.
-		if (event.reason !== "quit") status.clear();
-		pending.clear();
-		latest = [];
-		// Pi exits once this handler settles. Let cancelled reviews save their history and release the lock first.
-		await Promise.allSettled(running);
+		try {
+			// Record interrupted attempts while Pi still points at the outgoing session.
+			for (const attempt of active.values()) attempt.checkpoint();
+			// On quit Pi can leave the last footer in the terminal transcript.
+			// Deleting its Kitty placements would blank the printed verdict.
+			if (event.reason !== "quit") status.clear();
+			pending.clear();
+			latest = [];
+		} finally {
+			// Pi exits once this handler settles. Let cancelled reviews save their history and release the lock first.
+			await Promise.allSettled(running);
+		}
 	});
 	// agent_end can precede retries and queued follow-ups. Only notify once Pi is idle.
 	pi.on("agent_settled", (_event, ctx) => {

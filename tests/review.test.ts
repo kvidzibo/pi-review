@@ -535,7 +535,7 @@ test("returning to a branch restores its inputs but starts a fresh full review",
 });
 
 test("a base relative to HEAD stays put after a fix, while a branch base still moves", async t => {
-	const { git, run, change, base, head } = await fixture(t);
+	const { git, cwd, run, change, base, head } = await fixture(t);
 	const flagged: Reviewer = async ({ log }) => { log(issue); return done; };
 	await run(flagged, { base: "HEAD~1" });
 	for (const round of [2, 3]) {
@@ -552,6 +552,14 @@ test("a base relative to HEAD stays put after a fix, while a branch base still m
 	git("branch", "-f", "main", head);
 	const moved = await run(async () => done);
 	assert.deepEqual([moved.round, moved.base], [1, head]);
+
+	// A tag takes precedence over a branch of the same name, and a file can share it too.
+	writeFileSync(join(cwd, "main"), "file");
+	git("add", "main");
+	git("commit", "-qm", "Add file");
+	git("tag", "main", base);
+	const tagged = await run(async ({ run }) => { assert.equal(run.target, "main"); return done; });
+	assert.deepEqual([tagged.outcome, tagged.base], ["clean", base], tagged.summary);
 });
 
 test("detached reviews retain inputs only for the same commit", async t => {

@@ -45,7 +45,8 @@ export async function uncommitted(cwd: string, signal?: AbortSignal) {
 }
 // Branches, tags and remote refs. Not HEAD, SHAs or expressions such as HEAD~1.
 export async function namedRef(cwd: string, target: string, signal?: AbortSignal) {
-	return (await git(cwd, ["rev-parse", "--symbolic-full-name", target], false, signal)).startsWith("refs/");
+	// Resolve a name shared by a tag, branch or file to the same ref as commit() instead of failing.
+	return (await git(cwd, ["-c", "core.warnAmbiguousRefs=false", "rev-parse", "--symbolic-full-name", target, "--"], false, signal)).startsWith("refs/");
 }
 export async function branch(cwd: string, signal?: AbortSignal) {
 	return (await git(cwd, ["symbolic-ref", "-q", "HEAD"], true, signal)).trim() || "detached";
