@@ -288,13 +288,18 @@ export async function grep(cwd: string, sha: string, query: { pattern: string; p
 		args.push(query.literal ? "-F" : "-E", "-e", pattern, sha, "--");
 		if (path) args.push(path);
 		// Partial clones can lack files outside the checkout. Git skips them and exits as if it had searched everything.
-		let unread = false;
-		const onStderr = (text: string) => { unread = /^error: '.*': unable to read /m.test(text); };
+		let notice = "";
+		const onStderr = (text: string, stopped = false) => {
+			if (!/^error: '.*': unable to read /m.test(text)) return;
+			notice = stopped
+				? "[Incomplete search: stopped early because the content of too many files is not available locally. Even available files may have unlisted matches. Search a narrower path.]\n"
+				: "[Incomplete search: some files could not be searched because their content is not available locally. They may contain matches.]\n";
+		};
 		const output = await withoutAttributes(cwd, args, onStderr).catch(error => {
 			// Thousands of missing files overflow stderr and stop the search. Keep the complete lines found so far.
 			if (error.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER" && error.message.startsWith("stderr")) {
-				onStderr(error.stderr);
-				if (unread) return error.stdout.slice(0, error.stdout.lastIndexOf("\n") + 1) as string;
+				onStderr(error.stderr, true);
+				if (notice) return error.stdout.slice(0, error.stdout.lastIndexOf("\n") + 1) as string;
 			}
 			// Git reports regex errors against the option that supplied the pattern, after any trace output.
 			if (!query.literal && error.code === 128 && /^fatal: -e option, /m.test(error.stderr)) {
@@ -303,8 +308,7 @@ export async function grep(cwd: string, sha: string, query: { pattern: string; p
 			throw error;
 		});
 		// The notice comes first because long results lose their end.
-		return (unread ? "[Incomplete search: some files could not be searched because their content is not available locally. They may contain matches. A narrower path may help.]\n" : "")
-			+ (output.replace(new RegExp(`^${sha}:`, "gm"), "") || "No matches");
+		return notice + (output.replace(new RegExp(`^${sha}:`, "gm"), "") || "No matches");
 	};
 	// Script strings turn \b into a backspace, and \( into an unescaped parenthesis.
 	const pattern = query.literal ? query.pattern : query.pattern.replaceAll("\b", "\\b");

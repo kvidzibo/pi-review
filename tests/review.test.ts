@@ -481,6 +481,14 @@ test("grep says when a partial clone lacks some of the files", async t => {
 	assert.match(await grep(clone, head, { pattern: "present" }), /^\[.*some files could not be searched.*\]\napp\/main:1:present\n$/);
 	assert.equal(await grep(clone, head, { pattern: "present", path: "app" }), "app/main:1:present\n");
 	assert.equal(await grep(cwd, head, { pattern: "removed" }), "lib/caller:1:removed\n");
+
+	// Too many missing files stop Git before it reaches the last one, which is available.
+	const missing = Array.from({ length: 12000 }, (_, i) => `100644 blob ${"1".repeat(40)}\t${"a".repeat(200)}${i}`);
+	const input = [...missing, `100644 blob ${git("rev-parse", "HEAD:app/main")}\tz`].join("\n") + "\n";
+	const tree = execFileSync("git", ["mktree", "--missing"], { cwd, encoding: "utf8", input }).trim();
+	const large = git("commit-tree", tree, "-m", "Many missing files");
+	assert.match(await grep(cwd, large, { pattern: "present" }), /^\[.*stopped early.*narrower path.*\]\n/);
+	assert.equal(await grep(cwd, large, { pattern: "present", path: "z" }), "z:1:present\n");
 });
 
 test("find streams past 4 MiB of unrelated paths and bounds broad results", async t => {
