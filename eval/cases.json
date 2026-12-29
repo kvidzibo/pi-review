@@ -613,6 +613,16 @@
         "verdict": "arguable",
         "match": "tool grammar",
         "why": "True that constrainedSampling is not logged. Needs an extension that changes only a tool's grammar."
+      },
+      {
+        "id": "owner-file-leak",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "failed (lock-owner|owner-file) writes",
+        "why": "locked() writes its owner file before the try that removes it, so a write that fails on a full disk leaves the file behind."
       }
     ]
   },
@@ -1179,7 +1189,7 @@
           "medium",
           "high"
         ],
-        "match": "exit (codes?|status) (143|0)",
+        "match": "exit (codes?|status) (143|0)|exit 0 or 143|exit with code 0",
         "why": "killAll skips stopShells for exit codes 143 and 0, although a tool can exit with either before Pi handles TERM."
       },
       {
@@ -1190,7 +1200,7 @@
           "medium",
           "high"
         ],
-        "match": "grace period|parent death (can terminate|loses)|early worker exit",
+        "match": "grace period|parent death (can terminate|loses)|early worker exit|after parent death, a (blocked )?(tool|worker)|shells survive parent death",
         "why": "The exit handler in guard.ts sends SIGKILL to the group once the parent is gone, which also ends the lifeline before its timer can call stopShells. The next commit fixes it."
       },
       {
@@ -1547,7 +1557,7 @@
           "medium",
           "high"
         ],
-        "match": "concurrent (live|offline|resume|invocation|score)|second invocation",
+        "match": "concurrent (live|offline|resume|invocation|score)|second invocation|cross-process (lock|exclusion)|no lock on --out",
         "why": "active only knows the current process, so another run moves unfinished sandboxes and scans files still being written. Later commits lock the output directory."
       },
       {
@@ -1557,7 +1567,7 @@
           "low",
           "medium"
         ],
-        "match": "known grader.*(pricing|disclaimer|provider|(separate|adjacent|next|following) .*paragraph)",
+        "match": "known grader.*(pricing|disclaimer|provider|(separate|adjacent|next|following) .*paragraph)|paragraph after (the )?cost",
         "why": "Everything up to a later sentence counts as the cost paragraph, including the pricing note after it."
       },
       {
@@ -1567,7 +1577,7 @@
           "low",
           "medium"
         ],
-        "match": "complementary|aggregate (child )?(cost|price)",
+        "match": "complementary|aggregate (child )?(cost|price)|larger child total",
         "why": "prices() takes the larger total, so charges missing from different tasks are lost."
       },
       {
@@ -1577,7 +1587,7 @@
           "low",
           "medium"
         ],
-        "match": "mounted solution|source (exposure )?check|solution reads",
+        "match": "mounted solution|source (exposure )?check|solution reads|source-access check",
         "why": "peeked() needs a slash before extension, so a relative command after cd is missed."
       },
       {
@@ -1587,7 +1597,7 @@
           "low",
           "medium"
         ],
-        "match": "inflates? (launch counts|the number of accepted launches)",
+        "match": "inflates? (launch counts|the number of accepted launches)|quoted acceptance text is counted",
         "why": "accepted() counts receipts quoted anywhere in a CLI result, and launches takes the larger number."
       },
       {
@@ -1607,7 +1617,7 @@
           "low",
           "medium"
         ],
-        "match": "argument (stack|limit)|entry counts|overflow the argument",
+        "match": "argument (stack|limit)|entry counts|overflow the argument|(very )?many entries",
         "why": "Math.min(...times) overflows the argument stack on a long transcript under the size limit."
       },
       {
@@ -1617,7 +1627,7 @@
           "low",
           "medium"
         ],
-        "match": "^deep ",
+        "match": "^deep |overlong",
         "why": "snapshot() throws ENAMETOOLONG, which correct() rethrows."
       },
       {
@@ -1627,7 +1637,7 @@
           "low",
           "medium"
         ],
-        "match": "broken (transcript|links)|unreadable (transcript|files)|damaged (transcript paths|session links)",
+        "match": "broken (transcript|links)|unreadable (transcript|files)|damaged (transcript paths|session links)|one damaged (session|transcript)",
         "why": "realpathSync throws on a dangling link before the file is rejected."
       },
       {
@@ -2020,6 +2030,76 @@
         "verdict": "arguable",
         "match": "nested settings",
         "why": "The requirements describe finding runtime files as best effort."
+      },
+      {
+        "id": "dotfiles-resources",
+        "verdict": "real",
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "linked resources copied twice|individually linked skills",
+        "why": "A linked skill in a repository that also provides an extension is copied twice. The check expects the first copy, Pi finds the second, and packaging fails. Reproduced."
+      },
+      {
+        "id": "wide-source",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "loose extension's parent folder",
+        "why": "A loose extension's root counts as fully copied, so mentions of that folder, and of paths in it that don't exist yet, point at the nearly empty copy. Reproduced."
+      },
+      {
+        "id": "moved-trust",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "project trust",
+        "why": "trust.json is rewritten like other settings, so the trust of a live project moves to its packaged copy. Reproduced."
+      },
+      {
+        "id": "nested-source",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "npm extensions.*loose extension",
+        "why": "configNames searches the first source containing an extension. A loose extension registers the whole agent folder, and node_modules in it is skipped. Reproduced."
+      },
+      {
+        "id": "claude-md",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "CLAUDE\\.md",
+        "why": "Pi also loads CLAUDE.md from the agent directory. It is neither copied nor listed as left out. Reproduced."
+      },
+      {
+        "id": "no-commits",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "without commits",
+        "why": "git rev-parse HEAD fails in a repository without commits, which aborts packaging. Reproduced."
+      },
+      {
+        "id": "extensions-checkout",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "extensions folder is itself a git checkout",
+        "why": "Everything in the extensions folder without an entry point is copied as is, including ignored files and .git."
       }
     ]
   },
@@ -2243,7 +2323,7 @@
           "low",
           "medium"
         ],
-        "match": "hide npm extension settings|suppress settings detection|scans unrelated agent data",
+        "match": "hide npm extension settings|suppress settings detection|scans unrelated agent data|loose extension (can )?(stops?|hides) |settings (of|named by) npm extensions",
         "why": "The first source containing a path is used, so a loose root at the agent folder hides the package inside it."
       },
       {
@@ -2265,7 +2345,7 @@
       {
         "id": "include-existing",
         "verdict": "arguable",
-        "match": "included folders|directory includes",
+        "match": "included folders|directory includes|--include silently",
         "why": "Needs --include to name a folder that an import already created."
       },
       {
@@ -2287,7 +2367,7 @@
           "medium",
           "high"
         ],
-        "match": "(directory-style|standalone index).*imports|shared parent folder",
+        "match": "(directory-style|standalone index).*imports|shared parent folder|(directory|folder) extensions (still |silently )?lose",
         "why": "codeRoot treats an extension folder's index.ts as a package, so importedFiles never follows its imports. The next commit fixes it."
       },
       {
@@ -2298,7 +2378,7 @@
           "medium",
           "high"
         ],
-        "match": "partial(ly)? populated.*node_modules|partly populated agent|hoisted dependency can suppress|loose dependency fallback",
+        "match": "partial(ly)? populated.*node_modules|partly populated agent|hoisted dependency can suppress|loose dependency fallback|agent-level node_modules|part(ial)?ly copied folders",
         "why": "The copy for loose extensions is skipped once the output node_modules exists, even if it holds only another package's dependencies."
       },
       {
@@ -2318,7 +2398,7 @@
           "medium",
           "high"
         ],
-        "match": "tracked git (entry|loader)|with a tracked entry",
+        "match": "tracked git (entry|loader)|with a tracked entry|tracked entry points",
         "why": "Ignored files are followed only when the entry itself is ignored."
       },
       {
@@ -2364,6 +2444,172 @@
         "verdict": "arguable",
         "match": "unselected bundled",
         "why": "The bundled presets come with the copied extension."
+      },
+      {
+        "id": "wide-source",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "whole home directory a rewrite|every home path|makes its whole parent folder|widened loose root",
+        "why": "A loose extension's root counts as fully copied, so mentions of that folder, and of paths in it that don't exist yet, point at the nearly empty copy. Reproduced."
+      },
+      {
+        "id": "extension-folders",
+        "verdict": "real",
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "configured extension folder|extension directories in settings|settings entry naming a folder|extension folders holding",
+        "why": "Entries are copied one by one before the folder in settings is looked up, so the packaged setting can point at a copy without some extensions, or at a second copy that the allowlist doesn't name. Reproduced."
+      },
+      {
+        "id": "login-literal",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "login file by relative path|relative path literals",
+        "why": "importedFiles copies any file named by a quoted relative path. If that is auth.json, creating its link later fails with EEXIST. Reproduced."
+      },
+      {
+        "id": "resource-packages",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "EISDIR",
+        "why": "addCode reads a package folder without a package.json as a file, which aborts packaging. Reproduced."
+      },
+      {
+        "id": "relative-overrides",
+        "verdict": "real",
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "disable overrides|disabled in (pi settings|external folders)",
+        "why": "Entries starting with !, + or - are returned unchanged while the folder they refer to moves, so a disabled resource is enabled in the package. Reproduced."
+      },
+      {
+        "id": "nested-manifest",
+        "verdict": "real",
+        "severity": [
+          "medium",
+          "high"
+        ],
+        "match": "nested package\\.json",
+        "why": "codeRoot keeps the nearest package.json, so for an entry in dist/ with its own package.json only dist/ is copied. Reproduced."
+      },
+      {
+        "id": "home-variable",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "\\$HOME paths",
+        "why": "rewrite() and livePaths() only know absolute paths and ~, so $HOME paths stay live without a warning. Reproduced."
+      },
+      {
+        "id": "sentence-paths",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "path ending a sentence|followed by a full stop",
+        "why": "The full stop counts as part of the path, so the check for uncopied files misses and the text points at a missing copy. Reproduced."
+      },
+      {
+        "id": "claude-md",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "CLAUDE\\.md",
+        "why": "Pi also loads CLAUDE.md from the agent directory. It is neither copied nor listed as left out. Reproduced."
+      },
+      {
+        "id": "read-only",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "read-only",
+        "why": "copy() keeps the file mode, so rewriting a read-only copy fails with EACCES. Reproduced."
+      },
+      {
+        "id": "no-commits",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "without (commits|a first commit)",
+        "why": "git rev-parse HEAD fails in a repository without commits, which aborts packaging. Reproduced."
+      },
+      {
+        "id": "line-start",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "start of a line|starts a line",
+        "why": "In JSON the character before such a path is the n of \\n, which the lookbehind rejects, so it isn't rewritten. Reproduced."
+      },
+      {
+        "id": "system-prefix",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "system path filter",
+        "why": "The system pattern has no path boundary, so /run also matches /runpod."
+      },
+      {
+        "id": "overlapping-folders",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "overlapping resource folders",
+        "why": "A skill folder listed in settings is copied again with the default skills folder, and its links then fail with EEXIST. Reproduced."
+      },
+      {
+        "id": "helper-provenance",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "missing from the manifest|without provenance",
+        "why": "Folders without an entry point are copied without a source record or hash. Reproduced."
+      },
+      {
+        "id": "nested-checkouts",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "nested checkouts",
+        "why": "Git lists a nested repository as one path, and copy() then takes everything in it, including ignored files. Reproduced."
+      },
+      {
+        "id": "data-folders",
+        "verdict": "arguable",
+        "match": "(settings|data) folders|folders that extensions read",
+        "why": "Only files are looked for by design; the missing notice is debatable."
       }
     ]
   },
@@ -2486,7 +2732,7 @@
       {
         "id": "test-gap",
         "verdict": "arguable",
-        "match": "no regression coverage|tests do not exercise",
+        "match": "no regression coverage|tests do not exercise|no test covers",
         "why": "True coverage gap, but not itself a defect."
       },
       {
