@@ -9,7 +9,7 @@ import { reviewCard } from "../src/card.ts";
 import { history } from "../src/history.ts";
 import { cardResult } from "../src/schema.ts";
 import { parseSettings, registerReviews } from "../src/index.ts";
-import { theme, cardOptions, call, onLaunch, verifyPreset, fallbackReview, checkReviewPrompt, editWorkerPrimary, opus, sonnet, usage } from "./extension-helpers.ts";
+import { theme, cardOptions, call, onLaunch, verifyPreset, fallbackReview, manualReview, checkReviewPrompt, editWorkerPrimary, opus, sonnet, usage } from "./extension-helpers.ts";
 
 test("review isolates defaults, suppresses compaction and exits despite an explicit preset's live handle", { timeout: 25_000 }, async t => {
 	const { cwd, config, answers, requests, run, events, ctx, diff, finish } = await fallbackReview(t);
@@ -267,7 +267,7 @@ test("review responses select the next reviewer, not a mid-review switch or a fa
 	assert.deepEqual(requested(), [sonnet, sonnet, sonnet, sonnet]);
 	assert.equal(ctx.model.provider, "one");
 	answers.push(diff, finish);
-	await command.handler("", ctx);
+	await manualReview(command, ctx);
 	assert.match(notices.at(-1)!, /claude-opus-5-6/);
 	assert.deepEqual(requested().slice(-2), [opus, opus]);
 	const path = join(cwd, "models.json");

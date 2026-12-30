@@ -18,12 +18,12 @@ Commit the change on a feature branch. Run `/review main` in that worktree, or a
 
 > Review this branch against main. The change should retain logged issues when a job is cancelled. Address blocking findings and re-review when required.
 
-- `/review [base]` starts a foreground review. The optional base is a local Git revision, not a PR URL. No fetch occurs.
+- `/review [base]` starts a review. In Pi's terminal it runs in the background, so you can keep typing. The optional base is a local Git revision, not a PR URL. No fetch occurs.
 - `/review file PATH` checks a [report, plan, other text file or folder](docs/file-reviews.md) instead of code changes.
 - `/review recap` opens all rounds from the most recent settled review task in this terminal session, including reviews of other worktrees. Use ←/→ to switch rounds, ↑/↓ or Page Up/Down to scroll, and Esc to close.
 - `/review history` lists attempts, saved Pi sessions and findings for this worktree, newest first.
 - `/pi-review` (also `/review settings`) opens the menu. Choose **Review summary** to read the latest saved attempt in this worktree without starting a review. Scroll with the arrow keys or Page Up/Down and press Escape to return. Settings apply across projects via `review.json` in Pi's agent directory.
-- `/review stop` cancels the current review in this Pi session, even during Git discovery. Cancelling the agent call or its Pi turn also stops that review.
+- `/review stop` cancels the current review in this Pi session, even during Git discovery. If several are running, it cancels the one started with `/review`. Cancelling the agent call or its Pi turn also stops that review.
 
 The reviewer starts with the worktree path and pinned review range. No patch is sent up front. Pinned reads exclude staged, unstaged and untracked changes, except the files you name in `/review file`. A `clean` review means no blocking findings or coverage limits, not that tests passed. It can still include advisory findings. Run tests separately.
 

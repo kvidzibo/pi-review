@@ -191,6 +191,20 @@ export async function fallbackReview(t: TestContext, backupReasoning = false) {
 		model, headers, requested, chatUsage };
 }
 
+// In the terminal, /review returns at once and reports its result in a notice.
+export async function manualReview(command: any, ctx: any, args = "") {
+	await new Promise<void>((resolve, reject) => {
+		let returned = false;
+		const ui = { ...ctx.ui, notify(...notice: unknown[]) {
+			ctx.ui.notify(...notice);
+			if (returned) resolve();
+			else reject(new Error("/review must return before its result, or Pi holds typed input such as /review stop"));
+		} };
+		command.handler(args, { ...ctx, ui }).then(() => { returned = true; }, reject);
+	});
+	await new Promise(resolve => setImmediate(resolve)); // Let the command clear its running state.
+}
+
 export function checkReviewPrompt(request: RequestBody, useDefaults: boolean) {
 	const prompt = JSON.stringify(request.messages.filter(m => m.role === "system"));
 	for (const rule of ["No tests, edits", "call git diff", "log_an_issue", "finish_review", "skippedDiffReason", "Use critical",
