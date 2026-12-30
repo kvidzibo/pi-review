@@ -290,7 +290,7 @@
       {
         "id": "pid-reuse",
         "verdict": "arguable",
-        "match": "^(?!.*(or a crash during recovery|pid-only (lock )?liveness (check )?can (block|leave)|orphaned lock whose pid is reused|pid or leftover claim|after creating .{0,40}\\.claim)).*(lock liveness checks confuse|holder's PID does not reliably|pid.{0,10}(reuse|recycl)|(reused?|recycled?) pid|reused process id)",
+        "match": "^(?!(PID-only lock liveness can block logging permanently or steal a live lock|PID-only liveness check can leave the history lock stuck or let a live lock be stolen|An orphaned lock whose PID is reused (delays every request and stops logging permanently|disables logging and delays every request by 2 seconds))$)(?!.*(pid reuse or a crash during recovery|pid or leftover claim|after creating .{0,40}\\.claim)).*(lock liveness checks confuse|holder's PID does not reliably|pid.{0,10}(reuse|recycl)|(reused?|recycled?) pid|reused process id)",
         "why": "running() checks only that the PID exists. True, but it needs a reused PID, such as a restarted container."
       },
       {
@@ -301,8 +301,8 @@
           "low",
           "medium"
         ],
-        "match": "or a crash during recovery|pid-only (lock )?liveness (check )?can (block|leave)|orphaned lock whose pid is reused|\\bclaim|(crash|kill|interrupt)\\w*.{0,40}(recover|lock)",
-        "why": "Ran it: with a dead lock and a leftover claim, every write times out with EEXIST. Findings that also cover PID reuse count here."
+        "match": "pid reuse or a crash during recovery|^(PID-only lock liveness can block logging permanently or steal a live lock|PID-only liveness check can leave the history lock stuck or let a live lock be stolen|An orphaned lock whose PID is reused (delays every request and stops logging permanently|disables logging and delays every request by 2 seconds))$|\\bclaim|(crash|kill|interrupt)\\w*.{0,40}(recover|lock)",
+        "why": "Ran it: with a dead lock and a leftover claim, every write times out with EEXIST. The full titles name only PID reuse, but their evidence was checked and also describes the leftover claim."
       },
       {
         "id": "section-names",
