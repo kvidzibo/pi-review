@@ -8,6 +8,18 @@
     "usd": 0.28,
     "labels": [
       {
+        "id": "stale-warning",
+        "verdict": "arguable",
+        "match": "log failure after (session )?shutdown",
+        "why": "True by reading: the catch uses ctx after the write. Needs a failed write during shutdown."
+      },
+      {
+        "id": "project-skills",
+        "verdict": "arguable",
+        "match": "project skills are not filtered",
+        "why": "True that the skills section is kept. The README does not list it among what is left out."
+      },
+      {
         "id": "mode-key",
         "verdict": "false",
         "match": "mode changes are (skipped by|omitted from)|include mode in the session",
@@ -230,6 +242,34 @@
     ],
     "labels": [
       {
+        "id": "stale-warning",
+        "verdict": "arguable",
+        "match": "log failure after (session )?shutdown",
+        "why": "True by reading: the catch uses ctx after the write. Needs a failed write during shutdown."
+      },
+      {
+        "id": "pid-namespace",
+        "verdict": "arguable",
+        "match": "across pid namespaces",
+        "why": "True that a PID means nothing in another container. Needs containers sharing the agent directory."
+      },
+      {
+        "id": "forced-empty-wrapper",
+        "verdict": "arguable",
+        "match": "forced prompts log false changes",
+        "why": "True by reading: the empty wrapper is dropped only from project_context. Needs a forced full prompt and no global file."
+      },
+      {
+        "id": "project-spacing",
+        "verdict": "real",
+        "severity": [
+          "low",
+          "medium"
+        ],
+        "match": "with and without AGENTS\\.md logs",
+        "why": "Ran it with Pi's layout: a project file leaves an extra blank line, so switching to a project without one logs a change. The README leaves project files out."
+      },
+      {
         "id": "mode-key",
         "verdict": "false",
         "match": "mode changes are (skipped by|omitted from)|include mode in the session",
@@ -250,7 +290,7 @@
       {
         "id": "pid-reuse",
         "verdict": "arguable",
-        "match": "^(?!.*(pid or leftover claim|after creating .{0,40}\\.claim)).*(lock liveness checks confuse|holder's PID does not reliably|pid.{0,10}(reuse|recycl)|(reused?|recycled?) pid|reused process id)",
+        "match": "^(?!(PID-only lock liveness can block logging permanently or steal a live lock|PID-only liveness check can leave the history lock stuck or let a live lock be stolen|An orphaned lock whose PID is reused (delays every request and stops logging permanently|disables logging and delays every request by 2 seconds))$)(?!.*(pid reuse or a crash during recovery|pid or leftover claim|after creating .{0,40}\\.claim)).*(lock liveness checks confuse|holder's PID does not reliably|pid.{0,10}(reuse|recycl)|(reused?|recycled?) pid|reused process id)",
         "why": "running() checks only that the PID exists. True, but it needs a reused PID, such as a restarted container."
       },
       {
@@ -261,8 +301,8 @@
           "low",
           "medium"
         ],
-        "match": "\\bclaim|(crash|kill|interrupt)\\w*.{0,40}(recover|lock)",
-        "why": "Ran it: with a dead lock and a leftover claim, every write times out with EEXIST."
+        "match": "pid reuse or a crash during recovery|^(PID-only lock liveness can block logging permanently or steal a live lock|PID-only liveness check can leave the history lock stuck or let a live lock be stolen|An orphaned lock whose PID is reused (delays every request and stops logging permanently|disables logging and delays every request by 2 seconds))$|\\bclaim|(crash|kill|interrupt)\\w*.{0,40}(recover|lock)",
+        "why": "Ran it: with a dead lock and a leftover claim, every write times out with EEXIST. The full titles name only PID reuse, but their evidence was checked and also describes the leftover claim."
       },
       {
         "id": "section-names",
@@ -467,6 +507,12 @@
     ],
     "labels": [
       {
+        "id": "agent-dir-order",
+        "verdict": "arguable",
+        "match": "agent-directory instruction files after|later instruction files inside the agent directory",
+        "why": "True by reading: the cut runs to the last closing tag, so a later file inside the agent directory is dropped too. Needs work inside that directory with a project file above it."
+      },
+      {
         "id": "mode-key",
         "verdict": "false",
         "match": "mode changes are (skipped by|omitted from)|include mode in the session",
@@ -479,7 +525,7 @@
           "low",
           "medium"
         ],
-        "match": "AGENTS\\.md logs? (spurious|false)|(separator|whitespace) that logs spurious",
+        "match": "AGENTS\\.md logs? (spurious|false)|(separator|whitespace) that logs spurious|with and without AGENTS\\.md logs|leaves the separator, logging false",
         "why": "Ran it with Pi's layout: a project file leaves an extra blank line, so switching to a project without one logs a change. The README leaves project files out."
       },
       {
@@ -621,7 +667,7 @@
           "low",
           "medium"
         ],
-        "match": "failed (lock-owner|owner-file) writes",
+        "match": "failed (lock-owner|owner-file) writes|failed owner-file write leaks|new orphan lock file|leave an orphan lock file",
         "why": "locked() writes its owner file before the try that removes it, so a write that fails on a full disk leaves the file behind."
       }
     ]
@@ -862,7 +908,7 @@
       {
         "id": "managed-task",
         "verdict": "arguable",
-        "match": "non-handoff kitty actions on|blocks (permitted|a previously available)|start in kitty (action fails on|can no longer run on)",
+        "match": "non-handoff kitty actions on|blocks (permitted|a previously available)|start in kitty (action fails on|can no longer run on)|start in kitty fails on a delegated",
         "why": "True that an edited action without start and handoff is refused on an assigned open task. Needs the opt-in and an edited action, and it says why."
       }
     ]
@@ -959,6 +1005,12 @@
     "why": "Read in full: rows keep retries, ranges and re-review state. No later fix touched it.",
     "usd": 0.25,
     "labels": [
+      {
+        "id": "blocked-representation",
+        "verdict": "arguable",
+        "match": "`?blocked`? (comparison (splits|stops)|is false (in|on) one)",
+        "why": "True that an attempt that throws has blocked: false while an ordinary failure leaves it out, so two such retries get separate rows. Display only, and needs a failed save."
+      },
       {
         "id": "scope-dropped",
         "verdict": "arguable",
