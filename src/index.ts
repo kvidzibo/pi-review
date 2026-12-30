@@ -51,6 +51,7 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 	const lifetime = new AbortController();
 	const pending = new Map<string, ReviewGroup>();
 	let latest: ReviewGroup[] = [];
+	let manual: AbortController | undefined;
 	pi.on("session_start", (_event, ctx) => {
 		if (ctx.mode !== "tui") return;
 		// A fork can inherit entries from a different session. Within this session,
@@ -230,6 +231,25 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 		}
 	}
 
+	async function manualReview(ctx: ExtensionCommandContext, action: string, signal?: AbortSignal) {
+		const file = /^file\s+(.+)$/s.exec(action)?.[1];
+		const statusKey = ctx.mode === "tui" ? "pi-review-starting" : "pi-review";
+		let textStatus = false;
+		try {
+			const { details, durationMs } = await start(ctx, file ? { files: [file] } : { base: action || undefined }, signal, (line, progress) => {
+				// Keep the text status for Git setup and non-TUI clients only.
+				if (!progress || textStatus) ctx.ui.setStatus(statusKey, progress ? undefined : ctx.mode === "tui" ? status.starting(line) : line);
+				textStatus = !progress;
+			});
+			const message = ctx.mode === "tui"
+				? notice(reviewCard(details, ctx.ui.theme, { durationMs, expanded: true, outputPad: 1, key: "" }))
+				: reviewNotice(details, durationMs);
+			// Pi prefixes errors with "Error: "; start the full-width card on its own line.
+			const failed = details.status !== "completed";
+			ctx.ui.notify(failed && ctx.mode === "tui" ? "\n" + message : message, failed ? "error" : "info");
+		} finally { if (textStatus) ctx.ui.setStatus(statusKey, undefined); }
+	}
+
 	pi.registerCommand("pi-review", {
 		description: "View the latest review summary or change pi-review settings",
 		handler: (_args, ctx) => settingsMenu(ctx),
@@ -238,8 +258,13 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 		description: "Review committed changes or a report, file or folder: /review [base | file PATH | recap | history | settings | stop]",
 		async handler(args, ctx) {
 			const action = args.trim();
+			const report = (error: unknown) => ctx.ui.notify(plain(error instanceof Error ? error.message : String(error)), "error");
 			try {
-				if (action === "stop") {
+				if (action === "stop" && manual) {
+					// Agent reviews can be cancelled with their tool call. A manual one has only this command.
+					manual.abort();
+					ctx.ui.notify("Cancelling review…");
+				} else if (action === "stop") {
 					const reviews = [...discovering, ...Array.from(active.values(), review => review.controller)];
 					if (reviews.length > 1) throw new Error("Multiple active reviews. Cancel the relevant tool call.");
 					reviews[0]?.abort();
@@ -258,25 +283,21 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 						...(r.sessionId ? [`  pi --session ${r.sessionId}`] : []),
 						...r.findings.map(f => `  ${plain(f.id)} ${disposition(f)} ${f.severity} ${plain(f.title)}${f.resolution ? ` — ${plain(f.resolution)}` : ""}`)]);
 					ctx.ui.notify(rows.join("\n"));
+				} else if (ctx.mode !== "tui") {
+					await manualReview(ctx, action);
 				} else {
-					const file = /^file\s+(.+)$/s.exec(action)?.[1];
-					const statusKey = ctx.mode === "tui" ? "pi-review-starting" : "pi-review";
-					let textStatus = false;
-					try {
-						const { details, durationMs } = await start(ctx, file ? { files: [file] } : { base: action || undefined }, undefined, (line, progress) => {
-							// Keep the text status for Git setup and non-TUI clients only.
-							if (!progress || textStatus) ctx.ui.setStatus(statusKey, progress ? undefined : ctx.mode === "tui" ? status.starting(line) : line);
-							textStatus = !progress;
-						});
-						const message = ctx.mode === "tui"
-							? notice(reviewCard(details, ctx.ui.theme, { durationMs, expanded: true, outputPad: 1, key: "" }))
-							: reviewNotice(details, durationMs);
-						// Pi prefixes errors with "Error: "; start the full-width card on its own line.
-						const failed = details.status !== "completed";
-						ctx.ui.notify(failed && ctx.mode === "tui" ? "\n" + message : message, failed ? "error" : "info");
-					} finally { if (textStatus) ctx.ui.setStatus(statusKey, undefined); }
+					if (manual) throw new Error("Review already in progress. Use /review stop to cancel it.");
+					const controller = manual = new AbortController();
+					// Pi's terminal holds typed input, including /review stop, until this handler returns.
+					void manualReview(ctx, action, controller.signal).catch(error => {
+						// Pi rejects any use of the context once its session is replaced.
+						if (lifetime.signal.aborted) return;
+						// Stopped during Git discovery, before there was a result to show.
+						if (error instanceof Error && error.name === "AbortError") ctx.ui.notify("Review cancelled.");
+						else report(error);
+					}).finally(() => { manual = undefined; });
 				}
-			} catch (error) { ctx.ui.notify(plain(error instanceof Error ? error.message : String(error)), "error"); }
+			} catch (error) { report(error); }
 		},
 	});
 

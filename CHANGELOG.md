@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Let `/review stop` cancel a manual `/review` in Pi's terminal. Previously Pi held the command until the paid review had finished. You can now also keep chatting during the review, and a second `/review` is refused instead of queued.
+
 - Say when a reviewer search skipped files that a partial clone hasn't downloaded. Previously it answered "No matches" or listed only matches from local files.
 
 - Keep a rejected finding pending until that finding is corrected. Previously logging a different finding with its `retryId` cleared it, so a blocker could vanish and the review could finish clean.

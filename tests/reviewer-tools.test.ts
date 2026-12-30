@@ -15,7 +15,7 @@ import { result as resultSchema, type Result } from "../src/schema.ts";
 import { reviewNotice, taskSummary } from "../src/summary.ts";
 import { Value } from "typebox/value";
 import extension, { registerReviews } from "../src/index.ts";
-import { theme, call, mockProvider, featureRepo, onLaunch, verifyPreset, fallbackReview, editWorkerPrimary, finishReview, reviewDiff } from "./extension-helpers.ts";
+import { theme, call, mockProvider, featureRepo, onLaunch, verifyPreset, fallbackReview, editWorkerPrimary, finishReview, manualReview, reviewDiff } from "./extension-helpers.ts";
 
 test("native review streams cards, cancels the worker, records one result and shares the recap", async t => {
 	const { cwd } = featureRepo(t);
@@ -67,10 +67,11 @@ test("/review stop covers Git discovery and a running worker without cancelling 
 	let launches = 0;
 	onLaunch(events, async () => { launches++; return undefined; });
 	// Keep the event loop in this turn: Git's async discovery cannot settle until we yield.
-	const pending = command.handler("", ctx);
-	const stop = command.handler("stop", ctx);
-	await Promise.all([pending, stop]);
-	assert.equal(notices[0], "Cancelling review…");
+	const pending = manualReview(command, ctx);
+	await command.handler("", ctx);
+	await command.handler("stop", ctx);
+	await pending;
+	assert.deepEqual(notices, ["Review already in progress. Use /review stop to cancel it.", "Cancelling review…", "Review cancelled."]);
 	assert.equal(launches, 0);
 	assert.equal(requests.length, 0);
 	assert.deepEqual(history(dir), []);
@@ -78,7 +79,7 @@ test("/review stop covers Git discovery and a running worker without cancelling 
 	assert.equal(notices.at(-1), "No active review.");
 
 	answers.push(diff, finish);
-	await command.handler("", ctx);
+	await manualReview(command, ctx);
 	assert.equal(launches, 1);
 	assert.equal(requests.length, 2);
 	assert.match(notices.at(-1)!, /Round 1.*Checked code/s);
@@ -87,13 +88,14 @@ test("/review stop covers Git discovery and a running worker without cancelling 
 		void command.handler("stop", ctx);
 		return finish;
 	});
-	await command.handler("", ctx);
+	await manualReview(command, ctx);
 	assert.match(notices.at(-1)!, /Cancelled.*Timeout/s);
 	const cancelled = history(dir).at(-1)!;
 	assert.equal(cancelled.status, "cancelled");
 	assert.equal(cancelled.findings[0].id, "R2-F1");
 	answers.push(diff, finish);
-	await command.handler("", ctx);
+	// Other modes have no input loop to free. Their callers wait for the result.
+	await command.handler("", { ...ctx, mode: "print" });
 	assert.deepEqual(history(dir).map(r => [r.round, r.status]), [[1, "completed"], [2, "cancelled"], [2, "completed"]]);
 });
 

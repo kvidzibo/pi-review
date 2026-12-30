@@ -191,6 +191,15 @@ export async function fallbackReview(t: TestContext, backupReasoning = false) {
 		model, headers, requested, chatUsage };
 }
 
+// In the terminal, /review returns at once and reports its result in a notice.
+export async function manualReview(command: any, ctx: any, args = "") {
+	await new Promise<void>((resolve, reject) => {
+		const ui = { ...ctx.ui, notify(...notice: unknown[]) { ctx.ui.notify(...notice); resolve(); } };
+		command.handler(args, { ...ctx, ui }).catch(reject);
+	});
+	await new Promise(resolve => setImmediate(resolve)); // Let the command clear its running state.
+}
+
 export function checkReviewPrompt(request: RequestBody, useDefaults: boolean) {
 	const prompt = JSON.stringify(request.messages.filter(m => m.role === "system"));
 	for (const rule of ["No tests, edits", "call git diff", "log_an_issue", "finish_review", "skippedDiffReason", "Use critical",

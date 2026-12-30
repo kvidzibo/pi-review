@@ -15,7 +15,7 @@ import { taskSummary } from "../src/summary.ts";
 import { getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 import { Value } from "typebox/value";
 import extension, { parseSettings, registerReviews } from "../src/index.ts";
-import { testTheme, theme, cardOptions, call, mockProvider, isolatedAgentDir, featureRepo, onLaunch, verifyPreset, finishReview, reviewDiff } from "./extension-helpers.ts";
+import { testTheme, theme, cardOptions, call, mockProvider, isolatedAgentDir, featureRepo, onLaunch, verifyPreset, finishReview, manualReview, reviewDiff } from "./extension-helpers.ts";
 
 test("manifest loads in an isolated Pi instance", async t => {
 	const agentDir = isolatedAgentDir(t);
@@ -705,10 +705,10 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	assert.ok(click(9)?.handled);
 	assert.equal(overview, undefined);
 	answers.push([diff], "400 invalid request");
-	await command.handler("", ctx);
+	await manualReview(command, ctx);
 	assert.match(line(), / Failed ↻ 2 runs .+ \$0\.08 Tasks 2$/);
 	answers.push([diff], [finish()]);
-	await command.handler("", ctx);
+	await manualReview(command, ctx);
 	const total = history(join(cwd, ".git", "pi-review")).reduce((sum, r) => sum + r.durationMs, 0);
 	statuses.set("first", "New");
 	assert.equal(line(), `New \uf4af  Clean 3 runs ${duration(total)} $0.12 Tasks 2`);
@@ -720,7 +720,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	git("checkout", "-qb", "another-cycle");
 	writeFileSync(join(cwd, "review.json"), JSON.stringify({ statusIcon: false }));
 	answers.push([diff], [finish()]);
-	await command.handler("", ctx);
+	await manualReview(command, ctx);
 	assert.match(line(), /^New \[review\] Clean 4 runs .+ \$0\.16 Tasks 2$/);
 	assert.equal(line(9), "New [r...");
 	assert.equal(click(6, "left", 2, 9), undefined); // The truncation marker is not part of the status.
@@ -729,7 +729,7 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 	assert.ok(click(4, "left", 2, 9)?.handled);
 	writeFileSync(join(cwd, "review.json"), JSON.stringify({ bottomBar: { short: true, total: false } }));
 	answers.push([diff], [finish()]);
-	await command.handler("", ctx);
+	await manualReview(command, ctx);
 	assert.equal(line(), "New \uf4af  ✓ ×5 $0.20 Tasks 2");
 	assert.match(screen(), /Reviews +5 +finished\b.*high\s+Missing timeout/s); // No timer is needed to stay open.
 
@@ -1010,7 +1010,7 @@ test("only current task review results reach the terminal once at settlement", a
 	assert.equal(notices.length, 3);
 
 	answers.push(reviewDiff, [finish("Manual")]);
-	await commands.review.handler("", ctx);
+	await manualReview(commands.review, ctx);
 	await settle();
 	assert.equal(notices.length, 4);
 	assert.equal(levels[3], "info");
@@ -1027,7 +1027,7 @@ test("only current task review results reach the terminal once at settlement", a
 	assert.match(notices[5], /Failed.*Review failed/s);
 
 	answers.push("400 invalid request");
-	await commands.review.handler("", ctx);
+	await manualReview(commands.review, ctx);
 	assert.equal(levels[6], "error");
 	assert.match(notices[6], /\[review\] × Failed.*Round 14.*Review failed.*comment\.md/s);
 
@@ -1337,7 +1337,7 @@ test("agent review runs a separate Pi CLI with an isolated transcript and reject
 		ctx.sessionManager = SessionManager.create(subdir, dir);
 		ctx.sessionManager.appendMessage({ role: "user", content: "Work in progress", timestamp: Date.now() });
 		const ui = { theme, notify() {}, setStatus() {}, setWidget() {} };
-		await commands.review.handler("", { ...ctx, ui });
+		await manualReview(commands.review, { ...ctx, ui });
 		const link = ctx.sessionManager.getLeafEntry();
 		assert.equal(link?.type, "custom");
 		const { sessionId: id } = link.data as { sessionId: string };
