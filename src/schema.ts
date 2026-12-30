@@ -65,7 +65,11 @@ export type CardResult = Static<typeof cardResult>;
 export const sessionReview = Type.Object({
 	parentId: Type.String(), cwd: Type.String(), durationMs: Type.Number({ minimum: 0 }), result: cardResult,
 	attempt: Type.Optional(Type.Integer({ minimum: 1 })), diffSize, cli: Type.Optional(Type.Boolean()),
+	manual: Type.Optional(Type.Boolean()),
+	// Groups rounds for /review recap. Absent in older sessions and outside Pi's terminal.
+	task: Type.Optional(Type.Object({ id: Type.String(), cycle: Type.Integer(), target: Type.String(), files: Type.Optional(Type.String()) })),
 });
+export type SessionReview = Static<typeof sessionReview>;
 export const progress = Type.Object({
 	diffSize, pace, cost: cardResult.properties.cost,
 	status: Type.Literal("running"), round: result.properties.round, scope: result.properties.scope,

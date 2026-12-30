@@ -3,7 +3,7 @@ import { sliceByColumn, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Co
 import { actionLabel, duration, findingRows, label, paceLine, panel, rereviewStatus, verdict, verdictLabel } from "./card.ts";
 import { disposition, findingCount, previewFindings } from "./findings.ts";
 import { plain, reviewAction } from "./history.ts";
-import type { Result, Run, Settings } from "./schema.ts";
+import type { Result, Run, SessionReview, Settings } from "./schema.ts";
 
 // Pi's transient notifications accept text, not components, and reserve a column on each side.
 // Don't persist a second copy of reviews in the parent session just to render them.
@@ -35,6 +35,18 @@ export interface ReviewGroup {
 	target: string;
 	files?: string; // Identifies the reviewed file set. Its verdict says nothing about code or other files.
 	rounds: { r: Result; durationMs: number }[];
+}
+
+export function reviewGroups(reviews: SessionReview[]) {
+	const groups = new Map<string, ReviewGroup>();
+	for (const { cwd, task, result, durationMs } of reviews) {
+		if (!task) continue;
+		const key = `${cwd}:${task.cycle}`;
+		const group = groups.get(key) ?? { cwd, target: task.target, rounds: [], ...(task.files && { files: task.files }) };
+		group.rounds.push({ r: result, durationMs });
+		groups.set(key, group);
+	}
+	return [...groups.values()];
 }
 
 export function historyNotice(runs: Run[], theme: Theme) {

@@ -267,8 +267,7 @@ test("review responses select the next reviewer, not a mid-review switch or a fa
 	assert.deepEqual(requested(), [sonnet, sonnet, sonnet, sonnet]);
 	assert.equal(ctx.model.provider, "one");
 	answers.push(diff, finish);
-	await manualReview(command, ctx);
-	assert.match(notices.at(-1)!, /claude-opus-5-6/);
+	assert.match(await manualReview(command, ctx), /claude-opus-5-6/);
 	assert.deepEqual(requested().slice(-2), [opus, opus]);
 	const path = join(cwd, "models.json");
 	const catalog = JSON.parse(readFileSync(path, "utf8"));

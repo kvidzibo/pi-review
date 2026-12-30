@@ -15,7 +15,7 @@ import { taskSummary } from "../src/summary.ts";
 import { getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 import { Value } from "typebox/value";
 import extension, { parseSettings, registerReviews } from "../src/index.ts";
-import { testTheme, theme, cardOptions, call, mockProvider, isolatedAgentDir, featureRepo, onLaunch, verifyPreset, finishReview, manualReview, reviewDiff } from "./extension-helpers.ts";
+import { testTheme, theme, cardOptions, call, mockProvider, isolatedAgentDir, featureRepo, onLaunch, verifyPreset, finishReview, manualReview, entryCard, reviewDiff } from "./extension-helpers.ts";
 
 test("manifest loads in an isolated Pi instance", async t => {
 	const agentDir = isolatedAgentDir(t);
@@ -934,17 +934,13 @@ test("only current task review results reach the terminal once at settlement", a
 	const runReview = registerReviews({
 		registerCommand(name: string, command: any) { commands[name] = command; },
 		on(event: string, handler: any) { events[event] = handler; },
-		appendUsage() {}, appendEntry() {},
+		appendUsage() {}, appendEntry(type: string, data: unknown) { ctx.sessionManager.appendCustomEntry(type, data); },
 	} as any);
 	const notices: string[] = [];
 	const { answers, modelRegistry, model } = await mockProvider(t, cwd);
-	const levels: string[] = [];
 	const ctx = {
 		cwd, sessionManager: SessionManager.inMemory(cwd), mode: "tui",
-		ui: { theme, notify(message: string, level = "info") {
-			notices.push(stripTerminalSequences(message));
-			levels.push(level);
-		}, setStatus() {}, setWidget(_key: string, factory?: (tui: unknown) => Component) {
+		ui: { theme, notify(message: string) { notices.push(stripTerminalSequences(message)); }, setStatus() {}, setWidget(_key: string, factory?: (tui: unknown) => Component) {
 			// A third-party footer must keep ownership of its rendering and mouse handling.
 			const dock = new Container();
 			dock.addChild(new Container());
@@ -1010,32 +1006,26 @@ test("only current task review results reach the terminal once at settlement", a
 	assert.equal(notices.length, 3);
 
 	answers.push(reviewDiff, [finish("Manual")]);
-	await manualReview(commands.review, ctx);
+	assert.match(await manualReview(commands.review, ctx), /\[review\] ✓ Clean.*Round 11 · full.*Manual/s);
 	await settle();
-	assert.equal(notices.length, 4);
-	assert.equal(levels[3], "info");
-	assert.match(notices[3], /Round 11 · full.*Manual.*comment\.md/s);
-	assert.match(notices[3], /\[review\] ✓ Clean/);
-	assert.doesNotMatch(notices[3], /review summary/);
+	assert.equal(notices.length, 3);
 
 	mode("issues");
 	await run(finish("Partial", ["Missing file"]));
 	await settle();
-	assert.match(notices[4], /Incomplete.*Blocked · resolve before retrying.*Limit: Missing file/s);
+	assert.match(notices[3], /Incomplete.*Blocked · resolve before retrying.*Limit: Missing file/s);
 	await run();
 	await settle();
-	assert.match(notices[5], /Failed.*Review failed/s);
+	assert.match(notices[4], /Failed.*Review failed/s);
 
 	answers.push("400 invalid request");
-	await manualReview(commands.review, ctx);
-	assert.equal(levels[6], "error");
-	assert.match(notices[6], /\[review\] × Failed.*Round 14.*Review failed.*comment\.md/s);
+	assert.match(await manualReview(commands.review, ctx), /\[review\] × Failed.*Round 14.*Review failed/s);
 
 	mode("compact");
 	await run(finish("No defects", ["Missing dependency sources"]));
 	await run(finish("Checked the API contract"));
 	await settle();
-	assert.match(notices[7], /Round 15 +Incomplete\s+Blocked · resolve before retrying · No re-review requested\s+Round 16 \(retry\) +✓ Clean\s+Re-review not required.*Earlier limit \(Round 15\): Missing dependency sources/s);
+	assert.match(notices[5], /Round 15 +Incomplete\s+Blocked · resolve before retrying · No re-review requested\s+Round 16 \(retry\) +✓ Clean\s+Re-review not required.*Earlier limit \(Round 15\): Missing dependency sources/s);
 
 	writeFileSync(join(cwd, "review.json"), JSON.stringify({ fullRounds: 1, taskSummary: "issues" }));
 	writeFileSync(join(cwd, "icon"), Buffer.from([0, 1, 2, 255]));
@@ -1049,7 +1039,7 @@ test("only current task review results reach the terminal once at settlement", a
 	await settle();
 	assert.equal(fix.details.outcome, "clean");
 	assert.deepEqual(fix.details.limits, []);
-	assert.equal(notices.length, 8); // Issues-only mode: the earlier gap was covered on the same pinned range.
+	assert.equal(notices.length, 6); // Issues-only mode: the earlier gap was covered on the same pinned range.
 
 	// A code cycle can resume after a report. Neither verdict hides the other.
 	mode("detailed");
@@ -1061,6 +1051,59 @@ test("only current task review results reach the terminal once at settlement", a
 	await settle();
 	assert.equal(notices.at(-1)!.match(/\[review summary\]/g)?.length, 2);
 	assert.match(notices.at(-1)!, /Code first.*Code last.*HEAD · report\.md.*Report between/s);
+});
+
+test("manual results stay in the session, fit any width and reach the recap after a reload", async t => {
+	const { cwd } = featureRepo(t);
+	let command: any;
+	const events: Record<string, any> = {};
+	const load = () => registerReviews({ registerCommand(name: string, value: any) { if (name === "review") command = value; },
+		on(event: string, handler: any) { events[event] = handler; }, appendUsage() {},
+		appendEntry(type: string, data: unknown) { ctx.sessionManager.appendCustomEntry(type, data); } } as any);
+	const { answers, modelRegistry, model } = await mockProvider(t, cwd);
+	const notices: string[] = [];
+	const ctx = { cwd, mode: "tui", sessionManager: SessionManager.create(cwd, join(cwd, "sessions")), model: model(), modelRegistry,
+		ui: { theme, notify(message: string) { notices.push(message); }, setStatus() {}, setWidget() {} } };
+	const recap = async () => {
+		let text = "";
+		await command.handler("recap", { ...ctx, ui: { ...ctx.ui, async custom(factory: any) {
+			text = stripTerminalSequences(factory({ terminal: { rows: 40 } }, theme, getKeybindings(), () => {}).render(100).join("\n"));
+		} } });
+		return text;
+	};
+	const runReview = load();
+	const agent = (summary: string) => {
+		answers.push(reviewDiff, [call("finish_review", { summary, limits: [] })]);
+		return runReview(ctx as unknown as ExtensionContext, {});
+	};
+	await agent("By the agent");
+	await events.agent_settled({}, ctx);
+	assert.match(await recap(), /By the agent/);
+	notices.length = 0;
+
+	answers.push(reviewDiff, [call("log_an_issue", { disposition: "blocking", severity: "high", title: "Missing timeout", evidence: "Never expires" })], finishReview());
+	assert.match(await manualReview(command, ctx), /Changes required.*Checked code.*R2-F1.*Never expires/s);
+	answers.push(reviewDiff, finishReview());
+	await manualReview(command, ctx);
+	assert.deepEqual(notices, []); // Pi replaces a notification when the next one appears.
+	const before = await recap();
+	assert.match(before, /Round 2 .*Changes required.*Round 3 .*✓ Clean.*Never expires/s);
+	assert.doesNotMatch(before, /By the agent|Round 1 /);
+
+	const file = ctx.sessionManager.getSessionFile()!;
+	ctx.sessionManager.appendMessage({ role: "user", content: "Thanks", timestamp: Date.now() });
+	ctx.sessionManager.appendMessage({ role: "assistant", content: [], timestamp: Date.now() } as any);
+	await events.session_shutdown({ reason: "reload" }, ctx);
+	ctx.sessionManager = SessionManager.open(file, join(cwd, "sessions"));
+	load();
+	await events.session_start({ reason: "reload" }, ctx);
+	assert.equal(await recap(), before);
+	const entries = ctx.sessionManager.getEntries().filter(entry => entry.type === "custom");
+	for (const width of [30, 100]) {
+		const card = entryCard(entries[1], width);
+		assert.match(card, /Never\s+expires/);
+		assert.ok(card.split("\n").every(line => visibleWidth(line) <= width));
+	}
 });
 
 test("the central log records completed and rejected reviews without worktree history", async t => {

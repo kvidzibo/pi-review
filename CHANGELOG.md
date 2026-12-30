@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Keep the result of a manual `/review` in Pi's transcript. Previously the next notification, such as a thinking-level change, replaced it, and resizing could garble it. `/review recap` now includes manual reviews and still works after a reload.
+
 - Let `/review stop` cancel a manual `/review` in Pi's terminal. Previously Pi held the command until the paid review had finished. You can now also keep chatting during the review, and a second `/review` is refused instead of queued.
 
 - Say when a reviewer search skipped files that a partial clone hasn't downloaded. Previously it answered "No matches" or listed only matches from local files.

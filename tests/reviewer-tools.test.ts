@@ -79,17 +79,16 @@ test("/review stop covers Git discovery and a running worker without cancelling 
 	assert.equal(notices.at(-1), "No active review.");
 
 	answers.push(diff, finish);
-	await manualReview(command, ctx);
+	const first = await manualReview(command, ctx);
 	assert.equal(launches, 1);
 	assert.equal(requests.length, 2);
-	assert.match(notices.at(-1)!, /Round 1.*Checked code/s);
+	assert.match(first, /Round 1.*Checked code/s);
 
 	answers.push(diff, [call("log_an_issue", { disposition: "blocking", title: "Timeout", severity: "high", evidence: "Unbounded wait" })], () => {
 		void command.handler("stop", ctx);
 		return finish;
 	});
-	await manualReview(command, ctx);
-	assert.match(notices.at(-1)!, /Cancelled.*Timeout/s);
+	assert.match(await manualReview(command, ctx), /Cancelled.*Timeout/s);
 	const cancelled = history(dir).at(-1)!;
 	assert.equal(cancelled.status, "cancelled");
 	assert.equal(cancelled.findings[0].id, "R2-F1");

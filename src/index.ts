@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { join, resolve } from "node:path";
-import { getAgentDir, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { getAgentDir, type EntryRenderer, type ExtensionAPI, type ExtensionCommandContext, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Value } from "typebox/value";
 import { AdaptiveReviewer } from "./adaptive.ts";
 import { duration, reviewCard, toolCallCount } from "./card.ts";
@@ -11,12 +11,19 @@ import { describe, history, plain } from "./history.ts";
 import { logRun } from "./log.mjs";
 import { review, reviewsFiles } from "./review.ts";
 import { createReviewer } from "./reviewer.ts";
-import { defaults, sessionReview, type CardResult, type Input, type Progress, type Result, type Run, type Settings } from "./schema.ts";
+import { defaults, sessionReview, type CardResult, type Input, type Progress, type Result, type Run, type SessionReview, type Settings } from "./schema.ts";
 import { openSettings, readSettings } from "./settings.ts";
 import { ReviewStatus } from "./status.ts";
-import { historyNotice, notice, reviewNotice, showRecap, taskSummary, type ReviewGroup } from "./summary.ts";
+import { historyNotice, reviewGroups, reviewNotice, showRecap, taskSummary } from "./summary.ts";
 import { registerReviewTool } from "./tool.ts";
 export { parseSettings } from "./settings.ts";
+
+// Agent tool calls render their own card. No reply follows a manual review, so always show its result in full.
+export const renderEntry: EntryRenderer = ({ data }, options, theme) => {
+	if (!Value.Check(sessionReview, data) || !data.cli && !data.manual) return;
+	return reviewCard({ ...data.result, diffSize: data.diffSize }, theme, { expanded: options.expanded || !!data.manual, outputPad: 1,
+		key: data.manual ? "" : options.keyText("app.tools.expand"), durationMs: data.durationMs, cwd: data.cwd });
+};
 
 export default function piReview(pi: ExtensionAPI) {
 	// Reviews belong to the parent. Pi Child marks its workers with a depth, pi-delegate with its own flag.
@@ -29,11 +36,7 @@ export default function piReview(pi: ExtensionAPI) {
 	const run = registerReviews(pi, agentInterface, agentDir);
 	if (agentInterface === "tools") registerReviewTool(pi, run);
 	else registerCli(pi, run);
-	pi.registerEntryRenderer("pi-review", ({ data }, options, theme) => {
-		if (!Value.Check(sessionReview, data) || !data.cli) return;
-		return reviewCard({ ...data.result, diffSize: data.diffSize }, theme, { expanded: options.expanded, outputPad: 1,
-			key: options.keyText("app.tools.expand"), durationMs: data.durationMs, cwd: data.cwd });
-	});
+	pi.registerEntryRenderer("pi-review", renderEntry);
 }
 
 export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agentInterface, agentDir = getAgentDir()) {
@@ -49,8 +52,9 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 	const status = new ReviewStatus();
 	const settingsMenu = (ctx: ExtensionCommandContext) => openSettings(ctx, config, settings => status.configure(ctx, settings), pi.events, agentInterface);
 	const lifetime = new AbortController();
-	const pending = new Map<string, ReviewGroup>();
-	let latest: ReviewGroup[] = [];
+	let task: string = randomUUID();
+	let pending: SessionReview[] = [];
+	let settled: SessionReview[] = [];
 	let manual: AbortController | undefined;
 	pi.on("session_start", (_event, ctx) => {
 		if (ctx.mode !== "tui") return;
@@ -60,6 +64,7 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 		const finished = ctx.sessionManager.getEntries().flatMap(entry =>
 			entry.type === "custom" && entry.customType === "pi-review" && Value.Check(sessionReview, entry.data) &&
 			entry.data.parentId === parentId ? [entry.data] : []);
+		settled = finished.filter(review => review.task);
 		if (!finished.length) return;
 		let settings;
 		try { settings = readSettings(config); }
@@ -74,8 +79,8 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 			// On quit Pi can leave the last footer in the terminal transcript.
 			// Deleting its Kitty placements would blank the printed verdict.
 			if (event.reason !== "quit") status.clear();
-			pending.clear();
-			latest = [];
+			pending = [];
+			settled = [];
 		} finally {
 			// Pi exits once this handler settles. Let cancelled reviews save their history and release the lock first.
 			await Promise.allSettled(running);
@@ -83,12 +88,14 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 	});
 	// agent_end can precede retries and queued follow-ups. Only notify once Pi is idle.
 	pi.on("agent_settled", (_event, ctx) => {
-		if (!pending.size) return;
-		latest = [...pending.values()];
-		pending.clear();
+		if (!pending.length) return;
+		const groups = reviewGroups(pending);
+		settled.push(...pending);
+		pending = [];
+		task = randomUUID();
 		if (ctx.mode !== "tui") return;
 		try {
-			const message = taskSummary(latest, readSettings(config).taskSummary, ctx.ui.theme, process.stdout.rows);
+			const message = taskSummary(groups, readSettings(config).taskSummary, ctx.ui.theme, process.stdout.rows);
 			if (message) ctx.ui.notify(message);
 		} catch (error) { ctx.ui.notify(plain(String(error)), "error"); }
 	});
@@ -157,8 +164,15 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 		});
 		const saveAttempt = (result: CardResult, durationMs: number) => {
 			// Keep the child link and write the working session last for --continue.
-			pi.appendEntry("pi-review", { sessionId: result.sessionId, parentId: ctx.sessionManager.getSessionId(),
-				cwd: tree.cwd, durationMs, attempt, result, ...(via === "cli" && { cli: true }), ...(display && { diffSize: size ?? null }) });
+			const review: SessionReview = { parentId: ctx.sessionManager.getSessionId(),
+				cwd: tree.cwd, durationMs, attempt, result, ...(via === "cli" && { cli: true }), ...(!via && { manual: true }),
+				...(display && current && { diffSize: size ?? null, task: {
+					// Consecutive manual rounds of one cycle belong together.
+					id: via ? task : `${tree.cwd}:${current.cycle}`, cycle: current.cycle, target: current.target,
+					...(reviewsFiles(current) && { files: current.branch }),
+				} }) };
+			pi.appendEntry("pi-review", { sessionId: result.sessionId, ...review });
+			return review;
 		};
 		active.set(tree.dir, { controller, checkpoint() {
 			if (!current) return;
@@ -216,17 +230,11 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 			active.delete(tree.dir);
 			if (current && shown && !lifetime.signal.aborted) {
 				const durationMs = failedDuration ?? current.durationMs;
-				if (via && ctx.mode === "tui") {
-					const key = `${tree.cwd}:${current.cycle}`;
-					const group = pending.get(key) ?? { cwd: tree.cwd, target: current.target, rounds: [],
-						...(reviewsFiles(current) && { files: current.branch }) };
-					group.rounds.push({ r: shown, durationMs });
-					pending.set(key, group);
-				}
 				// The status can outlive comment.md, which is replaced on the next attempt.
 				const result = card({ ...shown, report: "" }, current);
 				display?.(result, durationMs, size ?? null);
-				saveAttempt(result, durationMs);
+				const review = saveAttempt(result, durationMs);
+				if (review.task) (via ? pending : settled).push(review);
 			}
 		}
 	}
@@ -241,12 +249,8 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 				if (!progress || textStatus) ctx.ui.setStatus(statusKey, progress ? undefined : ctx.mode === "tui" ? status.starting(line) : line);
 				textStatus = !progress;
 			});
-			const message = ctx.mode === "tui"
-				? notice(reviewCard(details, ctx.ui.theme, { durationMs, expanded: true, outputPad: 1, key: "" }))
-				: reviewNotice(details, durationMs);
-			// Pi prefixes errors with "Error: "; start the full-width card on its own line.
-			const failed = details.status !== "completed";
-			ctx.ui.notify(failed && ctx.mode === "tui" ? "\n" + message : message, failed ? "error" : "info");
+			// Pi's terminal shows the saved session entry. A notification would be replaced by the next one.
+			if (ctx.mode !== "tui") ctx.ui.notify(reviewNotice(details, durationMs), details.status === "completed" ? "info" : "error");
 		} finally { if (textStatus) ctx.ui.setStatus(statusKey, undefined); }
 	}
 
@@ -272,8 +276,9 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 				} else if (action === "settings") {
 					await settingsMenu(ctx);
 				} else if (action === "recap") {
-					if (!latest.length) return ctx.ui.notify("No completed review task in this session.");
-					await showRecap(ctx, latest);
+					const last = settled.at(-1)?.task?.id;
+					if (!last) return ctx.ui.notify("No completed review task in this session.");
+					await showRecap(ctx, reviewGroups(settled.filter(review => review.task?.id === last)));
 				} else if (action === "history") {
 					const runs = history((await worktree(ctx.cwd)).dir).reverse();
 					if (!runs.length) return ctx.ui.notify("No reviews in this worktree.");

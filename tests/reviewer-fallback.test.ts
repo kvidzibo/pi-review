@@ -65,8 +65,7 @@ test("quota fallback starts fresh against the same commits, records both session
 		assert.match(view, /Diff: 1 file \+1 −0/);
 	}
 	answers.push(diff, finish);
-	await manualReview(command, ctx);
-	assert.match(notices.at(-1)!, /Round 2.*\$0\.02.*Fallback from one\/main/s);
+	assert.match(await manualReview(command, ctx), /Round 2.*\$0\.02.*Fallback from one\/main/s);
 	assert.deepEqual(accounted.slice(5), ["two", "two"]);
 });
 

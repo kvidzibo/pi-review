@@ -44,7 +44,7 @@ Add `globinclude pi-review.conf` to `kitty.conf` if not already present, then re
 
 When the agent requests a review, a terminal notification shows one card per worktree once Pi finishes retries and queued follow-ups. Each reviewed set of files gets its own card. Each verdict applies only to its reviewed range. Compact cards lead with the latest verdict. For multiple attempts, the card shows their count and total review time. Earlier reviewer gaps remain unconfirmed unless a later review covers the same pinned base and head without reviewer gaps in the same cycle. Limits repeated on the latest range appear as current limits, not new warnings.
 
-When a multi-round recap would overflow the terminal, Pi shows a shorter overview with the latest range and verdict, earlier coverage warnings and a link to `/review recap` for the full evidence. The recap is kept in memory until another review task settles, the session changes or Pi reloads. The notification adds nothing to model context and doesn't run another review. Manual `/review` commands don't trigger a second notification.
+When a multi-round recap would overflow the terminal, Pi shows a shorter overview with the latest range and verdict, earlier coverage warnings and a link to `/review recap` for the full evidence. `/review recap` covers the most recent task and is restored from the session after a reload or resume. Reviews saved by older versions can't be restored there. The notification adds nothing to model context and doesn't run another review. Manual `/review` results appear in the transcript and in `/review recap`, without this notification.
 
 Choose **After-task recap** in `/pi-review` or set `taskSummary` in `review.json`:
 
