@@ -479,7 +479,7 @@
           "low",
           "medium"
         ],
-        "match": "AGENTS\\.md logs? (spurious|false)|(separator|whitespace) that logs spurious",
+        "match": "AGENTS\\.md logs? (spurious|false)|(separator|whitespace) that logs spurious|with and without AGENTS\\.md logs",
         "why": "Ran it with Pi's layout: a project file leaves an extra blank line, so switching to a project without one logs a change. The README leaves project files out."
       },
       {
@@ -621,7 +621,7 @@
           "low",
           "medium"
         ],
-        "match": "failed (lock-owner|owner-file) writes",
+        "match": "failed (lock-owner|owner-file) writes|failed owner-file write leaks",
         "why": "locked() writes its owner file before the try that removes it, so a write that fails on a full disk leaves the file behind."
       }
     ]
@@ -862,7 +862,7 @@
       {
         "id": "managed-task",
         "verdict": "arguable",
-        "match": "non-handoff kitty actions on|blocks (permitted|a previously available)|start in kitty (action fails on|can no longer run on)",
+        "match": "non-handoff kitty actions on|blocks (permitted|a previously available)|start in kitty (action fails on|can no longer run on)|start in kitty fails on a delegated",
         "why": "True that an edited action without start and handoff is refused on an assigned open task. Needs the opt-in and an edited action, and it says why."
       }
     ]
@@ -959,6 +959,12 @@
     "why": "Read in full: rows keep retries, ranges and re-review state. No later fix touched it.",
     "usd": 0.25,
     "labels": [
+      {
+        "id": "blocked-representation",
+        "verdict": "arguable",
+        "match": "`?blocked`? (comparison splits|is false in one)",
+        "why": "True that an attempt that throws has blocked: false while an ordinary failure leaves it out, so two such retries get separate rows. Display only, and needs a failed save."
+      },
       {
         "id": "scope-dropped",
         "verdict": "arguable",
