@@ -11,7 +11,7 @@ import { Value } from "typebox/value";
 import { theme, cardOptions, call, onLaunch, verifyPreset, fallbackReview, manualReview, checkReviewPrompt } from "./extension-helpers.ts";
 
 test("quota fallback starts fresh against the same commits, records both sessions and skips exhausted primaries", async t => {
-	const { cwd, git, config, events, answers, requests, accounted, run, updates, diff, finish, ctx, command, notices } = await fallbackReview(t);
+	const { cwd, git, config, events, answers, requests, accounted, run, updates, diff, finish, ctx, command } = await fallbackReview(t);
 	config({ contextPreset: "Focused", fallbackModel: "two/team/backup" });
 	const launches: string[] = [];
 	const preset = join(cwd, "primary-preset.ts");

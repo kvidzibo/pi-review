@@ -245,7 +245,7 @@ test("a slash in the session provider cannot activate Bridge pacing or exhaust a
 });
 
 test("review responses select the next reviewer, not a mid-review switch or a fallback", async t => {
-	const { config, answers, run, updates, diff, finish, ctx, command, notices, cwd, headers, requested, chatUsage } = await fallbackReview(t);
+	const { config, answers, run, updates, diff, finish, ctx, command, cwd, headers, requested, chatUsage } = await fallbackReview(t);
 	const pinned = { adaptive, model: opus, thinking: "low", fallbackModel: "two/team/backup" };
 	config(pinned);
 	const view = () => reviewCard(updates.at(-1)!.details!, theme, cardOptions)

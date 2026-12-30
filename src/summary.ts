@@ -7,7 +7,7 @@ import type { Result, Run, SessionReview, Settings } from "./schema.ts";
 
 // Pi's transient notifications accept text, not components, and reserve a column on each side.
 // Don't persist a second copy of reviews in the parent session just to render them.
-export function notice(card: Component) {
+function notice(card: Component) {
 	return card.render(Math.max(1, (process.stdout.columns || 80) - 2)).join("\n");
 }
 

@@ -54,22 +54,23 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 	const lifetime = new AbortController();
 	let task: string = randomUUID();
 	let pending: SessionReview[] = [];
-	let settled: SessionReview[] = [];
+	// In session entry order, so /review recap is the same after a reload.
+	let finished: SessionReview[] = [];
 	let manual: AbortController | undefined;
 	pi.on("session_start", (_event, ctx) => {
 		if (ctx.mode !== "tui") return;
 		// A fork can inherit entries from a different session. Within this session,
 		// count all work, including reviews on other branches of the conversation.
 		const parentId = ctx.sessionManager.getSessionId();
-		const finished = ctx.sessionManager.getEntries().flatMap(entry =>
+		const saved = ctx.sessionManager.getEntries().flatMap(entry =>
 			entry.type === "custom" && entry.customType === "pi-review" && Value.Check(sessionReview, entry.data) &&
 			entry.data.parentId === parentId ? [entry.data] : []);
-		settled = finished.filter(review => review.task);
-		if (!finished.length) return;
+		finished = saved.filter(review => review.task);
+		if (!saved.length) return;
 		let settings;
 		try { settings = readSettings(config); }
 		catch (error) { ctx.ui.notify(plain(String(error)), "error"); }
-		status.restore(ctx, finished, settings ?? {});
+		status.restore(ctx, saved, settings ?? {});
 	});
 	pi.on("session_shutdown", async event => {
 		lifetime.abort();
@@ -80,7 +81,7 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 			// Deleting its Kitty placements would blank the printed verdict.
 			if (event.reason !== "quit") status.clear();
 			pending = [];
-			settled = [];
+			finished = [];
 		} finally {
 			// Pi exits once this handler settles. Let cancelled reviews save their history and release the lock first.
 			await Promise.allSettled(running);
@@ -90,7 +91,6 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 	pi.on("agent_settled", (_event, ctx) => {
 		if (!pending.length) return;
 		const groups = reviewGroups(pending);
-		settled.push(...pending);
 		pending = [];
 		task = randomUUID();
 		if (ctx.mode !== "tui") return;
@@ -163,14 +163,16 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 			report: "", status, outcome: "failed", blocked: false, rereview: true, summary,
 		});
 		const saveAttempt = (result: CardResult, durationMs: number) => {
-			// Keep the child link and write the working session last for --continue.
+			// Consecutive manual rounds of one cycle belong together.
+			const last = finished.at(-1);
+			const continues = last?.manual && last.cwd === tree.cwd && last.task?.cycle === current?.cycle;
 			const review: SessionReview = { parentId: ctx.sessionManager.getSessionId(),
 				cwd: tree.cwd, durationMs, attempt, result, ...(via === "cli" && { cli: true }), ...(!via && { manual: true }),
 				...(display && current && { diffSize: size ?? null, task: {
-					// Consecutive manual rounds of one cycle belong together.
-					id: via ? task : `${tree.cwd}:${current.cycle}`, cycle: current.cycle, target: current.target,
+					id: via ? task : continues && last.task ? last.task.id : randomUUID(), cycle: current.cycle, target: current.target,
 					...(reviewsFiles(current) && { files: current.branch }),
 				} }) };
+			// Keep the child link and write the working session last for --continue.
 			pi.appendEntry("pi-review", { sessionId: result.sessionId, ...review });
 			return review;
 		};
@@ -233,8 +235,12 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 				// The status can outlive comment.md, which is replaced on the next attempt.
 				const result = card({ ...shown, report: "" }, current);
 				display?.(result, durationMs, size ?? null);
-				const review = saveAttempt(result, durationMs);
-				if (review.task) (via ? pending : settled).push(review);
+				// A manual card is the only place that shows the report path.
+				const review = saveAttempt(via ? result : { ...result, report: shown.report }, durationMs);
+				if (review.task) {
+					finished.push(review);
+					if (via) pending.push(review);
+				}
 			}
 		}
 	}
@@ -276,9 +282,9 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 				} else if (action === "settings") {
 					await settingsMenu(ctx);
 				} else if (action === "recap") {
-					const last = settled.at(-1)?.task?.id;
+					const last = finished.at(-1)?.task?.id;
 					if (!last) return ctx.ui.notify("No completed review task in this session.");
-					await showRecap(ctx, reviewGroups(settled.filter(review => review.task?.id === last)));
+					await showRecap(ctx, reviewGroups(finished.filter(review => review.task?.id === last)));
 				} else if (action === "history") {
 					const runs = history((await worktree(ctx.cwd)).dir).reverse();
 					if (!runs.length) return ctx.ui.notify("No reviews in this worktree.");

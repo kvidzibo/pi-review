@@ -1006,7 +1006,7 @@ test("only current task review results reach the terminal once at settlement", a
 	assert.equal(notices.length, 3);
 
 	answers.push(reviewDiff, [finish("Manual")]);
-	assert.match(await manualReview(commands.review, ctx), /\[review\] ✓ Clean.*Round 11 · full.*Manual/s);
+	assert.match(await manualReview(commands.review, ctx), /\[review\] ✓ Clean.*Round 11 · full.*Manual.*comment\.md/s);
 	await settle();
 	assert.equal(notices.length, 3);
 
@@ -1019,7 +1019,7 @@ test("only current task review results reach the terminal once at settlement", a
 	assert.match(notices[4], /Failed.*Review failed/s);
 
 	answers.push("400 invalid request");
-	assert.match(await manualReview(commands.review, ctx), /\[review\] × Failed.*Round 14.*Review failed/s);
+	assert.match(await manualReview(commands.review, ctx), /\[review\] × Failed.*Round 14.*Review failed.*comment\.md/s);
 
 	mode("compact");
 	await run(finish("No defects", ["Missing dependency sources"]));
@@ -1076,20 +1076,22 @@ test("manual results stay in the session, fit any width and reach the recap afte
 		answers.push(reviewDiff, [call("finish_review", { summary, limits: [] })]);
 		return runReview(ctx as unknown as ExtensionContext, {});
 	};
-	await agent("By the agent");
-	await events.agent_settled({}, ctx);
+	answers.push(reviewDiff, finishReview());
+	await manualReview(command, ctx);
+	await agent("By the agent"); // Not settled until after the manual reviews.
 	assert.match(await recap(), /By the agent/);
-	notices.length = 0;
 
 	answers.push(reviewDiff, [call("log_an_issue", { disposition: "blocking", severity: "high", title: "Missing timeout", evidence: "Never expires" })], finishReview());
-	assert.match(await manualReview(command, ctx), /Changes required.*Checked code.*R2-F1.*Never expires/s);
+	assert.match(await manualReview(command, ctx), /Changes required.*Checked code.*R3-F1.*Never expires/s);
 	answers.push(reviewDiff, finishReview());
 	await manualReview(command, ctx);
 	assert.deepEqual(notices, []); // Pi replaces a notification when the next one appears.
 	const before = await recap();
-	assert.match(before, /Round 2 .*Changes required.*Round 3 .*✓ Clean.*Never expires/s);
-	assert.doesNotMatch(before, /By the agent|Round 1 /);
+	assert.match(before, /Round 3 .*Changes required.*Round 4 .*✓ Clean.*Never expires/s);
+	assert.doesNotMatch(before, /By the agent|Round [12] /);
 
+	await events.agent_settled({}, ctx);
+	assert.equal(await recap(), before);
 	const file = ctx.sessionManager.getSessionFile()!;
 	ctx.sessionManager.appendMessage({ role: "user", content: "Thanks", timestamp: Date.now() });
 	ctx.sessionManager.appendMessage({ role: "assistant", content: [], timestamp: Date.now() } as any);
@@ -1100,7 +1102,7 @@ test("manual results stay in the session, fit any width and reach the recap afte
 	assert.equal(await recap(), before);
 	const entries = ctx.sessionManager.getEntries().filter(entry => entry.type === "custom");
 	for (const width of [30, 100]) {
-		const card = entryCard(entries[1], width);
+		const card = entryCard(entries[2], width);
 		assert.match(card, /Never\s+expires/);
 		assert.ok(card.split("\n").every(line => visibleWidth(line) <= width));
 	}
