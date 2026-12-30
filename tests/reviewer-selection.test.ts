@@ -245,7 +245,7 @@ test("a slash in the session provider cannot activate Bridge pacing or exhaust a
 });
 
 test("review responses select the next reviewer, not a mid-review switch or a fallback", async t => {
-	const { config, answers, run, updates, diff, finish, ctx, command, notices, cwd, headers, requested, chatUsage } = await fallbackReview(t);
+	const { config, answers, run, updates, diff, finish, ctx, command, cwd, headers, requested, chatUsage } = await fallbackReview(t);
 	const pinned = { adaptive, model: opus, thinking: "low", fallbackModel: "two/team/backup" };
 	config(pinned);
 	const view = () => reviewCard(updates.at(-1)!.details!, theme, cardOptions)
@@ -267,8 +267,7 @@ test("review responses select the next reviewer, not a mid-review switch or a fa
 	assert.deepEqual(requested(), [sonnet, sonnet, sonnet, sonnet]);
 	assert.equal(ctx.model.provider, "one");
 	answers.push(diff, finish);
-	await manualReview(command, ctx);
-	assert.match(notices.at(-1)!, /claude-opus-5-6/);
+	assert.match(await manualReview(command, ctx), /claude-opus-5-6/);
 	assert.deepEqual(requested().slice(-2), [opus, opus]);
 	const path = join(cwd, "models.json");
 	const catalog = JSON.parse(readFileSync(path, "utf8"));

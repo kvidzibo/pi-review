@@ -9,7 +9,7 @@ import { createEventBus, type ExtensionContext, ModelRegistry, ModelRuntime, Ses
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { type Progress } from "../src/schema.ts";
 import { type ProviderResponse } from "@earendil-works/pi-ai";
-import { registerReviews } from "../src/index.ts";
+import { registerReviews, renderEntry } from "../src/index.ts";
 import "./isolated-state.ts";
 
 // Node runs each test file in its own process. Exercise the parent entrypoint even in a child CI shell.
@@ -168,7 +168,8 @@ export async function fallbackReview(t: TestContext, backupReasoning = false) {
 		if (event === "after_provider_response") afterResponse = handler;
 	},
 		registerCommand(name: string, value: any) { if (name === "review") command = value; },
-		appendUsage({ provider }: { provider: string }) { accounted.push(provider); }, appendEntry() {} } as any);
+		appendUsage({ provider }: { provider: string }) { accounted.push(provider); },
+		appendEntry(type: string, data: unknown) { ctx.sessionManager.appendCustomEntry(type, data); } } as any);
 	const ctx = { cwd, sessionManager: SessionManager.create(cwd, join(cwd, "sessions")), mode: "tui", thinkingLevel: "high",
 		ui: { theme, notify(text: string) { notices.push(stripTerminalSequences(text)); }, setStatus() {}, setWidget() {} },
 		model: model("one"), modelRegistry };
@@ -191,18 +192,36 @@ export async function fallbackReview(t: TestContext, backupReasoning = false) {
 		model, headers, requested, chatUsage };
 }
 
-// In the terminal, /review returns at once and reports its result in a notice.
+// In the terminal, /review returns at once. Its result is a session entry; setup errors are notices.
 export async function manualReview(command: any, ctx: any, args = "") {
-	await new Promise<void>((resolve, reject) => {
-		let returned = false;
-		const ui = { ...ctx.ui, notify(...notice: unknown[]) {
-			ctx.ui.notify(...notice);
-			if (returned) resolve();
-			else reject(new Error("/review must return before its result, or Pi holds typed input such as /review stop"));
-		} };
-		command.handler(args, { ...ctx, ui }).then(() => { returned = true; }, reject);
-	});
-	await new Promise(resolve => setImmediate(resolve)); // Let the command clear its running state.
+	const manager: SessionManager = ctx.sessionManager;
+	const append = manager.appendCustomEntry;
+	try {
+		return await new Promise<string>((resolve, reject) => {
+			let returned = false;
+			const done = (text: string) => {
+				if (!returned) reject(new Error("/review must return before its result, or Pi holds typed input such as /review stop"));
+				// Let the command clear its running state.
+				setImmediate(() => resolve(text));
+			};
+			manager.appendCustomEntry = (type, data) => {
+				const id = append.call(manager, type, data);
+				done(entryCard(manager.getEntry(id)));
+				return id;
+			};
+			const ui = { ...ctx.ui, notify(message: string, level?: string) {
+				ctx.ui.notify(message, level);
+				done(message);
+			} };
+			command.handler(args, { ...ctx, ui }).then(() => { returned = true; }, reject);
+		});
+	} finally { manager.appendCustomEntry = append; }
+}
+
+export function entryCard(entry: unknown, width = 100) {
+	const card = renderEntry(entry as any, { expanded: false, keyText: () => "ctrl+o" } as any, theme);
+	assert.ok(card, "expected the entry to stay visible in the transcript");
+	return card.render(width).map(stripTerminalSequences).join("\n");
 }
 
 export function checkReviewPrompt(request: RequestBody, useDefaults: boolean) {
