@@ -137,8 +137,10 @@ function legacyModel(name: string, provider?: string) {
 
 export default async function worker(pi: ExtensionAPI) {
 	if (!process.send || !process.env.PI_REVIEW_WORKER) throw new Error("Expected review worker.");
-	const orphaned = () => process.exit(1);
-	process.once("disconnect", orphaned);
+	let submitted = false;
+	const exitSoon = () => { setTimeout(() => process.exit(), 5_000).unref(); };
+	// If Pi quits after the report, still let this process shut down cleanly.
+	process.once("disconnect", () => submitted ? exitSoon() : process.exit(1));
 	const { base, head, files = false, model: requested, thinking, bash, provider, requireProvider = !!provider, dispositions = false, checkpoint = false } = JSON.parse(process.env.PI_REVIEW_WORKER);
 	const model = typeof requested === "string" ? legacyModel(requested, provider) : requested;
 	if (!model) return send({ type: "failure", error: "Inconsistent review worker model. Check the reviewer and reload Pi." });
@@ -336,6 +338,7 @@ export default async function worker(pi: ExtensionAPI) {
 		// can stop this worker and start the fallback.
 		if (message.stopReason === "error") return send({ type: "answer", message: { ...message, content: [] } });
 		if (report && toolResults.length === 1 && toolResults[0].toolName === "finish_review" && !toolResults[0].isError) {
+			submitted = true;
 			send({ type: "report", report });
 		} else if (++turns >= 60) {
 			fail(ctx, "Reviewer reached the 60-turn limit.");
@@ -352,10 +355,9 @@ export default async function worker(pi: ExtensionAPI) {
 	pi.on("session_shutdown", ({ reason }) => {
 		if (reason !== "quit") return;
 		process.channel?.unref();
-		// Let Pi finish disposal and credential writes, even if the parent quits meanwhile. Print mode otherwise waits
+		// Let Pi finish disposal and credential writes. Print mode otherwise waits
 		// forever if a provider or preset leaves a referenced watcher behind.
-		process.off("disconnect", orphaned);
-		setTimeout(() => process.exit(), 5_000).unref();
+		exitSoon();
 	});
 	send({ type: "ready" });
 }
