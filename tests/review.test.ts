@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -462,6 +462,23 @@ test("grep finds committed text whatever the attributes say, but never binaries"
 	git("config", "core.attributesFile", global);
 	rmSync(join(cwd, ".git", "info", "attributes"));
 	await check();
+});
+
+test("grep prepares its helper repository once and again after a failure", async t => {
+	const { git, cwd } = await fixture(t);
+	const head = git("rev-parse", "HEAD");
+	const empty = join((await worktree(cwd)).dir, "search.git");
+	const search = () => grep(cwd, head, { pattern: "feature" });
+	const files = () => ["HEAD", "config"].map(name => statSync(join(empty, name)).mtimeMs);
+	await Promise.all([search(), search()]);
+	const before = files();
+	await search();
+	await assert.rejects(grep(cwd, head, { pattern: "[" }));
+	await search();
+	assert.deepEqual(files(), before);
+	rmSync(empty, { recursive: true });
+	await assert.rejects(search());
+	assert.equal(await search(), "code:1:feature text\n");
 });
 
 test("grep says when a partial clone lacks some of the files", async t => {

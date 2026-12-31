@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Prepare reviewer searches once per reviewer process instead of before every search. Repeated searches are faster and no longer replace files, which could stall when the disk was busy.
+
 - Return a review as soon as its report arrives. Previously Codex reviews waited about 2 seconds for the server to close its connection. A reviewer process that then exits with an error or has to be killed is logged. See [Data and limits](docs/data.md).
 
 - Keep the result of a manual `/review` in Pi's transcript. Previously the next notification, such as a thinking-level change, replaced it, and resizing could garble it. `/review recap` now includes manual reviews and still works after a reload.
