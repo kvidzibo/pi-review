@@ -100,11 +100,12 @@ export function watchWorker(child: ChildProcess, signal: AbortSignal, minutes: n
 		child.stderr?.destroy();
 	}
 	const abort = () => stop(signal.reason);
-	// The report is in. Neither the time limit nor cancellation may cut off the worker's own shutdown now.
+	// The report is in. The time limit, cancellation or quitting Pi must not cut off the worker's own shutdown now.
 	function release() {
 		if (closed) return;
 		clearTimeout(limit);
 		signal.removeEventListener("abort", abort);
+		process.removeListener("exit", kill);
 		limit = setTimeout(() => stop(new Error("Still running 10 seconds after the report.")), 10_000);
 	}
 	process.once("exit", kill);
