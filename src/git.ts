@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join, posix, resolve } from "node:path";
 import { promisify } from "node:util";
 import { atomic } from "./history.ts";
@@ -261,20 +261,38 @@ export async function readBlob(cwd: string, sha: string, path: string, start: nu
 	const lines = blob.replace(/\n$/, "").split("\n");
 	return `${lines.length} lines. From line ${start}:\n` + lines.slice(start - 1, start + 199).map((line, i) => `${start + i}: ${line}`).join("\n");
 }
-// Attributes can hide text from a search, and Git has no option to ignore .git/info/attributes.
-// Search the same objects through an empty repository, so only file content decides what is binary.
-async function withoutAttributes(cwd: string, args: string[], onStderr: (text: string) => void) {
+// Replacing a file can take seconds when the disk is busy, so leave it alone when nothing changes.
+function keep(path: string, content: string) {
+	try { if (readFileSync(path, "utf8") === content) return; } catch {} // Missing or unreadable: write it.
+	atomic(path, content);
+}
+async function emptyRepository(cwd: string) {
 	const { dir } = await worktree(cwd);
 	const format = (await git(cwd, ["rev-parse", "--show-object-format"])).trim();
 	const objects = (await git(cwd, ["rev-parse", "--git-path", "objects"])).replace(/\n$/, "");
 	// Reuse one beside the history. A stopped review kills its worker before it could clean up a temporary one.
 	const empty = join(dir, "search.git");
 	mkdirSync(join(empty, "refs"), { recursive: true, mode: 0o700 });
-	atomic(join(empty, "HEAD"), "ref: refs/heads/none\n");
-	atomic(join(empty, "config"), `[core]\n\trepositoryFormatVersion = 1\n\tbare = true\n[extensions]\n\tobjectFormat = ${format}\n`);
-	return git(empty, ["-c", "core.attributesFile=/dev/null", ...args], true, undefined,
-		// Callers match Git's messages, so keep them in English without changing how text is matched.
-		{ env: { GIT_DIR: empty, GIT_OBJECT_DIRECTORY: resolve(cwd, objects), GIT_ATTR_NOSYSTEM: "1", LANGUAGE: "C" }, onStderr });
+	keep(join(empty, "HEAD"), "ref: refs/heads/none\n");
+	keep(join(empty, "config"), `[core]\n\trepositoryFormatVersion = 1\n\tbare = true\n[extensions]\n\tobjectFormat = ${format}\n`);
+	return { empty, objects: resolve(cwd, objects) };
+}
+// Concurrent and later searches share one preparation per worktree.
+const prepared = new Map<string, ReturnType<typeof emptyRepository>>();
+// Attributes can hide text from a search, and Git has no option to ignore .git/info/attributes.
+// Search the same objects through an empty repository, so only file content decides what is binary.
+async function withoutAttributes(cwd: string, args: string[], onStderr: (text: string) => void) {
+	let ready = prepared.get(cwd);
+	if (!ready) prepared.set(cwd, ready = emptyRepository(cwd));
+	try {
+		const { empty, objects } = await ready;
+		return await git(empty, ["-c", "core.attributesFile=/dev/null", ...args], true, undefined,
+			// Callers match Git's messages, so keep them in English without changing how text is matched.
+			{ env: { GIT_DIR: empty, GIT_OBJECT_DIRECTORY: objects, GIT_ATTR_NOSYSTEM: "1", LANGUAGE: "C" }, onStderr });
+	} catch (error) {
+		prepared.delete(cwd); // The repository may have been removed or damaged. Prepare it again next time.
+		throw error;
+	}
 }
 
 // Safe to show the reviewer: it only contains its own pattern.
