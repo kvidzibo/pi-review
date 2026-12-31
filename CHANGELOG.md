@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Return a review as soon as its report arrives. Previously Codex reviews waited about 2 seconds for the server to close its connection. A reviewer process that then exits with an error or has to be killed is logged. See [Data and limits](docs/data.md).
+
 - Keep the result of a manual `/review` in Pi's transcript. Previously the next notification, such as a thinking-level change, replaced it, and resizing could garble it. `/review recap` now includes manual reviews and still works after a reload.
 
 - Let `/review stop` cancel a manual `/review` in Pi's terminal. Previously Pi held the command until the paid review had finished. You can now also keep chatting during the review, and a second `/review` is refused instead of queued.

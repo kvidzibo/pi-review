@@ -10,6 +10,7 @@ import { Worker } from "node:worker_threads";
 import { createEventBus, type ExtensionContext, SessionManager } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { reviewCard } from "../src/card.ts";
+import { logPath } from "../src/log.mjs";
 import { history } from "../src/history.ts";
 import { result as resultSchema, type Result } from "../src/schema.ts";
 import { reviewNotice, taskSummary } from "../src/summary.ts";
@@ -223,6 +224,33 @@ test("cancellation and IPC disconnect end a worker waiting for its checkpoint", 
 		assert.equal(result.findings.length, 1);
 		assert.equal(requests.splice(0).length, 1);
 	}
+});
+
+test("a submitted report returns before the worker exits and a bad exit is logged", { skip: process.platform === "win32", timeout: 25_000 }, async t => {
+	const { answers, run, diff, finish } = await fallbackReview(t);
+	const { fork } = childProcess;
+	let child!: childProcess.ChildProcess;
+	const mock = t.mock.method(childProcess, "fork", (...args: Parameters<typeof fork>) => {
+		child = fork(...args);
+		child.on("message", (event: { type: string }) => { if (event.type === "report") child.kill("SIGSTOP"); });
+		return child;
+	});
+	syncBuiltinESMExports();
+	t.after(() => { child.kill("SIGKILL"); });
+	answers.push(diff, finish);
+	const controller = new AbortController();
+	const { details } = await run(controller.signal).finally(() => {
+		mock.mock.restore();
+		syncBuiltinESMExports();
+	});
+	assert.equal(details.outcome, "clean", details.summary);
+	controller.abort();
+	await new Promise(resolve => setTimeout(resolve, 100));
+	assert.equal(child.signalCode, null, "Cancelling a returned review must not kill its worker.");
+	child.kill("SIGKILL");
+	await once(child, "close");
+	const exits = readFileSync(logPath(), "utf8").trim().split("\n").map(line => JSON.parse(line)).filter(entry => entry.event === "exit");
+	assert.deepEqual(exits.map(({ sessionId, error }) => ({ sessionId, error })), [{ sessionId: details.sessionId, error: "Exited (SIGKILL)." }]);
 });
 
 test("an unwritable initial report consumes no attempt and never starts a reviewer", async t => {
