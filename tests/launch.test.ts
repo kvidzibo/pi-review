@@ -175,3 +175,19 @@ test("the worker process group is stopped if a descendant holds stderr open", { 
 	await assert.rejects(watchWorker(child, new AbortController().signal, 60).done, /output streams did not close/);
 	assert.ok(kill.mock.calls.some(({ arguments: [pid, signal], error }) => pid === -child.pid! && signal === "SIGKILL" && !error));
 });
+
+test("a worker still running 10 seconds after its report is killed, past the original time limit", async t => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { detached: true, stdio: ["ignore", "ignore", "pipe"] });
+	const listeners = process.listenerCount("exit");
+	const task = watchWorker(child, new AbortController().signal, 0.1);
+	task.started();
+	task.release();
+	assert.equal(process.listenerCount("exit"), listeners, "Quitting Pi must not kill a worker that is shutting down.");
+	const killed = assert.rejects(task.done, /Still running 10 seconds after the report/);
+	t.mock.timers.tick(9_999);
+	assert.equal(task.stopped, false);
+	t.mock.timers.tick(1);
+	await killed;
+	assert.equal(child.signalCode, "SIGKILL");
+});

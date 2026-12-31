@@ -86,7 +86,7 @@ export class ReviewTimeout extends Error {}
 export function watchWorker(child: ChildProcess, signal: AbortSignal, minutes: number) {
 	let failure: Error | undefined, drain: NodeJS.Timeout | undefined, closed = false;
 	const deadline = setTimeout(() => stop(new Error("Pi review worker startup timed out.")), 30_000);
-	const limit = setTimeout(() => stop(new ReviewTimeout(`Review reached the ${minutes}-minute limit.`)), minutes * 60_000);
+	let limit = setTimeout(() => stop(new ReviewTimeout(`Review reached the ${minutes}-minute limit.`)), minutes * 60_000);
 	function kill() {
 		if (!child.pid) return;
 		if (process.platform === "win32") { child.kill("SIGKILL"); return; }
@@ -100,6 +100,14 @@ export function watchWorker(child: ChildProcess, signal: AbortSignal, minutes: n
 		child.stderr?.destroy();
 	}
 	const abort = () => stop(signal.reason);
+	// The report is in. The time limit, cancellation or quitting Pi must not cut off the worker's own shutdown now.
+	function release() {
+		if (closed) return;
+		clearTimeout(limit);
+		signal.removeEventListener("abort", abort);
+		process.removeListener("exit", kill);
+		limit = setTimeout(() => stop(new Error("Still running 10 seconds after the report.")), 10_000);
+	}
 	process.once("exit", kill);
 	signal.addEventListener("abort", abort, { once: true });
 	// Avoid including spawn arguments in diagnostics.
@@ -128,5 +136,5 @@ export function watchWorker(child: ChildProcess, signal: AbortSignal, minutes: n
 		});
 	});
 	if (signal.aborted) abort();
-	return { done, stop, started: () => clearTimeout(deadline), get stopped() { return !!failure; } };
+	return { done, stop, release, started: () => clearTimeout(deadline), get stopped() { return !!failure; } };
 }

@@ -11,6 +11,7 @@ import { defaultSavingModel, type AdaptiveReviewer } from "./adaptive.ts";
 import { reviewsFiles, type Assignment, type Reviewer } from "./review.ts";
 import { providerFailure, ProviderFailure, quota } from "./fallback.ts";
 import { launchOptions, ReviewTimeout, watchWorker } from "./launch.ts";
+import { logRun } from "./log.mjs";
 import { reviewTools, type Event } from "./worker.ts";
 
 const defaultMethodology = `Assess the entire review range for concrete correctness, security and regression risks. Inspect relevant callers, guards and tests before reporting. For a fix-only patch, check the fixes and regressions they introduce. Ignore style, speculation and unrelated pre-existing issues.
@@ -161,7 +162,8 @@ export async function createReviewer(events: EventBus, ctx: Pick<ExtensionContex
 			{ cwd, env: { ...plan.env, PI_SUBAGENT_DEPTH: "1", PI_REVIEW_WORKER: JSON.stringify(setup) },
 				detached: process.platform !== "win32", windowsHide: true, execArgv: [], stdio: ["pipe", "ignore", "pipe", "ipc"] });
 
-		let report: Awaited<ReturnType<Reviewer>> | undefined;
+		let submit!: (report: Awaited<ReturnType<Reviewer>>) => void;
+		const submitted = new Promise<Awaited<ReturnType<Reviewer>>>(resolve => { submit = resolve; });
 		let lastError: Error | undefined;
 		let diagnostics = "", started = false;
 		const task = watchWorker(child, signal, settings.timeLimitMinutes);
@@ -188,20 +190,32 @@ export async function createReviewer(events: EventBus, ctx: Pick<ExtensionContex
 					log(event.finding);
 					if (event.id !== undefined && !task.stopped) child.send({ id: event.id, output: "" });
 					break;
-				case "report": report = event.report; break;
+				case "report":
+					// Closing the provider connection can take seconds. Let the worker exit on its own.
+					submit(event.report);
+					task.release();
+					void task.done.then(code => { if (code !== 0) logExit(`Exited (${code}).`); }, error => logExit(String(error)));
+					break;
 				case "failure": task.stop(new Error(event.error)); break;
 				case "bash": throw new Error("Bash unavailable.");
 			}
+		}
+		function logExit(error: string) {
+			logRun({ event: "exit", sessionId: session?.getSessionId(), pid: child.pid, cwd, head: run.head, model: modelName(model),
+				error, stderr: stripVTControlCharacters(diagnostics).trim() || undefined });
 		}
 		child.stderr!.setEncoding("utf8").on("data", chunk => { diagnostics = (diagnostics + chunk).slice(-2048); });
 		child.on("message", event => { void handle(event as Event).catch(task.stop); });
 		child.stdin!.on("error", task.stop);
 		let code: number | string;
-		try { code = await task.done; }
-		catch (error) {
+		try {
+			const ended = await Promise.race([submitted, task.done]);
+			if (typeof ended === "object") return ended;
+			code = ended;
+		} catch (error) {
 			if (!(error instanceof ReviewTimeout)) throw error;
 			// Keep logged findings and record a coverage gap. A fallback could run just as long.
-			return report ?? { summary: error.message, limits: ["Stopped at the time limit before finish_review. Coverage unknown."] };
+			return { summary: error.message, limits: ["Stopped at the time limit before finish_review. Coverage unknown."] };
 		}
 		if (lastError) throw lastError;
 		const error = stripVTControlCharacters(diagnostics).trim();
@@ -210,8 +224,7 @@ export async function createReviewer(events: EventBus, ctx: Pick<ExtensionContex
 		}
 		if (!started) throw new Error(error || "Review prompt was not started.");
 		if (code !== 0) throw new Error(error || `Pi review worker exited (${code}).`);
-		if (!report) throw new Error("Reviewer did not call finish_review. Coverage unknown.");
-		return report;
+		throw new Error("Reviewer did not call finish_review. Coverage unknown.");
 	}
 	return { reviewer, thinking, model: name, pace };
 }
