@@ -10,12 +10,14 @@ import { Worker } from "node:worker_threads";
 import { createEventBus, type ExtensionContext, SessionManager } from "@earendil-works/pi-coding-agent";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
 import { reviewCard } from "../src/card.ts";
+import { runCode } from "../src/codemode.ts";
 import { logPath } from "../src/log.mjs";
 import { history } from "../src/history.ts";
 import { result as resultSchema, type Result } from "../src/schema.ts";
 import { reviewNotice, taskSummary } from "../src/summary.ts";
 import { Value } from "typebox/value";
 import extension, { registerReviews } from "../src/index.ts";
+import { reviewTools } from "../src/worker.ts";
 import { theme, call, mockProvider, featureRepo, onLaunch, verifyPreset, fallbackReview, editWorkerPrimary, finishReview, manualReview, reviewDiff } from "./extension-helpers.ts";
 
 test("native review streams cards, cancels the worker, records one result and shares the recap", async t => {
@@ -305,6 +307,41 @@ test("pinned file chunks cannot replace outstanding diff pages", async t => {
 	assert.match(JSON.stringify(replies[4]), /last page/);
 });
 
+test("Codemode searches for patterns as the script wrote them", async () => {
+	const { inspections } = reviewTools(false);
+	const searched = async (code: string) => {
+		const patterns: unknown[] = [];
+		const { isError, output } = await runCode(code, inspections, async (_name, args) => { patterns.push(args.pattern); return ""; }, AbortSignal.timeout(10_000));
+		assert.equal(isError, false, output);
+		return patterns;
+	};
+	const grep = (pattern: string, rest = "") => searched(`await tools.grep({pattern:${pattern}${rest}})`);
+	for (const [source, pattern] of [
+		[String.raw`'\.refresh\(true\)'`, String.raw`\.refresh\(true\)`],
+		[String.raw`"\bon\(\"x\""`, String.raw`\bon\("x"`],
+		[String.raw`'empty\x27|it\.'`, String.raw`empty'|it\.`],
+		// Already escaped for JavaScript.
+		[String.raw`'open\\(|a\\.b'`, String.raw`open\(|a\.b`],
+		[String.raw`'url\\\(\\\s'`, String.raw`url\(\s`],
+		["String.raw`open\\(`", String.raw`open\(`],
+		// Scripts that add the escape themselves.
+		[String.raw`'run\('.replace('(', '\\(')`, String.raw`run\(`],
+		[String.raw`'run\('.replace('(', '[(]')`, "run[(]"],
+		["`${'a'}\\\\.b`", String.raw`a\.b`],
+	]) assert.deepEqual(await grep(source), [pattern], source);
+	assert.deepEqual(await grep(String.raw`'open\('`, ",literal:true"), ["open("]);
+	// The same value written both ways is ambiguous, so it stays as JavaScript reads it.
+	for (const plain of ["'a.b'", "String.raw`a.b`"]) {
+		assert.deepEqual(await searched(`for (const pattern of [${plain}, 'a\\.b']) await tools.grep({pattern});`), ["a.b", "a.b"]);
+	}
+	assert.deepEqual(await searched("text(`Callers don't: ${await tools.grep({pattern:'a\\.b'})} isn't ${await tools.grep({pattern:'c\\.d'})}`);"), [String.raw`a\.b`, String.raw`c\.d`]);
+	// Quotes in comments and regex literals don't hide later strings. Other strings keep their JavaScript meaning.
+	assert.deepEqual(await searched(String.raw`// don't
+		const clean = s => { return /'/.test(s) ? s.replace(/'/g, '') : s; };
+		const names = 'a.b'.split('\.').map(clean);
+		for (const pattern of [...names, 'c\.d']) await tools.grep({pattern});`), ["a", "b", String.raw`c\.d`]);
+});
+
 test("Codemode batches pinned reads without Bash, diff access or report submission", async t => {
 	const trace = process.env.GIT_TRACE;
 	process.env.GIT_TRACE = "1"; // Workers inherit it. Traces precede Git's own errors.
@@ -320,7 +357,7 @@ test("Codemode batches pinned reads without Bash, diff access or report submissi
 		script('return "x".repeat(20000)'),
 		script('for (let i = 0; i < 17; i++) await tools.ls({});'),
 		script('text("x".repeat(20000)); throw new Error("final diagnostic")'),
-		script("return tools.grep({pattern:'text\\[',path:'code'})"),
+		script("return tools.grep({pattern:'text[',path:'code'})"),
 		script("return tools.grep({pattern:'text',path:'../secret'})")],
 		finish, diff, finish);
 	const { result } = await run();
@@ -341,7 +378,6 @@ test("Codemode batches pinned reads without Bash, diff access or report submissi
 	assert.equal(saved[6].isError, true);
 	assert.match(JSON.stringify(results[6]), /Truncated.*final diagnostic/);
 	assert.ok(JSON.stringify(results[6]).length < 17000);
-	// The message shows the pattern after JavaScript dropped its backslash.
 	assert.equal(saved[7].isError, true);
 	assert.match(JSON.stringify(results[7]), /Invalid regex .*text\[.*literal: true.*String\.raw/);
 	assert.match(JSON.stringify(results[8]), /Read failed/);
