@@ -322,7 +322,7 @@ test("Codemode searches for patterns as the script wrote them", async () => {
 		[String.raw`'empty\x27|it\.'`, String.raw`empty'|it\.`],
 		// Already escaped for JavaScript.
 		[String.raw`'open\\(|a\\.b'`, String.raw`open\(|a\.b`],
-		[String.raw`'url\\\('`, String.raw`url\(`],
+		[String.raw`'url\\\(\\\s'`, String.raw`url\(\s`],
 		["String.raw`open\\(`", String.raw`open\(`],
 		// Scripts that add the escape themselves.
 		[String.raw`'run\('.replace('(', '\\(')`, String.raw`run\(`],
@@ -331,7 +331,9 @@ test("Codemode searches for patterns as the script wrote them", async () => {
 	]) assert.deepEqual(await grep(source), [pattern], source);
 	assert.deepEqual(await grep(String.raw`'open\('`, ",literal:true"), ["open("]);
 	// The same value written both ways is ambiguous, so it stays as JavaScript reads it.
-	assert.deepEqual(await searched(String.raw`for (const pattern of ['a.b', 'a\.b']) await tools.grep({pattern});`), ["a.b", "a.b"]);
+	for (const plain of ["'a.b'", "String.raw`a.b`"]) {
+		assert.deepEqual(await searched(`for (const pattern of [${plain}, 'a\\.b']) await tools.grep({pattern});`), ["a.b", "a.b"]);
+	}
 	// Quotes in comments and regex literals don't hide later strings. Other strings keep their JavaScript meaning.
 	assert.deepEqual(await searched(String.raw`// don't
 		const clean = s => { return /'/.test(s) ? s.replace(/'/g, '') : s; };
