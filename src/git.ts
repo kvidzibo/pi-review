@@ -335,7 +335,14 @@ export async function grep(cwd: string, sha: string, query: { pattern: string; p
 	} catch (error) {
 		if (!(error instanceof InvalidPattern)) throw error;
 		// Skip parentheses that are already escaped or inside a bracket expression.
-		const repaired = pattern.replace(/\\.|\[\^?\]?(?:\[:\w+:\]|[^\]])*\]|[()]/g, part => /^[()]$/.test(part) ? `\\${part}` : part);
+		const parts = pattern.match(/\\.|\[\^?\]?(?:\[:\w+:\]|[^\]])*\]|[^]/g) ?? [];
+		const open: number[] = [], unmatched: number[] = [];
+		parts.forEach((part, i) => {
+			if (part === "(") open.push(i);
+			else if (part === ")" && open.pop() === undefined) unmatched.push(i);
+		});
+		for (const i of [...open, ...unmatched]) parts[i] = `\\${parts[i]}`;
+		const repaired = parts.join("");
 		if (repaired === pattern) throw error;
 		return `[Invalid regex ${JSON.stringify(query.pattern)}. Searched with literal parentheses instead: ${repaired}]\n${await search(repaired)}`;
 	}

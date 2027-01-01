@@ -398,6 +398,7 @@ test("grep repairs patterns that lost their backslashes in script strings", asyn
 	const search = (pattern: string) => grep(cwd, head, { pattern, path: "calls" });
 	assert.equal(await search("\bstart\b"), "calls:1:start(1)\n");
 	assert.equal(await search("\bstart("), `[Invalid regex "\\bstart(". Searched with literal parentheses instead: \\bstart\\(]\ncalls:1:start(1)\n`);
+	assert.match(await search("(re|un)start("), /instead: \(re\|un\)start\\\(\]\ncalls:2:restart\(2\)\n$/);
 	// Existing escapes and bracket expressions keep their meaning.
 	assert.match(await search("restart\\([(2]("), /instead: restart\\\(\[\(2\]\\\(\]\nNo matches$/);
 	assert.equal(await grep(cwd, head, { pattern: "\bstart", path: "calls", literal: true }), "No matches");

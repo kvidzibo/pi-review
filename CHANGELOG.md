@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Search for the regex a reviewer's script wrote, such as `'\.open\('`. Previously JavaScript dropped the backslashes, so the search could miss matching lines without saying so. Repairing an invalid regex now escapes only unmatched parentheses.
+
 - Prepare reviewer searches once per reviewer process instead of before every search. Repeated searches are faster and no longer replace files, which could stall when the disk was busy.
 
 - Return a review as soon as its report arrives. Previously Codex reviews waited about 2 seconds for the server to close its connection. A reviewer process that then exits with an error or has to be killed is logged. See [Data and limits](docs/data.md).
