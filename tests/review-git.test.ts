@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { ancestor, diffSize, gitInspector, grep, inspectionLimit, listTree, readBlob, worktree } from "../src/git.ts";
+import { ancestor, diffSize, gitInspector, grep, inspectionLimit, listTree, pageLimit, readBlob, worktree } from "../src/git.ts";
 import { done, fixture } from "./review-helpers.ts";
 
 test("reviewer Git stays within the pinned range, including when HEAD moves", async t => {
@@ -329,7 +329,7 @@ test("paged diffs reproduce the pinned patch even when Git order changes after p
 		let assembled = "";
 		for (let page = 1; ; page++) {
 			const output = await inspect({ operation: "diff", page });
-			assert.ok(output.length <= inspectionLimit);
+			assert.ok(output.length <= pageLimit);
 			const notice = `\n[Continue with page ${page + 1} and the same arguments.]`;
 			if (!output.endsWith(notice)) {
 				assembled += output;
@@ -349,7 +349,7 @@ test("paged diffs reproduce the pinned patch even when Git order changes after p
 
 test("a changed diff prefix requires restarting coverage for that scope", async t => {
 	const { cwd, git, head, change } = await fixture(t);
-	const tip = change("longer line for pagination\n".repeat(800));
+	const tip = change("longer line for pagination, padded to fill one large page\n".repeat(800));
 	const { inspect, remaining } = await gitInspector(cwd, head, tip);
 	const diff = (page: number) => inspect({ operation: "diff", path: "code", page });
 	git("config", "diff.noprefix", "false");
@@ -370,9 +370,9 @@ test("large patches are requested in pages; skipping a page cannot complete a di
 	const result = await run(async ({ inspection: { inspect, remaining } }) => {
 		const diff = (page: number) => inspect({ operation: "diff", page });
 		assert.match(await diff(1), /Continue with page 2/);
-		assert.match(await diff(26), /end\n$/);
+		assert.match(await diff(11), /end\n$/);
 		assert.equal(remaining.size, 9);
-		for (let page = 2; page <= 26; page++) await diff(page);
+		for (let page = 2; page <= 11; page++) await diff(page);
 		assert.equal(remaining.size, 0);
 		return done;
 	});

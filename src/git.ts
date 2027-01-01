@@ -8,6 +8,8 @@ import { atomic } from "./history.ts";
 const exec = promisify(execFile);
 const gitOptions = ["--no-pager", "--no-replace-objects", "-c", "core.fsmonitor=false"];
 export const inspectionLimit = 16000;
+// The reviewer reads every page, and each one costs a model turn. Claude Bridge drops results above 50,000 characters.
+export const pageLimit = 40000;
 const env: NodeJS.ProcessEnv = { ...process.env, GIT_NO_LAZY_FETCH: "1", GIT_OPTIONAL_LOCKS: "0" };
 for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX", "GIT_ATTR_SOURCE"]) delete env[key];
 
@@ -236,7 +238,7 @@ async function* compactDiff(chunks: AsyncIterable<string>) {
 
 // Stream past earlier pages rather than buffering a potentially very large patch.
 async function gitPage(chunks: AsyncIterable<string>, page: number) {
-	let size = inspectionLimit - 80; // Reserve space for the continuation notice.
+	let size = pageLimit - 80; // Reserve space for the continuation notice.
 	let skip = (page - 1) * size;
 	const prefix = createHash("sha256");
 	let text = "";

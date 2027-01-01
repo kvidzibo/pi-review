@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Send diffs and lists of changed files to the reviewer in pages of up to 40,000 characters instead of 16,000. Large diffs take fewer model turns, so their reviews finish sooner. Other results keep their limits.
+
 ## 0.4.1
 
 - Refuse an agent's review of commits while tracked files have uncommitted changes, and tell the agent to commit first. Previously a review started beside a commit could review the old code and only warn about it. Manual `/review` and reviews of named files are unchanged.

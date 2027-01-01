@@ -29,7 +29,7 @@ const whileDirty = (cwd: string, turn: ReturnType<typeof call>[]) => () => {
 
 test("pinned file chunks cannot replace outstanding diff pages", async t => {
 	const { cwd, git, answers, requests, ctx, run, diff, finish } = await fallbackReview(t);
-	writeFileSync(join(cwd, "code"), "x".repeat(18000) + "\nlast page\n");
+	writeFileSync(join(cwd, "code"), "x".repeat(45000) + "\nlast page\n");
 	git("commit", "-qam", "long patch");
 	const finding = { disposition: "blocking", severity: "high", title: "Broken", evidence: "Missing type", file: "code", line: 1 };
 	answers.push(whileDirty(cwd, [call("read_file", { path: "code" }), call("read_file", { path: "code", start: 2 }), ...diff]),
@@ -131,7 +131,7 @@ test("Codemode batches pinned reads without Bash, diff access or report submissi
 test("file reviews require the whole file and use report instructions", async t => {
 	const { cwd } = featureRepo(t);
 	writeFileSync(join(cwd, ".git", "info", "exclude"), "report.svg\n");
-	writeFileSync(join(cwd, "report.svg"), "claim\n".repeat(3000) + "conclusion\n");
+	writeFileSync(join(cwd, "report.svg"), "claim\n".repeat(7500) + "conclusion\n");
 	const runReview = registerReviews({ registerCommand() {}, on() {}, appendUsage() {}, appendEntry() {} } as any);
 	const { answers, requests, modelRegistry, model } = await mockProvider(t, cwd);
 	const ctx = { cwd, sessionManager: SessionManager.inMemory(cwd), model: model(), modelRegistry } as unknown as ExtensionContext;
@@ -156,7 +156,7 @@ test("file reviews require the whole file and use report instructions", async t 
 
 test("diff pages report outstanding paths and other limits cannot hide missing diffs", async t => {
 	const { cwd, git } = featureRepo(t);
-	writeFileSync(join(cwd, "large"), "x".repeat(18000) + "end\n");
+	writeFileSync(join(cwd, "large"), "x".repeat(45000) + "end\n");
 	git("add", "large"); git("commit", "-qm", "add large");
 	const runReview = registerReviews({ registerCommand() {}, on() {}, appendUsage() {}, appendEntry() {} } as any);
 	const { answers, requests, modelRegistry, model } = await mockProvider(t, cwd);
