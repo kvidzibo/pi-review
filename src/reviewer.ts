@@ -33,8 +33,8 @@ function instructions(replaceMethodology: boolean, files: boolean) {
 		: "the committed changes in the specified worktree";
 	const blocking = files
 		? "false, contradicted or unsupported claims, assumptions or reasoning that could change a conclusion, recommendation or action"
-		: "correctness or security defects, regressions and material test coverage gaps, even low-severity defects";
-	const advisory = files ? "immaterial inaccuracies, wording, structure" : "optional cleanup, redundant tests";
+		: "correctness or security defects, regressions, and user-visible logic or bug fixes with no test, even low-severity defects";
+	const advisory = files ? "immaterial inaccuracies, wording, structure" : "optional cleanup, redundant or incomplete tests, untested internals";
 	const severity = files
 		? "Use critical if acting on the error risks serious data loss or a security breach; high if it overturns a main conclusion; medium if it materially changes a secondary conclusion; low for minor errors."
 		: "Use critical for serious data loss, security breach or broken core flow; high for likely user-visible failure without a workaround; medium for substantive uncommon failures or ones with a workaround; low for minor issues.";

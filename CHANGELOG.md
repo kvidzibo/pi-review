@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Block on missing tests only when user-visible logic or a bug fix has none. Incomplete tests and untested internals are now advisory, so they no longer require changes or count toward another review.
+
 - Send diffs and lists of changed files to the reviewer in pages of up to 40,000 characters instead of 16,000. Large diffs take fewer model turns, so their reviews finish sooner. Other results keep their limits.
 
 ## 0.4.1
