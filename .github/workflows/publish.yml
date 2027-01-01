@@ -1,28 +1,53 @@
-name: Publish
+name: Publish to npm
+
 on:
-  workflow_dispatch:
-    inputs:
-      version:
-        description: Exact package version on main
-        required: true
-        type: string
+  push:
+    branches: [main]
+
 permissions:
   contents: read
-  id-token: write
-concurrency: npm-publish
+
+concurrency:
+  group: npm-publish
+  queue: max
+
 jobs:
+  test:
+    uses: ./.github/workflows/test.yml
+
   publish:
-    if: github.ref == 'refs/heads/main'
+    needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
-      - name: Verify version
-        env:
-          EXPECTED: ${{ inputs.version }}
-        run: node -e 'if (require("./package.json").version !== process.env.EXPECTED) process.exit(1)'
-      - run: npm ci --ignore-scripts
-      - run: npm publish --access public --provenance
+          package-manager-cache: false
+      - name: Publish if version is new
+        run: |
+          set -euo pipefail
+          NAME=$(node -p "require('./package.json').name")
+          VERSION=$(node -p "require('./package.json').version")
+          # A registry error must not be treated as an unpublished version.
+          VERSIONS=$(npm view "$NAME" versions --json)
+          PUBLISHED=$(VERSIONS="$VERSIONS" VERSION="$VERSION" node --input-type=module <<'NODE'
+          const versions = JSON.parse(process.env.VERSIONS);
+          if (!Array.isArray(versions) || !versions.every(v => typeof v === 'string')) {
+            throw new Error('Unexpected npm versions response');
+          }
+          console.log(versions.includes(process.env.VERSION));
+          NODE
+          )
+          if [ "$PUBLISHED" = true ]; then
+            echo "Skip: $NAME@$VERSION already on npm"
+          else
+            npm publish --ignore-scripts --access public --provenance
+          fi
