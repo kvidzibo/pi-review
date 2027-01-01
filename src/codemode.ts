@@ -8,10 +8,11 @@ const escapes: Record<string, string> = { n: "\n", r: "\r", t: "\t", v: "\v", f:
 
 // JavaScript reads "\.open\(" as ".open(", a different regex. Map what each string becomes to what its author wrote.
 // Restoring only patterns that equal a whole string leaves the script's other text, and patterns it escapes itself, alone.
-function writtenPatterns(code: string) {
-	const written = new Map<string, string>();
+function writtenPatterns(code: string, written = new Map<string, string>()) {
 	for (const [, raw, quote, body] of code.matchAll(strings)) {
 		if (raw === undefined && !quote) continue;
+		// Searches can sit inside the ${} of a template.
+		if (quote === "`") for (const expression of body.split("${").slice(1)) writtenPatterns(expression, written);
 		// "\\\(" already reaches grep as "\(".
 		const read = (keep: boolean) => body.replace(/\\{3}(?=[^\\nrtvfbxu0])|\\(?:x([\da-fA-F]{2})|u([\da-fA-F]{4})|([^]))/g, (escape, x, u, char) =>
 			x || u ? String.fromCharCode(parseInt(x ?? u, 16))

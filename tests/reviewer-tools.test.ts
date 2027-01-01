@@ -334,6 +334,7 @@ test("Codemode searches for patterns as the script wrote them", async () => {
 	for (const plain of ["'a.b'", "String.raw`a.b`"]) {
 		assert.deepEqual(await searched(`for (const pattern of [${plain}, 'a\\.b']) await tools.grep({pattern});`), ["a.b", "a.b"]);
 	}
+	assert.deepEqual(await searched("text(`Callers don't: ${await tools.grep({pattern:'a\\.b'})} isn't ${await tools.grep({pattern:'c\\.d'})}`);"), [String.raw`a\.b`, String.raw`c\.d`]);
 	// Quotes in comments and regex literals don't hide later strings. Other strings keep their JavaScript meaning.
 	assert.deepEqual(await searched(String.raw`// don't
 		const clean = s => { return /'/.test(s) ? s.replace(/'/g, '') : s; };
