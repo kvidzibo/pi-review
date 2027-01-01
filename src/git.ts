@@ -53,7 +53,7 @@ export async function namedRef(cwd: string, target: string, signal?: AbortSignal
 	return (await git(cwd, ["-c", "core.warnAmbiguousRefs=false", "rev-parse", "--symbolic-full-name", target, "--"], false, signal)).startsWith("refs/");
 }
 export async function branch(cwd: string, signal?: AbortSignal) {
-	return (await git(cwd, ["symbolic-ref", "-q", "HEAD"], true, signal)).trim() || "detached";
+	return (await git(cwd, ["symbolic-ref", "-q", "HEAD"], true, signal)).replace(/\n$/, "") || "detached";
 }
 export async function defaultTarget(cwd: string, signal?: AbortSignal) {
 	const remotes = (await git(cwd, ["remote"], false, signal)).trim().split("\n").filter(Boolean);
