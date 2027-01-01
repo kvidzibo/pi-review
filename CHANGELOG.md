@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Send diffs to the reviewer in pages of up to 40,000 characters instead of 16,000. Large diffs take fewer model turns, so their reviews finish sooner. Other results keep their limits.
+- Send diffs and lists of changed files to the reviewer in pages of up to 40,000 characters instead of 16,000. Large diffs take fewer model turns, so their reviews finish sooner. Other results keep their limits.
 
 ## 0.4.1
 
