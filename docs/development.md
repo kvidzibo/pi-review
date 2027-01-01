@@ -6,4 +6,4 @@ Run `npm ci --ignore-scripts`, `npm test` and `npm pack --dry-run`. Tests use te
 
 The font uses [Octicons](https://github.com/primer/octicons)' `code-review-16.svg` from `@primer/octicons` 19.44.0 ([MIT](../fonts/LICENSE-Octicons.txt)). Rebuild it with `uv run --with fonttools==4.69.1 fonts/build.py`. No Python dependency is needed at runtime.
 
-npm trusted publishing must allow `publish.yml` in `kvidzibo/pi-review` to publish. After merging the version bump and changelog, dispatch **Publish** on `main` with the exact version. It verifies the version, runs tests via `prepublishOnly` and publishes with provenance. PRs and pushes alone never publish.
+Merging a version bump to `main` releases it. Update the lockfile and add the version to the changelog in the same PR. **Publish to npm** runs the tests on every push to `main`, then publishes with provenance if the version isn't on npm yet. npm trusted publishing must allow `publish.yml` in `kvidzibo/pi-review` to publish.
