@@ -15,7 +15,7 @@ import { taskSummary } from "../src/summary.ts";
 import { getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 import { Value } from "typebox/value";
 import extension, { parseSettings, registerReviews } from "../src/index.ts";
-import { testTheme, theme, cardOptions, call, mockProvider, isolatedAgentDir, featureRepo, onLaunch, verifyPreset, finishReview, manualReview, entryCard, reviewDiff } from "./extension-helpers.ts";
+import { testTheme, theme, cardOptions, call, mockProvider, isolatedAgentDir, fallbackReview, featureRepo, onLaunch, verifyPreset, finishReview, manualReview, entryCard, reviewDiff } from "./extension-helpers.ts";
 
 test("manifest loads in an isolated Pi instance", async t => {
 	const agentDir = isolatedAgentDir(t);
@@ -1136,6 +1136,22 @@ test("the central log records completed and rejected reviews without worktree hi
 	const unlogged = await run({ ...ctx, hasUI: true, ui: { notify: (message: string) => warnings.push(message) } } as unknown as ExtensionContext, { cwd });
 	assert.equal(unlogged.result.status, "completed", unlogged.result.summary);
 	assert.match(warnings.join(), /^Could not write the review log: /);
+});
+
+test("agent reviews wait for the commit, unlike manual and file reviews", async t => {
+	const { cwd, git, answers, ctx, command, runReview, diff, finish } = await fallbackReview(t);
+	const review = (args = {}) => runReview(ctx as unknown as ExtensionContext, args);
+	writeFileSync(join(cwd, "code"), "newer text\n");
+	await assert.rejects(review(), /^Error: Not reviewed: 1 tracked file has uncommitted changes, such as code\. Commit your changes first\./);
+	answers.push(diff, finish);
+	assert.equal((await review({ files: ["code"] })).result.status, "completed");
+	answers.push(diff, finish);
+	assert.match(await manualReview(command, ctx), /Clean.*Warning: Uncommitted changes/s);
+	git("commit", "-qam", "newer");
+	answers.push(diff, finish);
+	const { result } = await review();
+	assert.equal(result.head, git("rev-parse", "HEAD").toString().trim());
+	assert.equal(result.warnings, undefined);
 });
 
 test("agent review runs a separate Pi CLI with an isolated transcript and rejects false completion", async t => {

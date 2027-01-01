@@ -282,13 +282,18 @@ function savedReplies(cwd: string, parent: SessionManager, id?: string) {
 	return SessionManager.open(path).buildSessionContext().messages.filter(m => m.role === "toolResult");
 }
 
+// Agent reviews don't start beside uncommitted changes, so make them once the reviewer runs.
+const whileDirty = (cwd: string, turn: ReturnType<typeof call>[]) => () => {
+	writeFileSync(join(cwd, "code"), "uncommitted");
+	return turn;
+};
+
 test("pinned file chunks cannot replace outstanding diff pages", async t => {
 	const { cwd, git, answers, requests, ctx, run, diff, finish } = await fallbackReview(t);
 	writeFileSync(join(cwd, "code"), "x".repeat(18000) + "\nlast page\n");
 	git("commit", "-qam", "long patch");
-	writeFileSync(join(cwd, "code"), "uncommitted");
 	const finding = { disposition: "blocking", severity: "high", title: "Broken", evidence: "Missing type", file: "code", line: 1 };
-	answers.push([call("read_file", { path: "code" }), call("read_file", { path: "code", start: 2 }), ...diff],
+	answers.push(whileDirty(cwd, [call("read_file", { path: "code" }), call("read_file", { path: "code", start: 2 }), ...diff]),
 		finish, [call("git", { operation: "diff", page: 2 }), call("log_an_issue", finding)], finish);
 	const { result } = await run();
 	assert.equal(result.outcome, "changes_required", result.summary);
@@ -347,9 +352,8 @@ test("Codemode batches pinned reads without Bash, diff access or report submissi
 	process.env.GIT_TRACE = "1"; // Workers inherit it. Traces precede Git's own errors.
 	t.after(() => { if (trace === undefined) delete process.env.GIT_TRACE; else process.env.GIT_TRACE = trace; });
 	const { cwd, answers, requests, ctx, run, diff, finish } = await fallbackReview(t);
-	writeFileSync(join(cwd, "code"), "uncommitted");
 	const script = (code: string) => call("codemode", { code });
-	answers.push([script(`const [file, matches] = await Promise.all([tools.read_file({path:"code"}), tools.grep({pattern:"feature"})]);
+	answers.push(whileDirty(cwd, [script(`const [file, matches] = await Promise.all([tools.read_file({path:"code"}), tools.grep({pattern:"feature"})]);
 			text(file); return matches;`),
 		script('return "bash" in tools'),
 		script('return tools.read_file({path:"code",start:0})'),
@@ -358,7 +362,7 @@ test("Codemode batches pinned reads without Bash, diff access or report submissi
 		script('for (let i = 0; i < 17; i++) await tools.ls({});'),
 		script('text("x".repeat(20000)); throw new Error("final diagnostic")'),
 		script("return tools.grep({pattern:'text[',path:'code'})"),
-		script("return tools.grep({pattern:'text',path:'../secret'})")],
+		script("return tools.grep({pattern:'text',path:'../secret'})")]),
 		finish, diff, finish);
 	const { result } = await run();
 	assert.equal(result.outcome, "clean", result.summary);

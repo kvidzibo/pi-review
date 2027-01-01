@@ -52,8 +52,10 @@ export async function namedRef(cwd: string, target: string, signal?: AbortSignal
 	// Resolve a name shared by a tag, branch or file to the same ref as commit() instead of failing.
 	return (await git(cwd, ["-c", "core.warnAmbiguousRefs=false", "rev-parse", "--symbolic-full-name", target, "--"], false, signal)).startsWith("refs/");
 }
-export async function branch(cwd: string, signal?: AbortSignal) {
-	return (await git(cwd, ["symbolic-ref", "-q", "HEAD"], true, signal)).trim() || "detached";
+// One Git process reads both, so a checkout can't slip in between two calls. A branch may itself be named HEAD.
+export async function checkedOut(cwd: string, signal?: AbortSignal) {
+	const [head, ref] = (await git(cwd, ["-c", "core.warnAmbiguousRefs=false", "rev-parse", "HEAD", "--symbolic-full-name", "HEAD"], false, signal)).trim().split("\n");
+	return { head, branch: ref === "HEAD" ? "detached" : ref };
 }
 export async function defaultTarget(cwd: string, signal?: AbortSignal) {
 	const remotes = (await git(cwd, ["remote"], false, signal)).trim().split("\n").filter(Boolean);

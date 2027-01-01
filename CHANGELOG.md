@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Refuse an agent's review of commits while tracked files have uncommitted changes, and tell the agent to commit first. Previously a review started beside a commit could review the old code and only warn about it. Manual `/review` and reviews of named files are unchanged.
+
+- Save a review under the branch it reviewed, even if you switch branches while it starts.
+
 - Search for the regex a reviewer's script wrote, such as `'\.open\('`. Previously JavaScript dropped the backslashes, so the search could miss matching lines without saying so. Repairing an invalid regex now escapes only unmatched parentheses.
 
 - Prepare reviewer searches once per reviewer process instead of before every search. Repeated searches are faster and no longer replace files, which could stall when the disk was busy.

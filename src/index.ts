@@ -6,7 +6,7 @@ import { AdaptiveReviewer } from "./adaptive.ts";
 import { duration, reviewCard, toolCallCount } from "./card.ts";
 import { registerCli } from "./cli.ts";
 import { disposition, findingCount, findingStats } from "./findings.ts";
-import { diffSize, worktree } from "./git.ts";
+import { diffSize, uncommitted, worktree } from "./git.ts";
 import { describe, history, plain } from "./history.ts";
 import { logRun } from "./log.mjs";
 import { review, reviewsFiles } from "./review.ts";
@@ -143,7 +143,12 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 		let tree;
 		try {
 			tree = await worktree(ctx.cwd, args.cwd, cancel);
+			// An agent that starts a review beside its own commit would pay for a review of the old code.
+			// A failed check only warns, in review().
+			const changed = via && !args.files ? await uncommitted(tree.cwd, cancel).catch(() => []) : [];
 			cancel.throwIfAborted();
+			if (changed.length) throw new Error(`Not reviewed: ${changed.length} tracked ${changed.length > 1 ? "files have" : "file has"} uncommitted changes, such as ${changed[0].slice(-200)}. ` +
+				"Commit your changes first. Once the commit succeeds, run the review alone. If the changes aren't yours, leave them and ask the user to run /review.");
 		} finally { discovering.delete(controller); }
 		if (active.has(tree.dir)) throw new Error("Review already in progress in this worktree.");
 		let toolCalls = 0;
