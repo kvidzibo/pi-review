@@ -1,5 +1,5 @@
 import { isBlocking } from "./findings.ts";
-import { ancestor, checkedOut, commit, defaultTarget, git, namedRef, uncommitted } from "./git.ts";
+import { ancestor, branch, commit, defaultTarget, git, namedRef, uncommitted } from "./git.ts";
 import { locked, save, writeReport } from "./history.ts";
 import { snapshotFiles } from "./snapshot.ts";
 import type { Input, Issue, Result, Run, Settings } from "./schema.ts";
@@ -52,9 +52,11 @@ export async function review({ cwd, dir, sessionCwd = cwd }: Worktree, input: In
 	return locked(dir, async runs => {
 		// Check first. A commit that lands in between is then reviewed instead of missed.
 		const warnings = input.files ? [] : await uncommittedWarnings(cwd, signal);
-		const { head: pinned, branch } = await checkedOut(cwd, signal);
+		// Take the commit from the branch, not HEAD, so switching branches in between can't mix them up.
+		const current = await branch(cwd, signal);
+		const pinned = await commit(cwd, current === "detached" ? "HEAD" : current, signal);
 		const files = input.files && await snapshotFiles(cwd, dir, sessionCwd, input.files, pinned, signal);
-		const name = files ? filePrefix + JSON.stringify(files.names) : branch;
+		const name = files ? filePrefix + JSON.stringify(files.names) : current;
 		const head = files?.head ?? pinned;
 		// Inputs survive branch switches, but only consecutive code reviews can share a cycle.
 		const same = (r: Run) => r.branch === name && (name !== "detached" || r.head === head);

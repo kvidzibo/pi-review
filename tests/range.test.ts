@@ -32,8 +32,8 @@ test("cancelling range discovery stops Git and releases the lock without an atte
 	const run = (signal = new AbortController().signal) => review({ cwd, dir }, {}, defaults, "fake/test", signal, reviewer);
 	await run();
 	const pruned = { ...history(dir)[0], head: missing };
-	for (const query of ["--symbolic-full-name HEAD", "remote", "symbolic-ref -q refs/remotes/origin/HEAD", "for-each-ref",
-		"refs/heads/main^{commit}", `merge-base ${base}`, `rev-parse ${base}^{tree}`,
+	for (const query of ["symbolic-ref -q HEAD", "remote", "symbolic-ref -q refs/remotes/origin/HEAD", "for-each-ref",
+		"refs/heads/main^{commit}", "refs/heads/feature^{commit}", `merge-base ${base}`, `rev-parse ${base}^{tree}`,
 		`merge-base ${missing}`, "cat-file -e"]) {
 		await t.test(query, async t => {
 			const before = query.includes(missing) || query === "cat-file -e" ? [pruned] : [];
