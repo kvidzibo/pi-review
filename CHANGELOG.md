@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.1
 
 - Refuse an agent's review of commits while tracked files have uncommitted changes, and tell the agent to commit first. Previously a review started beside a commit could review the old code and only warn about it. Manual `/review` and reviews of named files are unchanged.
 
