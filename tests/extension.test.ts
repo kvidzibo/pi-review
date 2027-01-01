@@ -1141,7 +1141,10 @@ test("the central log records completed and rejected reviews without worktree hi
 test("agent reviews wait for the commit, unlike manual and file reviews", async t => {
 	const { cwd, git, answers, ctx, command, runReview, diff, finish } = await fallbackReview(t);
 	const review = (args = {}) => runReview(ctx as unknown as ExtensionContext, args);
-	writeFileSync(join(cwd, "code"), "newer text\n");
+	const edit = () => writeFileSync(join(cwd, "code"), "newer text\n");
+	// The edit can also land while the reviewer is chosen.
+	const editing = { ...ctx, get model() { edit(); return ctx.model; } };
+	await assert.rejects(runReview(editing as unknown as ExtensionContext, {}), /^Error: Not reviewed: 1 tracked file/);
 	await assert.rejects(review(), /^Error: Not reviewed: 1 tracked file has uncommitted changes, such as code\. Commit your changes first\./);
 	answers.push(diff, finish);
 	assert.equal((await review({ files: ["code"] })).result.status, "completed");

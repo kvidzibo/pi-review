@@ -33,7 +33,7 @@ test("cancelling range discovery stops Git and releases the lock without an atte
 	await run();
 	const pruned = { ...history(dir)[0], head: missing };
 	for (const query of ["symbolic-ref -q HEAD", "remote", "symbolic-ref -q refs/remotes/origin/HEAD", "for-each-ref",
-		"refs/heads/main^{commit}", "refs/heads/feature^{commit}", `merge-base ${base}`, `rev-parse ${base}^{tree}`,
+		"refs/heads/main^{commit}", "HEAD^{commit}", `merge-base ${base}`, `rev-parse ${base}^{tree}`,
 		`merge-base ${missing}`, "cat-file -e"]) {
 		await t.test(query, async t => {
 			const before = query.includes(missing) || query === "cat-file -e" ? [pruned] : [];
@@ -66,4 +66,19 @@ exec git "$@"
 			assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 		});
 	}
+	await t.test("a checkout during setup is refused instead of saved under the wrong branch", async () => {
+		git("branch", "other", "main");
+		for (const [from, to] of [["feature", "other"], ["--detach", "feature"]]) {
+			git("checkout", "-q", from);
+			save(dir, []);
+			writeFileSync(shim, `#!/bin/sh
+export PATH=\${PATH#*:}
+case "$*" in *"HEAD^{commit}"*) git checkout -q ${to};; esac
+exec git "$@"
+`, { mode: 0o755 });
+			await assert.rejects(run(), /The branch changed while the review was starting/);
+			assert.deepEqual(history(dir), []);
+			rmSync(shim);
+		}
+	});
 });

@@ -52,9 +52,10 @@ export async function review({ cwd, dir, sessionCwd = cwd }: Worktree, input: In
 	return locked(dir, async runs => {
 		// Check first. A commit that lands in between is then reviewed instead of missed.
 		const warnings = input.files ? [] : await uncommittedWarnings(cwd, signal);
-		// Take the commit from the branch, not HEAD, so switching branches in between can't mix them up.
 		const current = await branch(cwd, signal);
-		const pinned = await commit(cwd, current === "detached" ? "HEAD" : current, signal);
+		const pinned = await commit(cwd, "HEAD", signal);
+		// Otherwise the review would join another branch's rounds, with its target and requirements.
+		if (!input.files && await branch(cwd, signal) !== current) throw new Error("The branch changed while the review was starting. Run the review again.");
 		const files = input.files && await snapshotFiles(cwd, dir, sessionCwd, input.files, pinned, signal);
 		const name = files ? filePrefix + JSON.stringify(files.names) : current;
 		const head = files?.head ?? pinned;
