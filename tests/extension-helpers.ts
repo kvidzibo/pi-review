@@ -228,7 +228,7 @@ export function checkReviewPrompt(request: RequestBody, useDefaults: boolean) {
 	const prompt = JSON.stringify(request.messages.filter(m => m.role === "system"));
 	for (const rule of ["No tests, edits", "call git diff", "log_an_issue", "finish_review", "skippedDiffReason", "Use critical",
 		"Reassess prior findings independently", "Log any still present", "Inspect relevant omitted content", "Not decoded: assets/icon.webp",
-		"disposition independently of severity", "material test coverage gaps", "low-severity defects", "optional cleanup, redundant tests"]) {
+		"disposition independently of severity", "user-visible logic or bug fixes with no test", "low-severity defects", "redundant or incomplete tests, untested internals"]) {
 		assert.ok(prompt.includes(rule), rule);
 	}
 	for (const rule of ["Assess the entire review range", "Inspect relevant callers", "decisive evidence",
