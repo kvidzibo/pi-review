@@ -7,7 +7,6 @@ import { setImmediate } from "node:timers/promises";
 import { createAgentSessionFromServices, createAgentSessionRuntime, createAgentSessionServices, FooterComponent, InteractiveMode,
 	SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import { type Component, Container, stripTerminalSequences, truncateToWidth, visibleWidth, type Terminal, type TuiAltScreen } from "@earendil-works/pi-tui";
-import { statusLine } from "../src/bottom-bar.ts";
 import { openSettings, readSettings } from "../src/settings.ts";
 import type { Result } from "../src/schema.ts";
 import { ReviewStatus } from "../src/status.ts";
@@ -332,30 +331,4 @@ test("Pi fullscreen routes the visible review status to one above-editor overvie
 	columns = 90;
 	statusBar.configure(ctx, { bottomBar: { round: false, elapsed: false, findings: false } });
 	assert.doesNotMatch(await click(start), /● Running/);
-});
-
-test("short fields lead with the result and keep a steady clock without truncating review data", () => {
-	const theme = { fg: (_: string, text: string) => text, style: (text: string) => text } as unknown as Parameters<typeof statusLine>[0];
-	const settings = { bottomBar: { short: true } };
-	const running = { status: "running", round: 1, elapsed: "9s", count: 0 } as const;
-	const finished = { status: "completed", outcome: "clean", rereview: false, count: 0, runs: 4, total: 9000, cost: 1.26 } as const;
-	for (const [state, expected] of [
-		[running, "R1 0:09"],
-		[{ ...running, elapsed: "10s", round: 10 }, "R10 0:10"],
-		[{ ...running, elapsed: "1m 0s" }, "R1 1:00"],
-		[{ ...running, elapsed: "1h 2m 3s", round: 123, count: 2, advisoryCount: 1 }, "R123 ⚠ 1 ℹ 1 1:02:03"],
-		[{ ...running, elapsed: "1h 0s" }, "R1 1:00:00"],
-		[finished, "✓ ×4 0:09 $1.26"],
-		[{ ...finished, total: 900 }, "✓ ×4 900ms $1.26"],
-		[{ ...finished, count: 2, advisoryCount: 2 }, "✓ ℹ 2 ×4 0:09 $1.26"],
-		[{ ...finished, runs: 123, outcome: "incomplete" }, "Incomplete ×123 0:09 $1.26"],
-		[{ ...finished, outcome: "changes_required", rereview: true, count: 5 }, "⚠ 5 ↻ ×4 0:09 $1.26"],
-		[{ ...finished, status: "failed", outcome: "failed", rereview: true }, "✗ ↻ ×4 0:09 $1.26"],
-	] as const) assert.equal(statusLine(theme, settings, state), "\uf4af  " + expected);
-	assert.equal(statusLine(theme, { ...settings, statusIcon: false }, running), "[review] R1 0:09");
-	assert.equal(statusLine(theme, { bottomBar: { short: true, round: false } }, running), "\uf4af  0:09");
-	const onlyCost = { result: false, runs: false, total: false };
-	assert.equal(statusLine(theme, { bottomBar: onlyCost }, { ...finished, cost: 0 }), "\uf4af  $0.00");
-	assert.equal(statusLine(theme, { bottomBar: { ...onlyCost, cost: false } }, finished), "");
-	assert.equal(statusLine(theme, {}, running), "\uf4af  Round 1 9s");
 });

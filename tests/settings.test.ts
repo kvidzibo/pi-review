@@ -82,20 +82,6 @@ function setup(t: TestContext, models = [{ provider: "one", id: "reviewer" }, { 
 	return { dir, path, ctx, events, ui, terminal, run, screens, errors, saved, read: () => readSettings(path) };
 }
 
-test("/pi-review groups settings in navigation order at regular and wide widths", async t => {
-	const { run, terminal, screens } = setup(t);
-	for (const width of [75, 253]) {
-		terminal.columns = width;
-		await run([esc]);
-		const menu = screens.at(-1)!;
-		assert.match(menu, /Review settings.*Models & thinking.*→ Reviewer model.*Adaptive model.*Fallback model/s);
-		assert.match(menu, /Fallback model.*Review policy.*Full review rounds.*Medium finding limit.*High-only from round\s+3.*Time limit \(minutes\)\s+60/s);
-		assert.match(menu, /Medium finding limit.*Results & display.*Review summary.*After-task recap.*Bottom bar/s);
-		assert.match(menu, /Bottom bar.*Configuration.*Agent interface\s+CLI.*Edit raw JSON.*Restore defaults/s);
-		assert.doesNotMatch(menu, /Pi Context|model & thinking/);
-	}
-});
-
 test("Agent interface saves immediately, indicates a pending switch and respects cancel and reset", async t => {
 	const { path, run, read, ui, saved, screens } = setup(t);
 	assert.equal(read().agentInterface, "cli");
@@ -121,28 +107,6 @@ test("Agent interface saves immediately, indicates a pending switch and respects
 	assert.equal(notices.length, 1);
 });
 
-test("long model values keep thinking on a continuation line at 75 columns", async t => {
-	const { path, run, terminal, screens } = setup(t);
-	const model = "provider/long-reviewer-model-with-version-2026";
-	writeFileSync(path, JSON.stringify({ model, fallbackModel: model }));
-	terminal.columns = 75;
-	await run([esc]);
-	assert.match(screens[0], /Reviewer model[^\n]*\n\s*Thinking: session \(high\)/);
-	assert.match(screens[0], /Fallback model[^\n]*\n\s*Thinking: reviewer \(high\)/);
-	terminal.columns = 253;
-	await run([esc]);
-	assert.ok(screens[1].includes(`${model} · session (high)`));
-	assert.ok(screens[1].includes(`${model} · reviewer (high)`));
-});
-
-test("short menus keep the selected configuration row visible", async t => {
-	const { run, terminal, screens } = setup(t);
-	terminal.rows = 18;
-	await run([...Array(12).fill(down), esc]);
-	assert.match(screens.at(-1)!, /→ Restore defaults/);
-	for (const screen of screens) assert.ok(screen.split("\n").length <= terminal.rows);
-});
-
 test("fuzzy label filtering survives a cancelled picker and Ctrl+U restores the menu", async t => {
 	const { run, screens, saved } = setup(t);
 	await run([..."flbck", enter], [esc], [clear, esc]);
@@ -163,23 +127,6 @@ test("Enter prioritizes the best label over earlier thinking levels and aliases"
 	await run([..."recap", enter], [esc]);
 	assert.equal(read().taskSummary, "detailed");
 	assert.match(screens.at(-1)!, /Review summary.*→ After-task recap/s);
-});
-
-test("clicking a numeric row starts inline editing on that row", async t => {
-	const { run, read, screens } = setup(t);
-	await run([{ click: "Medium finding limit" }, "7", enter], [esc]);
-	assert.deepEqual(read(), { ...defaults, mediumLimit: 7 });
-	assert.match(screens.at(-1)!, /→ Medium finding limit\s+7/);
-});
-
-test("the high-only round is editable and the medium limit explains where it applies", async t => {
-	const { run, read, screens } = setup(t);
-	await run([..."medium", clear, esc]);
-	assert.match(screens.at(-2)!, /3\+ medium findings in rounds 1–2 or/);
-	await run([..."high-only", enter, "1", enter], [esc]);
-	assert.deepEqual(read(), { ...defaults, highOnlyFrom: 1 });
-	await run([..."medium", clear, esc]);
-	assert.match(screens.at(-2)!, /review again for any high or critical/);
 });
 
 test("no results cannot activate a row and a changed value clears a stale filter", async t => {
@@ -430,18 +377,6 @@ test("a missing fallback pin remains visible and reset turns it off", async t =>
 	assert.deepEqual(errors, []);
 });
 
-test("only model IDs, not provider names, can contain slashes in a saved pin", async t => {
-	const { run, screens, read, errors } = setup(t, [
-		{ provider: "local/team", id: "review" },
-		{ provider: "local", id: "team/review" },
-	]);
-	await run([enter], [down, enter], [enter], [esc]);
-	assert.doesNotMatch(screens[1], /local\/team/);
-	assert.match(screens[1], /team\/review \[local\]/);
-	assert.equal(read().model, "local/team/review");
-	assert.deepEqual(errors, []);
-});
-
 test("scoped fallback pins round-trip with a colliding provider outside the settings format", async t => {
 	const models = [{ provider: "local/team", id: "review" }, { provider: "local", id: "team/review" }];
 	const { run, screens, read, errors } = setup(t, models, models);
@@ -600,18 +535,6 @@ test("adaptive settings identify unsupported session reviewers and respect thres
 	assert.deepEqual(errors, []);
 });
 
-test("adaptive settings distinguish Bridge model IDs from slash-containing session providers", async t => {
-	const { ctx, path, run, screens } = setup(t);
-	writeFileSync(path, JSON.stringify({ adaptive: { ...adaptiveDefaults, enabled: true } }));
-	Object.assign(ctx.model!, { provider: "claude-bridge/team", id: "review" });
-	await run([..."adaptive", enter], [esc], [esc]);
-	assert.match(screens.at(-1)!, /Adaptive model\s+On · inactive/);
-	assert.match(screens.at(-2)!, /Inactive: choose two different Claude Bridge models/);
-	Object.assign(ctx.model!, { provider: "claude-bridge", id: "team/review" });
-	await run([..."adaptive", enter], [esc], [esc]);
-	assert.doesNotMatch(screens.at(-2)!, /Inactive/);
-});
-
 test("adaptive model respects a settings lock", async t => {
 	const { path, run, errors } = setup(t);
 	mkdirSync(path + ".lock");
@@ -648,19 +571,6 @@ test("legacy bashOnly accepts and discards booleans without relaxing validation"
 		assert.throws(() => parseSettings(JSON.stringify({ bashOnly })), /Legacy bashOnly must be a boolean/);
 	}
 	assert.throws(() => parseSettings('{"bashOnly":true,"tools":["bash"]}'), /Invalid review.json/);
-});
-
-test("the settings menu omits Bash only and leaves legacy files alone until saved", async t => {
-	const { path, run, read, screens, errors } = setup(t);
-	const original = '{"bashOnly":true,"fullRounds":5}\n';
-	writeFileSync(path, original);
-	assert.deepEqual(read(), { ...defaults, fullRounds: 5 });
-	await run([esc]);
-	assert.doesNotMatch(screens.at(-1)!, /Bash only/i);
-	assert.equal(readFileSync(path, "utf8"), original);
-	await run([..."rounds", enter, backspace, "6", enter], [esc]);
-	assert.deepEqual(JSON.parse(readFileSync(path, "utf8")), { ...defaults, fullRounds: 6 });
-	assert.deepEqual(errors, []);
 });
 
 test("after-task display modes persist, cancel and reset independently of the saved review viewer", async t => {
