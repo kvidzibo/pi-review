@@ -50,10 +50,14 @@ function decide(run: Run, settings: Settings, reviewed: number) {
 export async function review({ cwd, dir, sessionCwd = cwd }: Worktree, input: Input, settings: Settings, model: string,
 	signal: AbortSignal, reviewer: Reviewer, progress?: (run: Run, attempt: number) => void, pace?: Run["pace"]): Promise<Result> {
 	return locked(dir, async runs => {
-		const pinned = await commit(cwd, "HEAD", signal);
+		// Check first. A commit that lands in between is then reviewed instead of missed.
 		const warnings = input.files ? [] : await uncommittedWarnings(cwd, signal);
+		const current = await branch(cwd, signal);
+		const pinned = await commit(cwd, "HEAD", signal);
+		// Otherwise the review would join another branch's rounds, with its target and requirements.
+		if (!input.files && await branch(cwd, signal) !== current) throw new Error("The branch changed while the review was starting. Run the review again.");
 		const files = input.files && await snapshotFiles(cwd, dir, sessionCwd, input.files, pinned, signal);
-		const name = files ? filePrefix + JSON.stringify(files.names) : await branch(cwd, signal);
+		const name = files ? filePrefix + JSON.stringify(files.names) : current;
 		const head = files?.head ?? pinned;
 		// Inputs survive branch switches, but only consecutive code reviews can share a cycle.
 		const same = (r: Run) => r.branch === name && (name !== "detached" || r.head === head);

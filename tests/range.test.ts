@@ -66,4 +66,19 @@ exec git "$@"
 			assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
 		});
 	}
+	await t.test("a checkout during setup is refused instead of saved under the wrong branch", async () => {
+		git("branch", "other", "main");
+		for (const [from, to] of [["feature", "other"], ["--detach", "feature"]]) {
+			git("checkout", "-q", from);
+			save(dir, []);
+			writeFileSync(shim, `#!/bin/sh
+export PATH=\${PATH#*:}
+case "$*" in *"HEAD^{commit}"*) git checkout -q ${to};; esac
+exec git "$@"
+`, { mode: 0o755 });
+			await assert.rejects(run(), /The branch changed while the review was starting/);
+			assert.deepEqual(history(dir), []);
+			rmSync(shim);
+		}
+	});
 });

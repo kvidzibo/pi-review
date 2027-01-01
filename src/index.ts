@@ -6,7 +6,7 @@ import { AdaptiveReviewer } from "./adaptive.ts";
 import { duration, reviewCard, toolCallCount } from "./card.ts";
 import { registerCli } from "./cli.ts";
 import { disposition, findingCount, findingStats } from "./findings.ts";
-import { diffSize, worktree } from "./git.ts";
+import { diffSize, uncommitted, worktree } from "./git.ts";
 import { describe, history, plain } from "./history.ts";
 import { logRun } from "./log.mjs";
 import { review, reviewsFiles } from "./review.ts";
@@ -132,6 +132,13 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 		} finally { running.delete(work); }
 	}
 
+	// An agent that starts a review beside its own commit would pay for a review of the old code.
+	async function requireCommitted(cwd: string, signal: AbortSignal) {
+		const changed = await uncommitted(cwd, signal).catch(() => []); // review() warns if the check fails.
+		if (changed.length) throw new Error(`Not reviewed: ${changed.length} tracked ${changed.length > 1 ? "files have" : "file has"} uncommitted changes, such as ${changed[0].slice(-200)}. ` +
+			"Commit your changes first. Once the commit succeeds, run the review alone. If the changes aren't yours, leave them and ask the user to run /review.");
+	}
+
 	async function execute(ctx: ExtensionContext, args: Input, signal: AbortSignal | undefined,
 		update: (line: string, details?: Progress) => void, via: Settings["agentInterface"] | undefined, onRun: (run: Run, attempt: number) => void) {
 		const settings = readSettings(config);
@@ -139,10 +146,12 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 		const started = performance.now();
 		const controller = new AbortController();
 		const cancel = AbortSignal.any([lifetime.signal, controller.signal, ...(signal ? [signal] : [])]);
+		const agentCommits = via && !args.files;
 		discovering.add(controller);
 		let tree;
 		try {
 			tree = await worktree(ctx.cwd, args.cwd, cancel);
+			if (agentCommits) await requireCommitted(tree.cwd, cancel);
 			cancel.throwIfAborted();
 		} finally { discovering.delete(controller); }
 		if (active.has(tree.dir)) throw new Error("Review already in progress in this worktree.");
@@ -206,6 +215,8 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 				toolCalls++;
 				refresh();
 			}, exhausted, adaptive, cancel, args.reviewer);
+			// Choosing the model can take seconds, enough for an edit to land.
+			if (agentCommits) await requireCommitted(tree.cwd, cancel);
 			cancel.throwIfAborted();
 			const { reviewer, thinking, model, pace } = selected;
 			const r = await review(tree, args, { ...settings, thinking }, model, cancel, reviewer, (run, number) => {
