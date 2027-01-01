@@ -5,7 +5,7 @@ import { Value } from "typebox/value";
 import { modelName, sameModel } from "./models.ts";
 import { shortThrottle } from "./fallback.ts";
 import { runCode } from "./codemode.ts";
-import { gitInspector, grep, inspectionLimit, InvalidPattern, listTree, readBlob } from "./git.ts";
+import { gitInspector, grep, inspectionLimit, InvalidPattern, listTree, pageLimit, readBlob } from "./git.ts";
 import { issue, text, type Issue } from "./schema.ts";
 import type { Reviewer } from "./review.ts";
 
@@ -256,7 +256,8 @@ export default async function worker(pi: ExtensionAPI) {
 				}
 				try {
 					let output = name === "git" ? await inspect(args) : await read(name, args, signal);
-					if (output.length > inspectionLimit && name !== "bash") output = output.slice(0, inspectionLimit) + "\n[Truncated. Narrow path or pattern, or request later lines.]";
+					const limit = ["changes", "diff"].includes(args.operation) ? pageLimit : inspectionLimit;
+					if (output.length > limit && name !== "bash") output = output.slice(0, limit) + "\n[Truncated. Narrow path or pattern, or request later lines.]";
 					if (name === "git" && args.operation === "diff") output += `\n[${diffProgress(remaining)}]`;
 					return result(output);
 				} catch (error) {
