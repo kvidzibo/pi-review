@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- **Breaking:** Remove `/review history` and **Review summary** in `/pi-review`. `/review recap` replaces both: it lists every finished review of this Pi session, newest first, and shows the chosen one with its reasons, limits, warnings and session command. A click on a review in the Reviews panel opens the same screen. Reviews from other Pi sessions are no longer listed.
+
+- Say when commits followed a review that required changes, such as `1 blocking, then 1 commit`. The bottom line, Reviews panel and recap turn grey unless another review is due. Previously they kept asking for changes that were already committed. Merges don't count.
+
+- Keep the after-task recap in the chat. Previously the next notification replaced it, a narrower window broke it and a reload lost it.
+
+- Show the most severe findings first in collapsed cards and recaps. Previously a high finding could be hidden behind lesser ones.
+
+- Keep paragraphs and steps in a finding's reasons, and indent every line.
+
+- Link each finding to its file and line in terminals that support links.
+
+- Say in the Reviews panel why a review failed, what an incomplete one didn't cover and whether it is blocked.
+
+- Show a live card for a manual `/review`, and name the files on cards of file reviews. While the Reviews panel is open, a running review shows only there.
+
+- Suggest subcommands after `/review`, and explain unknown words and a missing path instead of showing a Git error.
+
+- Leave the JSON reply out of the collapsed output of the agent's review command. The card below says the same.
+
 - Block on missing tests only when user-visible logic or a bug fix has none. Incomplete tests and untested internals are now advisory, so they no longer require changes or count toward another review.
 
 - Send diffs and lists of changed files to the reviewer in pages of up to 40,000 characters instead of 16,000. Large diffs take fewer model turns, so their reviews finish sooner. Other results keep their limits.

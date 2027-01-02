@@ -6,6 +6,7 @@ import { duration, label, reviewCard } from "./card.ts";
 import { plain } from "./history.ts";
 import type { registerReviews } from "./index.ts";
 import { logRun } from "./log.mjs";
+import { unlessListed } from "./overview.ts";
 import { reviewReplies } from "./reply.ts";
 import { cardResult, input, progress, result, validateInput, type CardResult, type Input, type Progress } from "./schema.ts";
 
@@ -54,9 +55,10 @@ export function registerReviewTool(pi: ExtensionAPI, run: ReturnType<typeof regi
 			if (Value.Check(isPartial ? progress : cardResult, output.details)) {
 				// Keep the call header during Git setup, until the card can replace it.
 				if (isPartial) context.state.header?.setText("");
-				return reviewCard(output.details, theme, {
+				const card = reviewCard(output.details, theme, {
 					expanded, cwd, outputPad: context.outputPad, key: context.keyText("app.tools.expand"), durationMs: context.durationMs,
 				});
+				return isPartial ? unlessListed(card) : card;
 			}
 			const first = output.content[0];
 			const message = first?.type === "text" ? plain(first.text) : "";

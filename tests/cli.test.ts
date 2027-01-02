@@ -41,7 +41,7 @@ function bridge(t: TestContext, run: Parameters<typeof registerCli>[1]) {
 		return replies;
 	};
 	registerCli({ events, on: (name: string, fn: Function) => { handlers[name] = fn; }, getAllTools: () => [bash],
-		getActiveTools: () => active } as unknown as ExtensionAPI, run);
+		getActiveTools: () => active, registerToolRenderer() {} } as unknown as ExtensionAPI, run);
 	const prompt = async (extra = {}) => {
 		const options = { selectedTools: active, promptGuidelines: [] as string[], sections: {} as Record<string, string>, forceSystemPrompt: undefined as string | undefined, ...extra };
 		await handlers.before_agent_start({ systemPromptOptions: options }, ctx);

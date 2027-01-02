@@ -9,7 +9,7 @@ import { reviewCard } from "../src/card.ts";
 import { history } from "../src/history.ts";
 import { cardResult } from "../src/schema.ts";
 import { registerReviews } from "../src/index.ts";
-import { theme, cardOptions, onLaunch, fallbackReview, manualReview, opus, sonnet, usage } from "./extension-helpers.ts";
+import { theme, cardOptions, onLaunch, fallbackReview, manualReview, opus, reviewScreen, sonnet, usage } from "./extension-helpers.ts";
 
 const adaptive = { enabled: true, switchAt: 15, returnAt: 5 };
 
@@ -98,7 +98,7 @@ test("a new Pi session can conserve quota on its first review using another sess
 });
 
 test("Bridge chat usage can pace the session reviewer; exhaustion still restarts on the configured backup", async t => {
-	const { cwd, config, answers, run, updates, diff, finish, ctx, model, chatUsage, requested, command, notices } = await fallbackReview(t);
+	const { cwd, config, answers, run, updates, diff, finish, ctx, model, chatUsage, requested, command } = await fallbackReview(t);
 	ctx.model = model("claude-bridge");
 	const settings = { fallbackModel: "two/team/backup", adaptive };
 	config(settings);
@@ -119,10 +119,8 @@ test("Bridge chat usage can pace the session reviewer; exhaustion still restarts
 	assert.doesNotMatch(readFileSync(result.result.report, "utf8"), /points ahead/);
 	const decision = /5h 60% · 7d 41% · Conserving quota · 5h usage is 40 points ahead/;
 	assert.match(reviewCard(result.details, theme, { ...cardOptions, expanded: true }).render(120).map(stripTerminalSequences).join("\n"), decision);
-	for (const mode of ["tui", "rpc"]) {
-		await command.handler("history", { ...ctx, mode });
-		assert.match(notices.at(-1)!, decision);
-	}
+	const screen = await reviewScreen(ctx, ctx => command.handler("recap", ctx));
+	assert.match(screen.text(120), decision);
 	config({ ...settings, adaptive: { ...adaptive, enabled: false } });
 	answers.push(diff, finish);
 	assert.equal((await run()).details.model, opus);

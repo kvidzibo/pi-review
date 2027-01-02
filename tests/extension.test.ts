@@ -13,7 +13,7 @@ import { result as resultSchema, type Progress } from "../src/schema.ts";
 import { getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 import { Value } from "typebox/value";
 import extension, { parseSettings, registerReviews } from "../src/index.ts";
-import { theme, cardOptions, call, mockProvider, isolatedAgentDir, fallbackReview, featureRepo, onLaunch, verifyPreset, finishReview, manualReview, reviewDiff } from "./extension-helpers.ts";
+import { theme, cardOptions, call, mockProvider, isolatedAgentDir, fallbackReview, featureRepo, onLaunch, verifyPreset, finishReview, manualReview, reviewDiff, reviewScreen } from "./extension-helpers.ts";
 
 test("manifest loads in an isolated Pi instance", async t => {
 	const agentDir = isolatedAgentDir(t);
@@ -408,13 +408,9 @@ test("agent review runs a separate Pi CLI with an isolated transcript and reject
 	assert.equal(link.customType, "pi-review");
 	assert.equal((link.data as { sessionId: string }).sessionId, id);
 	assert.ok(!readFileSync(res.details.report, "utf8").includes(id));
-	const notices: string[] = [];
-	await commands.review.handler("history", { cwd, ui: { notify: (s: string) => notices.push(s) } });
-	assert.ok(notices[0].includes(`pi --session ${id}`));
-	assert.doesNotMatch(notices[0], /\x1b/);
-	await commands.review.handler("history", { cwd, mode: "tui", ui: { theme, notify: (s: string) => notices.push(s) } });
-	assert.ok(notices[1].includes(theme.getBgAnsi("customMessageBg")));
-	assert.match(stripTerminalSequences(notices[1]), /\[review history\].*R1-F1.*pi --session/s);
+	const screen = await reviewScreen(ctx, ctx => commands.review.handler("recap", ctx));
+	assert.match(screen.text(), /\[review details\].*R1-F1/s);
+	assert.ok(screen.text().includes(`pi --session ${id}`));
 	const expanded = reviewCard(res.details, theme, { ...cardOptions, expanded: true, durationMs: res.durationMs });
 	assert.ok(expanded.render(100).join("").includes(`pi --session ${id}`));
 	assert.deepEqual(transcripts[0].tools.map(t => t.function.name).sort(), ["codemode", "find", "finish_review", "git", "grep", "log_an_issue", "ls", "read_file"]);

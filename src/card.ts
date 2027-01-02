@@ -1,8 +1,11 @@
+import { isAbsolute, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import type { Theme, ThemeBg, ThemeColor } from "@earendil-works/pi-coding-agent";
-import { parseColor, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
+import { getCapabilities, hyperlink, parseColor, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
 import { disposition, findingCount, previewFindings } from "./findings.ts";
 import { plain, reviewAction } from "./history.ts";
-import type { CardResult, Issue, Progress, Result } from "./schema.ts";
+import type { CardResult, Issue, Progress, Result, Since } from "./schema.ts";
+import { sinceLabel } from "./since.ts";
 
 const severityColors: Record<Issue["severity"], ThemeColor> = {
 	critical: "error", high: "error", medium: "warning", low: "accent",
@@ -21,8 +24,13 @@ export function verdictColor(r: Outcome): ThemeColor {
 	return r.status !== "completed" || r.outcome === "failed" ? "error" : r.outcome === "clean" ? "success" : "warning";
 }
 
-export function verdict(r: Outcome, theme: Theme) {
-	return theme.style(verdictLabel(r), { fg: verdictColor(r), bold: true });
+// Commits after the review have answered its findings, unless another review is due.
+export function answered(r: { rereview: boolean }, since?: Since) {
+	return !!since && !r.rereview;
+}
+
+export function verdict(r: Outcome, theme: Theme, muted = false) {
+	return theme.style(verdictLabel(r), { fg: muted ? "muted" : verdictColor(r), bold: true });
 }
 
 export function toolCallCount(n: number) {
@@ -66,8 +74,24 @@ export function label(theme: Theme, name = "review") {
 	return theme.style(`[${name}]`, { fg, bold: true });
 }
 
-// Keep a location with its finding when it fits, otherwise move it below the title.
-export function findingRows(findings: Result["findings"], theme: Theme, width: number, mode: "compact" | "evidence" | "overview" = "compact") {
+export function sinceLine(since: Since, r: Result, theme: Theme) {
+	return theme.fg(r.rereview ? "warning" : "text", sinceLabel(since)) + theme.fg("muted", ` · latest ${plain(since.latest)}`);
+}
+
+function fileLink(f: Result["findings"][number], root: string, theme: Theme) {
+	const text = theme.fg("mdLink", plain(f.file!) + (f.line ? `:${f.line}` : ""));
+	if (!getCapabilities().hyperlinks || !isAbsolute(root)) return text;
+	return hyperlink(theme.style(text, { underline: true }), pathToFileURL(join(root, f.file!)).href + (f.line ? `#${f.line}` : ""));
+}
+
+// Reviewers write paragraphs and steps. Keep them, with every line under its finding.
+function paragraphs(text: string, theme: Theme, width: number) {
+	return text.trim().split("\n").flatMap(line => wrapTextWithAnsi(plain(line), Math.max(1, width - 2)))
+		.map(line => line && theme.fg("muted", "  " + line));
+}
+
+// Keep a location with its finding when it fits, otherwise move it below the title. Files are relative to the worktree.
+export function findingRows(findings: Result["findings"], root: string, theme: Theme, width: number, mode: "compact" | "evidence" | "overview" = "compact") {
 	const evidence = mode === "evidence";
 	const rows: string[] = [];
 	const idWidth = findings.reduce((max, f) => Math.max(max, visibleWidth(plain(f.id))), 0);
@@ -91,7 +115,7 @@ export function findingRows(findings: Result["findings"], theme: Theme, width: n
 			rows.push(prefix, theme.fg("text", title));
 		}
 		if (f.file) {
-			const location = theme.fg("mdLink", plain(f.file) + (f.line ? `:${f.line}` : ""));
+			const location = fileLink(f, root, theme);
 			const column = titleColumn + titleWidth + 2;
 			if (column + visibleWidth(location) <= width) rows[rows.length - 1] += " ".repeat(titleWidth - visibleWidth(title) + 2) + location;
 			else if (mode === "overview" && titleColumn + visibleWidth(title) + 2 + visibleWidth(location) <= width) {
@@ -100,8 +124,8 @@ export function findingRows(findings: Result["findings"], theme: Theme, width: n
 				for (const line of wrapTextWithAnsi(location, width - titleColumn)) rows.push(indent + line);
 			} else rows.push("  " + location);
 		}
-		if (evidence) rows.push(theme.fg("muted", "  " + plain(f.evidence)));
-		if (f.resolution) rows.push(theme.fg("muted", "  Resolution: " + plain(f.resolution)));
+		if (evidence) rows.push(...paragraphs(f.evidence, theme, width));
+		if (f.resolution) rows.push(...paragraphs("Resolution: " + f.resolution, theme, width));
 	}
 	return rows;
 }
@@ -125,7 +149,7 @@ export function panel(theme: Theme, background: ThemeBg | "summary", pad: number
 	};
 }
 
-interface CardOptions { expanded: boolean; outputPad: number; key: string; cwd?: string; durationMs?: number; saved?: boolean }
+interface CardOptions { expanded: boolean; outputPad: number; key: string; cwd?: string; durationMs?: number }
 
 export type ReviewDisplay = CardResult | (Progress & { findings?: Result["findings"] });
 
@@ -141,12 +165,24 @@ export function paceLine(pace: NonNullable<Progress["pace"]>, theme: Theme) {
 	return usage + theme.fg(pace.saving ? "warning" : pace.usage ? "success" : "muted", plain(pace.reason));
 }
 
+// Break lines only between fields.
+export function joinFields(parts: string[], dot: string, width: number) {
+	const lines = [parts[0]];
+	for (const part of parts.slice(1)) {
+		const line = lines.at(-1)! + dot + part;
+		if (visibleWidth(line) <= width) lines[lines.length - 1] = line;
+		else lines.push(part);
+	}
+	return lines;
+}
+
 export function reviewCard(r: ReviewDisplay, theme: Theme, options: CardOptions): Component {
-	const bg = options.saved ? "summary" : r.status === "running" ? "toolPendingBg"
+	const bg = r.status === "running" ? "toolPendingBg"
 		: r.status !== "completed" || r.outcome === "failed" ? "toolErrorBg"
 		: r.outcome === "clean" ? "toolSuccessBg" : "toolPendingBg";
 	return panel(theme, bg, options.outputPad, width => {
-		const { expanded, key, cwd, durationMs } = options;
+		const { expanded, key, durationMs } = options;
+		const cwd = r.cwd ?? options.cwd;
 		const lines: string[] = [];
 		const muted = (s: string) => theme.fg("muted", s);
 		function row(left: string, right = "") {
@@ -157,15 +193,12 @@ export function reviewCard(r: ReviewDisplay, theme: Theme, options: CardOptions)
 		}
 		const dot = muted(" · ");
 		function fields(parts: string[], right = "") {
-			let line = parts[0];
-			for (const part of parts.slice(1)) {
-				if (visibleWidth(line + dot + part) <= width) line += dot + part;
-				else { lines.push(line); line = part; }
-			}
-			row(line, right);
+			const rows = joinFields(parts, dot, width);
+			lines.push(...rows.slice(0, -1));
+			row(rows.at(-1)!, right);
 		}
 		const status = r.status === "running" ? theme.style("● Running", { fg: "accent", bold: true }) : verdict(r, theme);
-		const title = label(theme, options.saved ? "review summary" : "review") + " " + status;
+		const title = label(theme) + " " + status;
 		const round = `Round ${r.round} · ${r.scope}`;
 		const cost = r.cost === undefined ? [] : [costLabel(theme, r.cost)];
 		if (r.status === "running") {
@@ -187,22 +220,21 @@ export function reviewCard(r: ReviewDisplay, theme: Theme, options: CardOptions)
 		fields(metadata, r.status !== "running" && r.outcome === "clean" && !r.findings.length ? muted("No findings") : "");
 		if (r.pace && (expanded || r.status === "running")) lines.push(paceLine(r.pace, theme));
 		if (r.fallback) lines.push(theme.fg("warning", `Fallback from ${plain(r.fallback.from)}: ${plain(r.fallback.reason)}`));
-		if (options.saved && r.status !== "running") lines.push(rereviewStatus(r, theme));
-		if (cwd) lines.push(muted(plain(cwd)));
+		if (cwd) lines.push(muted(plain(cwd)) + (r.files ? dot + theme.fg("text", plain(r.files.join(", "))) : ""));
 		if (r.status === "running") {
-			if (expanded && r.findings?.length) lines.push("", ...findingRows(r.findings, theme, width, "evidence"));
+			if (expanded && r.findings?.length) lines.push("", ...findingRows(r.findings, cwd ?? "", theme, width, "evidence"));
 			return lines;
 		}
 
 		if (expanded || r.status !== "completed") lines.push("", theme.fg("text", plain(r.summary)));
-		if (r.findings.length) lines.push("", ...findingRows(expanded ? r.findings : previewFindings(r.findings, 4), theme, width, expanded ? "evidence" : "compact"));
+		if (r.findings.length) lines.push("", ...findingRows(expanded ? r.findings : previewFindings(r.findings, 4), cwd ?? "", theme, width, expanded ? "evidence" : "compact"));
 		if (!expanded && r.findings.length > 4) lines.push(muted(`… ${r.findings.length - 4} more`));
 		for (const limit of r.limits) lines.push(theme.fg("warning", `Limit: ${plain(limit)}`));
 		for (const warning of r.warnings ?? []) lines.push(theme.fg("warning", `Warning: ${plain(warning)}`));
 		if (r.outcome !== "clean" || r.findings.length) {
 			lines.push("");
 			const hint = key ? muted(`${key} ${expanded ? "collapse" : "details"}`) : "";
-			const action = options.saved ? "" : actionLabel(r, theme) || (r.outcome === "changes_required" ? muted("Re-review not required") : "");
+			const action = actionLabel(r, theme) || (r.outcome === "changes_required" ? muted("Re-review not required") : "");
 			row(theme.fg("text", findingCount(r.findings)) + (action && dot + action), hint);
 		}
 		if (expanded) {

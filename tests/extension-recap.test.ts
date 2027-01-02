@@ -3,13 +3,13 @@ import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { type ExtensionContext, SessionManager } from "@earendil-works/pi-coding-agent";
-import { backgroundAnsi, Container, getKeybindings, parseColor, stripTerminalSequences, visibleWidth, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { backgroundAnsi, Container, parseColor, stripTerminalSequences, visibleWidth, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { reviewCard } from "../src/card.ts";
-import { overview, type Entry } from "../src/overview.ts";
+import { overview, type Finished } from "../src/overview.ts";
 import { type Progress, type Result } from "../src/schema.ts";
-import { taskSummary } from "../src/summary.ts";
+import { showReviews } from "../src/reviews.ts";
 import { registerReviews } from "../src/index.ts";
-import { testTheme, theme, cardOptions, call, mockProvider, featureRepo, finishReview, manualReview, entryCard, reviewDiff } from "./extension-helpers.ts";
+import { fallbackReview, reviewScreen, savedRecaps, taskSummary, testTheme, theme, cardOptions, call, mockProvider, featureRepo, finishReview, manualReview, entryCard, reviewDiff } from "./extension-helpers.ts";
 
 test("one recap per worktree keeps the latest verdict separate from earlier gaps", () => {
 	const attempt = (base: string, head: string, seconds: number, limits: string[] = [], round = 1) => ({
@@ -90,7 +90,7 @@ test("every result view shows warnings without changing a clean verdict", () => 
 	for (const view of views) assert.match(stripTerminalSequences(view), /Clean.*Warning: HEAD moved/s);
 });
 
-test("summaries distinguish required fixes from a required re-review", () => {
+test("summaries distinguish required fixes from a required re-review", async () => {
 	const r: Result = {
 		status: "completed", outcome: "changes_required", rereview: false, round: 2, scope: "full",
 		base: "a", head: "b", model: "test/model", report: "", summary: "Checked fixes", limits: [],
@@ -98,8 +98,8 @@ test("summaries distinguish required fixes from a required re-review", () => {
 	};
 	const rounds = [{ r: { ...r, round: 1, rereview: true }, durationMs: 100 }, { r, durationMs: 100 }];
 	const groups = [{ cwd: "/tmp/tree", target: "main", rounds }];
-	const saved = reviewCard(r, theme, { expanded: true, saved: true, outputPad: 1, key: "" });
-	for (const summary of [saved.render(80).join("\n"), taskSummary(groups, "detailed", theme, 12),
+	const screen = await reviewScreen({}, ctx => showReviews(ctx, [{ cwd: "/tmp/tree", result: r }]));
+	for (const summary of [screen.text(80).replace(/^.*?\[review details\]/s, ""), taskSummary(groups, "detailed", theme, 12),
 		...(["compact", "issues", "detailed"] as const).map(mode => taskSummary(groups, mode, theme))]) {
 		const text = stripTerminalSequences(summary);
 		assert.match(text, /Changes required/);
@@ -113,15 +113,8 @@ test("summaries distinguish required fixes from a required re-review", () => {
 		/Round 1  1 blocking  ↻ Re-review required +\n +Round 2  1 blocking    Re-review not required +\n +Round 3  1 blocking  ↻ Re-review required/);
 	assert.match(stripTerminalSequences(taskSummary(every, "detailed", theme)),
 		/Round 1 ·.*↻ Re-review required.*Round 2 ·.*Re-review not required.*Round 3 ·.*Next +↻ Re-review after fixes/s);
-	const columns = Object.getOwnPropertyDescriptor(process.stdout, "columns");
-	try {
-		Object.defineProperty(process.stdout, "columns", { value: 34, configurable: true });
-		const narrow = stripTerminalSequences(taskSummary(every, "compact", theme));
-		assert.match(narrow, /Round 1  1 blocking +\n +↻ Re-review required +\n +Round 2  1 blocking +\n +Re-review not required/);
-	} finally {
-		if (columns) Object.defineProperty(process.stdout, "columns", columns);
-		else delete (process.stdout as { columns?: number }).columns;
-	}
+	const narrow = stripTerminalSequences(taskSummary(every, "compact", theme, undefined, 32));
+	assert.match(narrow, /Round 1  1 blocking +\n +↻ Re-review required +\n +Round 2  1 blocking +\n +Re-review not required/);
 });
 
 test("detailed recap gives each round its own verdict and evidence in chronological order", () => {
@@ -177,7 +170,7 @@ test("review overview aligns live and finished stats and wraps within Pi Child�
 	const live = { cwd: "/tmp/live", result: { ...progress, elapsed: "8s" } };
 	const path = "/tmp/" + "界".repeat(80);
 	const file = "long/".repeat(30) + "end.ts";
-	const finished: Entry = { cwd: path, attempt: 9, durationMs: 72000, diffSize: { files: 137, added: 12846, removed: 3992 }, result: {
+	const finished: Finished = { cwd: path, attempt: 9, durationMs: 72000, diffSize: { files: 137, added: 12846, removed: 3992 }, result: {
 		status: "completed", round: 9, scope: "full", head: "1234", base: "0123", model: "test", summary: "", report: "",
 		outcome: "changes_required", rereview: true, limits: [], fallback: { from: "primary", reason: "unavailable" },
 		findings: [{ id: "R9-F1", severity: "high", title: "Retry ".repeat(28) + "timeout", file, line: 42, evidence: "" }],
@@ -206,7 +199,7 @@ test("review overview aligns live and finished stats and wraps within Pi Child�
 		const compact = lines.join("").replaceAll(" ", "");
 		for (const text of [path, "Retry".repeat(28) + "timeout", file + ":42"]) assert.ok(compact.includes(text));
 	}
-	history.push({ ...finished, result: { ...finished.result, rereview: false } as Entry["result"] });
+	history.push({ ...finished, result: { ...finished.result, rereview: false } });
 	assert.equal(widget.render(142).filter(line => line.includes("↻")).length, 1);
 	history.pop();
 	live.result.elapsed = "1h 12m 15s";
@@ -228,7 +221,7 @@ test("review overview aligns live and finished stats and wraps within Pi Child�
 	assert.deepEqual(after.slice(7, -1), before.slice(8));
 });
 
-test("review renderer adapts to terminal width, expansion and review policy", () => {
+test("review renderer adapts to terminal width, expansion and review policy", async () => {
 	const result: Result = {
 		status: "completed", outcome: "changes_required", rereview: true, round: 3, scope: "fix",
 		base: "a".repeat(40), head: "b".repeat(40), model: "test/model", summary: "Summary", report: "comment.md", limits: [],
@@ -244,19 +237,21 @@ test("review renderer adapts to terminal width, expansion and review policy", ()
 	const groups = [{ cwd: "/tmp/sample", target: "main", rounds: [{ r: result, durationMs: 100 }] }];
 	for (const [appearance, background, label] of [["dark", "#162e56", "#b0ccfa"], ["light", "#e7effb", "#2457ad"]] as const) {
 		const palette = testTheme(appearance);
-		const saved = reviewCard(result, palette, { expanded: true, saved: true, outputPad: 1, key: "" });
-		const summary = taskSummary(groups, "compact", palette);
-		for (const lines of [saved.render(80), summary.split("\n")]) {
-			const bg = backgroundAnsi(parseColor(background), palette.getColorMode());
+		const bg = backgroundAnsi(parseColor(background), palette.getColorMode());
+		const { view } = await reviewScreen({}, ctx => showReviews(ctx, [{ cwd: "/tmp/sample", result }]), 200, palette);
+		const details = view.render(80).filter(line => line.startsWith(bg));
+		assert.ok(details[1].includes(palette.style("[review details]", { fg: "customMessageLabel", bold: true })));
+		const summary = taskSummary(groups, "compact", palette).split("\n");
+		assert.ok(summary[1].includes(palette.style("[review summary]", { fg: parseColor(label), bold: true })));
+		for (const lines of [details, summary]) {
 			assert.ok(lines.every(line => line.startsWith(bg)));
-			assert.ok(lines[1].includes(palette.style("[review summary]", { fg: parseColor(label), bold: true })));
 			assert.ok(lines[1].includes(palette.style("Changes required", { fg: "warning", bold: true })));
 		}
 	}
 	const recap = taskSummary(groups, "compact", theme);
 	const compact = stripTerminalSequences(recap);
-	assert.match(compact, /\[review summary\] Changes required.*R3-F1 +blocking +medium +Session 界 expired\s+src\/auth.ts:42.*R3-F3.*… 2 more/s);
-	assert.doesNotMatch(compact, /R3-F4|Evidence|comment.md|[╭╰│]/);
+	assert.match(compact, /\[review summary\] Changes required.*R3-F2 +blocking +high +Session 界 expired\s+src\/auth.ts:42.*R3-F4.*… 2 more/s);
+	assert.doesNotMatch(compact, /R3-F1|Evidence|comment.md|[╭╰│]/);
 	const wide = view(collapsed);
 	assert.doesNotMatch(wide, /test\/model ·|thinking:/);
 	const details: Progress = {
@@ -297,24 +292,25 @@ test("review renderer adapts to terminal width, expansion and review policy", ()
 	assert.match(view(withDiff(null)), /Diff size unavailable/);
 	assert.doesNotMatch(progress + wide, /Diff|\$/);
 	assert.match(view(reviewCard({ ...details, cost: 0.001 }, theme, cardOptions)), /1m 21s · <\$0\.01/);
-	assert.match(view(reviewCard({ ...result, cost: 1.259 }, theme, { ...cardOptions, saved: true, durationMs: 32000 })),
+	assert.match(view(reviewCard({ ...result, cost: 1.259 }, theme, { ...cardOptions, durationMs: 32000 })),
 		/Round 3 · fix · 32s · \$1\.26/);
 	for (const [durationMs, expected] of [[372, "372ms"], [9500, "9s"], [81400, "1m 21s"], [3723000, "1h 2m 3s"]] as const) {
 		assert.ok(view(reviewCard(result, theme, { ...cardOptions, durationMs })).includes(`Round 3 · fix · ${expected}`));
 	}
 	assert.match(wide, /\[review\] Changes required · Round 3 · fix/);
-	assert.match(wide, /R3-F1 +blocking +medium +Session 界 expired +src\/auth.ts:42/);
+	assert.match(wide, /R3-F2 +blocking +high +Session 界 expired +src\/auth.ts:42/);
 	assert.match(wide, /… 1 more/);
 	const aligned = view(card({ ...result, findings: [result.findings[0], { ...result.findings[1], id: "R3-F10", title: "Short" }] }));
 	const columns = aligned.split("\n").filter(line => line.includes("src/auth.ts")).map(line => visibleWidth(line.split("src/auth.ts")[0]));
 	assert.equal(columns.length, 2);
 	assert.equal(columns[0], columns[1]);
 	assert.match(wide, /5 blocking · ↻ Re-review after fixes +alt\+o details/);
-	assert.doesNotMatch(wide, /R3-F5|Evidence|Summary|comment.md/);
+	assert.doesNotMatch(wide, /R3-F1|Evidence|Summary|comment.md/); // The worst come first.
 	assert.match(view(collapsed, 44), /expired *\n +src\/auth.ts:42/);
 	assert.equal(view(collapsed), wide);
 	const expanded = view(card(result, true));
 	for (const text of ["R3-F5", "Evidence", "Summary", "comment.md", "alt+o collapse"]) assert.ok(expanded.includes(text));
+	assert.ok(expanded.indexOf("R3-F1") < expanded.indexOf("R3-F2")); // The reviewer's order.
 	const clean = view(card({ ...result, outcome: "clean", findings: [], rereview: false }));
 	assert.equal(clean.split("\n").filter(line => line.trim()).length, 2);
 	assert.ok(card({ ...result, outcome: "clean", findings: [] }).render(80).every(line => line.includes(theme.getBgAnsi("toolSuccessBg"))));
@@ -342,6 +338,83 @@ test("review renderer adapts to terminal width, expansion and review policy", ()
 	}
 });
 
+test("the bottom line and recap say what was committed after the review", async t => {
+	const { cwd, git } = featureRepo(t);
+	git("branch", "other", "main");
+	const tree = join(cwd, "tree");
+	git("worktree", "add", "-q", "-b", "fixes", tree);
+	const commit = (...args: string[]) => git("-C", tree, "commit", "--allow-empty", "-q", ...args);
+	const handlers: Record<string, any> = {};
+	const load = () => registerReviews({ registerCommand() {}, on(event: string, handler: any) { handlers[event] = handler; }, appendUsage() {},
+		appendEntry(type: string, data: unknown) { ctx.sessionManager.appendCustomEntry(type, data); } } as any);
+	const { answers, modelRegistry, model } = await mockProvider(t, cwd);
+	let line = "";
+	const ctx = { cwd, mode: "tui", sessionManager: SessionManager.inMemory(cwd), model: model(), modelRegistry,
+		ui: { theme, setWidget() {}, setStatus(key: string, text?: string) { if (key === "pi-review") line = text ?? ""; } } };
+	const settings = (bottomBar: object) => writeFileSync(join(cwd, "review.json"), JSON.stringify({ bottomBar: { runs: false, total: false, ...bottomBar } }));
+	const settle = async () => {
+		await handlers.agent_settled({}, ctx);
+		return stripTerminalSequences(line);
+	};
+	settings({ short: true });
+	let runReview = load();
+	const review = async (severity: string) => {
+		answers.push(reviewDiff, [call("log_an_issue", { disposition: "blocking", title: "Wrong label", severity, evidence: "Units" })], finishReview());
+		await runReview(ctx as unknown as ExtensionContext, { cwd: tree });
+	};
+	await review("low");
+	const open = "\uf4af  ⚠ 1";
+	assert.equal(await settle(), open);
+	assert.match(savedRecaps(ctx.sessionManager)[0], /Changes required/);
+	git("checkout", "-q", "other");
+	git("commit", "--allow-empty", "-qm", "elsewhere");
+	git("-C", tree, "merge", "-q", "--no-ff", "--no-edit", "other");
+	assert.equal(await settle(), open); // Merging another branch fixes nothing.
+	commit("-m", "Fix the label");
+	load();
+	await handlers.session_start({}, ctx); // Finds and saves a commit made while Pi was closed.
+	while (!line.includes("commit")) await new Promise(resolve => setTimeout(resolve, 5));
+	assert.equal(await settle(), open + " → 1 commit");
+	assert.ok(line.includes(theme.fg("muted", "1")));
+
+	// Saved with the session, because the worktree is often gone when it is opened again.
+	git("worktree", "remove", "--force", tree);
+	assert.equal(await settle(), open + " → 1 commit");
+	settings({});
+	runReview = load();
+	await handlers.session_start({}, ctx);
+	assert.equal(await settle(), "\uf4af  1 blocking, then 1 commit");
+
+	git("worktree", "add", "-q", tree, "fixes");
+	await review("high");
+	commit("-m", "Fix the overflow");
+	commit("-m", "Test it");
+	assert.equal(await settle(), "\uf4af  1 blocking, then 2 commits ↻");
+	assert.ok(line.includes(theme.fg("warning", "1 blocking")));
+	assert.match(savedRecaps(ctx.sessionManager)[1], /Changes committed after round 1.*Round 1 +1 blocking +↻ Re-review required\s+→ 2 commits since · latest \w+ Test it/s);
+
+	git("-C", tree, "checkout", "-qb", "release", "other~1");
+	commit("-m", "Unrelated");
+	git("-C", tree, "merge", "-q", "--no-ff", "--no-edit", "fixes");
+	assert.equal(await settle(), "\uf4af  1 blocking, then branch changed ↻"); // Its own commits answer nothing.
+	git("-C", tree, "checkout", "-q", "fixes");
+	assert.equal(await settle(), "\uf4af  1 blocking, then 2 commits ↻");
+
+	git("-C", tree, "reset", "-q", "--soft", "HEAD~2");
+	commit("--amend", "-m", "Rewritten");
+	assert.equal(await settle(), "\uf4af  1 blocking, then branch changed ↻");
+});
+
+test("/review explains a typo and a missing path before it starts", async t => {
+	const { command, ctx, notices } = await fallbackReview(t);
+	await command.handler("recpa", ctx);
+	await command.handler("file", ctx);
+	assert.deepEqual(notices, [
+		"“recpa” is not a branch, tag or commit here. Use /review [base], or /review file PATH, recap, settings or stop.",
+		"Add a path: /review file docs/report.md",
+	]);
+});
+
 test("only current task review results reach the terminal once at settlement", async t => {
 	const { cwd, git } = featureRepo(t);
 	const commands: Record<string, any> = {}, events: Record<string, any> = {};
@@ -350,11 +423,10 @@ test("only current task review results reach the terminal once at settlement", a
 		on(event: string, handler: any) { events[event] = handler; },
 		appendUsage() {}, appendEntry(type: string, data: unknown) { ctx.sessionManager.appendCustomEntry(type, data); },
 	} as any);
-	const notices: string[] = [];
 	const { answers, modelRegistry, model } = await mockProvider(t, cwd);
 	const ctx = {
 		cwd, sessionManager: SessionManager.inMemory(cwd), mode: "tui",
-		ui: { theme, notify(message: string) { notices.push(stripTerminalSequences(message)); }, setStatus() {}, setWidget(_key: string, factory?: (tui: unknown) => Component) {
+		ui: { theme, notify() { assert.fail("The next notification would replace the recap"); }, setStatus() {}, setWidget(_key: string, factory?: (tui: unknown) => Component) {
 			// A third-party footer must keep ownership of its rendering and mouse handling.
 			const dock = new Container();
 			dock.addChild(new Container());
@@ -370,17 +442,21 @@ test("only current task review results reach the terminal once at settlement", a
 		return runReview(ctx as unknown as ExtensionContext, {});
 	};
 	const mode = (taskSummary: string) => writeFileSync(join(cwd, "review.json"), JSON.stringify({ taskSummary }));
-	const settle = () => events.agent_settled({}, ctx);
+	let recaps: string[] = [];
+	const settle = async () => {
+		await events.agent_settled({}, ctx);
+		recaps = savedRecaps(ctx.sessionManager);
+	};
 	await run(issue, finish("Original"));
 	await events.agent_end?.({}, ctx);
 	const clean = await run(finish("Checked again"));
 	assert.doesNotMatch(JSON.stringify(clean), /Review summary|Original|Expiry/i);
-	assert.equal(notices.length, 0);
+	assert.equal(recaps.length, 0);
 	await settle();
 	await settle();
-	assert.equal(notices.length, 1);
-	assert.match(notices[0], /\[review summary\] ✓ Clean.*Round 1 +1 blocking .*Round 2 +✓ Clean .*Checked again/s);
-	assert.doesNotMatch(notices[0], /Not reported again|R1-F1|Expiry check|No timeout/);
+	assert.equal(recaps.length, 1);
+	assert.match(recaps[0], /\[review summary\] ✓ Clean.*Round 1 +1 blocking .*Round 2 +✓ Clean .*Checked again/s);
+	assert.doesNotMatch(recaps[0], /Not reported again|R1-F1|Expiry check|No timeout/);
 
 	mode("detailed");
 	await run(issue, finish("Third"));
@@ -388,24 +464,23 @@ test("only current task review results reach the terminal once at settlement", a
 	git("checkout", "-qb", "another-cycle");
 	await run(finish("Different branch"));
 	await settle();
-	assert.equal(notices[1].match(/\[review summary\]/g)?.length, 1);
-	assert.match(notices[1], /Cycle 1 · vs .*Round 3 · Changes required.*Third.*R3-F1.*No timeout.*Round 4 · Incomplete.*Coverage limit\s+Coverage gap/s);
-	assert.match(notices[1], /Coverage gap.*Cycle 2 · vs .*Round 5 · ✓ Clean.*Different branch.*resolution unconfirmed/s);
-	assert.doesNotMatch(notices[1], /Original|Not reported again|comment\.md/);
+	assert.equal(recaps[1].match(/\[review summary\]/g)?.length, 1);
+	assert.match(recaps[1], /Cycle 1 · vs .*Round 3 · Changes required.*Third.*R3-F1.*No timeout.*Round 4 · Incomplete.*Coverage limit\s+Coverage gap/s);
+	assert.match(recaps[1], /Coverage gap.*Cycle 2 · vs .*Round 5 · ✓ Clean.*Different branch.*resolution unconfirmed/s);
+	assert.doesNotMatch(recaps[1], /Original|Not reported again|comment\.md/);
 
 	mode("issues");
 	const previous = await run(issue, finish("Old cycle"));
 	assert.equal(previous.result.round, 2);
 	assert.equal(previous.details.round, 6);
 	assert.equal(previous.details.findings[0].id, "R6-F1");
-	let historyText = "";
-	await commands.review.handler("history", { ...ctx, ui: { theme, notify(s: string) { historyText = stripTerminalSequences(s); } } });
-	assert.match(historyText, /Round 6 · full.*R6-F1.*Round 5 · full.*Round 4 · full.*Round 3 · full.*R3-F1/s);
+	const screen = await reviewScreen(ctx, ctx => commands.review.handler("recap", ctx));
+	assert.match(screen.text(), /› .*R6 .*\n.*R5 .*\n.*R4 .*\n.*R3 .*Round 6 · full.*R6-F1/s);
 	git("checkout", "-qb", "other");
 	await run(finish("New cycle"));
 	await settle();
-	assert.match(notices[2], /✓ Clean.*1 blocking.*New cycle.*Old cycle.*R6-F1.*Expiry check/s);
-	assert.doesNotMatch(notices[2], /Not reported again/);
+	assert.match(recaps[2], /✓ Clean.*1 blocking.*New cycle.*Old cycle.*R6-F1.*Expiry check/s);
+	assert.doesNotMatch(recaps[2], /Not reported again/);
 	await run(finish("Clean"));
 	await settle();
 	mode("off");
@@ -417,20 +492,21 @@ test("only current task review results reach the terminal once at settlement", a
 	await settle();
 	ctx.mode = "tui";
 	await settle();
-	assert.equal(notices.length, 3);
+	assert.equal(recaps.length, 3);
+	assert.equal(ctx.sessionManager.buildSessionContext().messages.length, 0); // The agent never sees them.
 
 	answers.push(reviewDiff, [finish("Manual")]);
 	assert.match(await manualReview(commands.review, ctx), /\[review\] ✓ Clean.*Round 11 · full.*Manual.*comment\.md/s);
 	await settle();
-	assert.equal(notices.length, 3);
+	assert.equal(recaps.length, 3);
 
 	mode("issues");
 	await run(finish("Partial", ["Missing file"]));
 	await settle();
-	assert.match(notices[3], /Incomplete.*Blocked · resolve before retrying.*Limit: Missing file/s);
+	assert.match(recaps[3], /Incomplete.*Blocked · resolve before retrying.*Limit: Missing file/s);
 	await run();
 	await settle();
-	assert.match(notices[4], /Failed.*Review failed/s);
+	assert.match(recaps[4], /Failed.*Review failed/s);
 
 	answers.push("400 invalid request");
 	assert.match(await manualReview(commands.review, ctx), /\[review\] × Failed.*Round 14.*Review failed.*comment\.md/s);
@@ -439,7 +515,7 @@ test("only current task review results reach the terminal once at settlement", a
 	await run(finish("No defects", ["Missing dependency sources"]));
 	await run(finish("Checked the API contract"));
 	await settle();
-	assert.match(notices[5], /Round 15 +Incomplete\s+Blocked · resolve before retrying · No re-review requested\s+Round 16 \(retry\) +✓ Clean\s+Re-review not required.*Earlier limit \(Round 15\): Missing dependency sources/s);
+	assert.match(recaps[5], /Round 15 +Incomplete\s+Blocked · resolve before retrying · No re-review requested\s+Round 16 \(retry\) +✓ Clean\s+Re-review not required.*Earlier limit \(Round 15\): Missing dependency sources/s);
 
 	writeFileSync(join(cwd, "review.json"), JSON.stringify({ fullRounds: 1, taskSummary: "issues" }));
 	writeFileSync(join(cwd, "icon"), Buffer.from([0, 1, 2, 255]));
@@ -453,7 +529,7 @@ test("only current task review results reach the terminal once at settlement", a
 	await settle();
 	assert.equal(fix.details.outcome, "clean");
 	assert.deepEqual(fix.details.limits, []);
-	assert.equal(notices.length, 6); // Issues-only mode: the earlier gap was covered on the same pinned range.
+	assert.equal(recaps.length, 6); // Issues-only mode: the earlier gap was covered on the same pinned range.
 
 	// A code cycle can resume after a report. Neither verdict hides the other.
 	mode("detailed");
@@ -463,8 +539,8 @@ test("only current task review results reach the terminal once at settlement", a
 	await runReview(ctx as unknown as ExtensionContext, { files: ["report.md"] });
 	await run(issue, finish("Code last"));
 	await settle();
-	assert.equal(notices.at(-1)!.match(/\[review summary\]/g)?.length, 2);
-	assert.match(notices.at(-1)!, /Code first.*Code last.*HEAD · report\.md.*Report between/s);
+	assert.equal(recaps.at(-1)!.match(/\[review summary\]/g)?.length, 2);
+	assert.match(recaps.at(-1)!, /Code first.*Code last.*HEAD · report\.md.*Report between/s);
 });
 
 test("manual results stay in the session, fit any width and reach the recap after a reload", async t => {
@@ -478,13 +554,8 @@ test("manual results stay in the session, fit any width and reach the recap afte
 	const notices: string[] = [];
 	const ctx = { cwd, mode: "tui", sessionManager: SessionManager.create(cwd, join(cwd, "sessions")), model: model(), modelRegistry,
 		ui: { theme, notify(message: string) { notices.push(message); }, setStatus() {}, setWidget() {} } };
-	const recap = async () => {
-		let text = "";
-		await command.handler("recap", { ...ctx, ui: { ...ctx.ui, async custom(factory: any) {
-			text = stripTerminalSequences(factory({ terminal: { rows: 40 } }, theme, getKeybindings(), () => {}).render(100).join("\n"));
-		} } });
-		return text;
-	};
+	const open = () => reviewScreen(ctx, ctx => command.handler("recap", ctx));
+	const recap = async () => (await open()).text();
 	const runReview = load();
 	const agent = (summary: string) => {
 		answers.push(reviewDiff, [call("finish_review", { summary, limits: [] })]);
@@ -492,7 +563,7 @@ test("manual results stay in the session, fit any width and reach the recap afte
 	};
 	answers.push(reviewDiff, finishReview());
 	await manualReview(command, ctx);
-	await agent("By the agent"); // Not settled until after the manual reviews.
+	await agent("By the agent");
 	assert.match(await recap(), /By the agent/);
 
 	answers.push(reviewDiff, [call("log_an_issue", { disposition: "blocking", severity: "high", title: "Missing timeout", evidence: "Never expires" })], finishReview());
@@ -501,8 +572,15 @@ test("manual results stay in the session, fit any width and reach the recap afte
 	await manualReview(command, ctx);
 	assert.deepEqual(notices, []); // Pi replaces a notification when the next one appears.
 	const before = await recap();
-	assert.match(before, /Round 3 .*Changes required.*Round 4 .*✓ Clean.*Never expires/s);
-	assert.doesNotMatch(before, /By the agent|Round [12] /);
+	assert.match(before, /› .*R4 +✓ Clean.*R3 +Changes required.*R2 +✓ Clean.*R1 +✓ Clean.*Round 4 /s);
+	const { view, text, closed } = await open();
+	view.handleInput!("\x1b[B");
+	assert.match(text(), /› .*R3 .*Round 3 .*Missing timeout.*Never expires.*Resume +pi --session/s);
+	view.handleInput!("\x1b[B");
+	assert.match(text(), /By the agent/);
+	assert.equal(closed(), false);
+	view.handleInput!("\x1b");
+	assert.equal(closed(), true);
 
 	await events.agent_settled({}, ctx);
 	assert.equal(await recap(), before);

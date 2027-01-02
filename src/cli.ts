@@ -1,13 +1,14 @@
 import { once } from "node:events";
 import { mkdtempSync, rmdirSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
+import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { reviewCard } from "./card.ts";
 import { plain } from "./history.ts";
 import { logRun } from "./log.mjs";
+import { showLive } from "./overview.ts";
 import { reviewReplies } from "./reply.ts";
 import { thinkingLevels, validateInput, type Input, type Progress, type Result } from "./schema.ts";
 
@@ -85,6 +86,26 @@ export function registerCli(pi: ExtensionAPI, run: Run) {
 	const lifetime = new AbortController();
 	const reply = reviewReplies(lifetime.signal);
 	let path: string | undefined, variable = "", sequence = 0;
+	// The agent needs the JSON. People get the card below it, so show the reply only when expanded.
+	const home = homedir() + "/";
+	const command = client.startsWith(home) ? client.slice(home.length) : client; // Also matches ~ and $HOME.
+	// Match how reply.ts starts and ends its line, so that no other JSON is hidden. Head can cut the end, and tail the start.
+	const start = '\\{"(?:round":\\d+,"base|status":"\\w+","outcome)":"';
+	const end = '"guidance":"(?:[^"\\\\]|\\\\.)*"\\}$';
+	const whole = new RegExp(`${start}.*${end}`, "m"), cut = new RegExp(`${start}.*$`, "m"), rest = new RegExp(`^.*${end}`, "m");
+	pi.registerToolRenderer((name, next) => {
+		const base = next();
+		const render = base?.renderResult;
+		if (name !== "bash" || !render) return base;
+		return { ...base, renderResult(result, options, theme, context) {
+			const bash = String((context.args as { command?: unknown } | undefined)?.command);
+			if (options.expanded || !bash.includes(command)) return render(result, options, theme, context);
+			const replies = /\|\s*tail\b/.test(bash) ? [whole, rest] : [whole, cut];
+			const hide = (text: string) => text.replace(replies.find(reply => reply.test(text)) ?? whole, "");
+			const content = result.content.map(part => part.type === "text" ? { ...part, text: hide(part.text) } : part);
+			return render({ ...result, content }, options, theme, context);
+		} };
+	});
 	const hasBash = (tools: readonly string[]) => tools.includes("bash") &&
 		pi.getAllTools().some(t => t.name === "bash" && t.sourceInfo.source === "builtin");
 	// The prompt only names the packaged client, so it stays identical across reloads and resumes.
@@ -136,8 +157,7 @@ export function registerCli(pi: ExtensionAPI, run: Run) {
 			const tui = ctx.mode === "tui";
 			try {
 				const { result } = await run(ctx, args, AbortSignal.any([closed, signal, lifetime.signal]), (line, progress) => {
-					if (tui && progress) ctx.ui.setWidget(key, (_, theme) =>
-						reviewCard(progress, theme, { expanded: false, outputPad: 1, key: "", cwd: args.cwd }));
+					if (tui && progress) showLive(ctx, key, progress);
 					else if (tui) ctx.ui.setWidget(key, [line]);
 					else if (ctx.hasUI) ctx.ui.setStatus(key, line);
 				});

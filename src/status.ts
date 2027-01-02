@@ -1,9 +1,12 @@
 import { FooterComponent, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { isDeepStrictEqual } from "node:util";
 import { type Component, Container, stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { statusLine, type BarSettings } from "./bottom-bar.ts";
 import { findingStats } from "./findings.ts";
 import { footerIcons } from "./footer-icon.ts";
-import { overview, type Entry } from "./overview.ts";
+import { overview, type Entry, type Finished } from "./overview.ts";
+import { showReviews } from "./reviews.ts";
+import { commitsSince } from "./since.ts";
 
 // Delimit the review's styled fields with zero-column style resets. This lets us
 // find our span even when a neighbor renders identical text or changes its width.
@@ -12,7 +15,7 @@ const boundary = "\x1b[m\x1b[m";
 // Keep one shared footer across all worktrees in this session.
 export class ReviewStatus {
 	private active = new Set<Entry>();
-	private finished: Entry[] = [];
+	private finished: Finished[] = [];
 	private total = 0;
 	private cost?: number;
 	private mounted = false;
@@ -43,12 +46,39 @@ export class ReviewStatus {
 		return bar.round === false && bar.findings === false ? undefined : "Starting review";
 	}
 
+	/** Compare the last reviewed commit of each worktree with its HEAD, and return the reviews whose later commits changed. */
+	async checkCommits(ctx: ExtensionContext, lifetime: AbortSignal) {
+		const latest = new Map<string, Finished>();
+		// The snapshot of a file review isn't on the branch.
+		for (const item of this.finished) if (!item.task?.files && !item.result.files) latest.set(item.cwd, item);
+		const changed: Finished[] = [];
+		await Promise.all([...latest.values()].filter(item => item.result.outcome === "changes_required").map(async item => {
+			const since = await commitsSince(item.cwd, item.result.head, item.since);
+			if (isDeepStrictEqual(since, item.since)) return;
+			item.since = since;
+			changed.push(item);
+		}));
+		// Pi rejects any use of the context once its session is replaced.
+		if (!changed.length || lifetime.aborted) return [];
+		this.finished = [...this.finished]; // The Reviews list caches the layout of this array.
+		this.publish(ctx);
+		return changed;
+	}
+
+	since(cwd: string, round: number) {
+		return this.finished.findLast(item => item.cwd === cwd && item.result.round === round)?.since;
+	}
+
+	read(ctx: ExtensionContext, entry?: Finished) {
+		return showReviews(ctx, this.finished, entry);
+	}
+
 	private addTotals(item: Entry) {
 		this.total += item.durationMs ?? 0;
 		if (item.result.cost !== undefined) this.cost = (this.cost ?? 0) + item.result.cost;
 	}
 
-	restore(ctx: ExtensionContext, finished: Entry[], settings: BarSettings) {
+	restore(ctx: ExtensionContext, finished: Finished[], settings: BarSettings) {
 		this.finished = finished;
 		this.total = 0;
 		this.cost = undefined;
@@ -67,7 +97,7 @@ export class ReviewStatus {
 			if (result.status === "running") this.active.add(item);
 			else {
 				this.active.delete(item);
-				this.finished.push(item);
+				this.finished.push(item as Finished);
 				this.addTotals(item);
 			}
 			this.current = [...this.active].at(-1) ?? this.finished.at(-1);
@@ -77,9 +107,9 @@ export class ReviewStatus {
 
 	private publish(ctx: ExtensionContext) {
 		if (!this.current) return;
-		const { result } = this.current;
+		const { result, since } = this.current;
 		this.text = statusLine(ctx.ui.theme, this.settings, result.status === "running" ? result : {
-			status: result.status, outcome: result.outcome, rereview: result.rereview, ...findingStats(result.findings), runs: this.finished.length, total: this.total, cost: this.cost,
+			status: result.status, outcome: result.outcome, rereview: result.rereview, ...findingStats(result.findings), runs: this.finished.length, total: this.total, cost: this.cost, since,
 		}, ctx.mode !== "tui" ? undefined : (name, fg) => (this.icons ??= footerIcons(ctx.ui)).render(ctx.ui.theme, name, fg));
 		if (this.text && !this.mounted) this.mount(ctx);
 		ctx.ui.setStatus("pi-review", this.label(this.text));
@@ -105,7 +135,7 @@ export class ReviewStatus {
 	}
 
 	private enableClicks(ctx: ExtensionContext, footer: FooterComponent) {
-		const panel = overview(ctx.ui, this.active, () => this.finished);
+		const panel = overview(ctx.ui, this.active, () => this.finished, entry => void this.read(ctx, entry));
 		this.panel = panel;
 		const native: Component = footer;
 		// Preserve FooterComponent identity checks used by pi-child's dock listener.

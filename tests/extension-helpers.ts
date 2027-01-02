@@ -6,10 +6,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type TestContext } from "node:test";
 import { createEventBus, type ExtensionContext, ModelRegistry, ModelRuntime, SessionManager, Theme } from "@earendil-works/pi-coding-agent";
-import { stripTerminalSequences } from "@earendil-works/pi-tui";
-import { type Progress } from "../src/schema.ts";
+import { getKeybindings, stripTerminalSequences, type Component } from "@earendil-works/pi-tui";
+import { type Progress, type ReviewGroup, type Settings } from "../src/schema.ts";
+import { recapCard, sessionRecap } from "../src/summary.ts";
 import { type ProviderResponse } from "@earendil-works/pi-ai";
-import { registerReviews, renderEntry } from "../src/index.ts";
+import { registerReviews, renderEntry, renderRecap } from "../src/index.ts";
 import "./isolated-state.ts";
 
 // Node runs each test file in its own process. Exercise the parent entrypoint even in a child CI shell.
@@ -23,6 +24,28 @@ export const testTheme = (appearance: "dark" | "light") => new Theme({
 } as any, { selectedBg: 4, toolPendingBg: 0, toolSuccessBg: 2, toolErrorBg: 1, customMessageBg: 5 } as any, "truecolor", { appearance });
 export const theme = testTheme("dark");
 export const cardOptions = { expanded: false, outputPad: 1, key: "alt+o" };
+
+// The after-task recap as Pi draws it in a window of this many rows.
+export function taskSummary(groups: ReviewGroup[], mode: Settings["taskSummary"], palette: Theme, rows?: number, width = 78) {
+	const recap = sessionRecap(groups, mode, palette, width, rows);
+	return recap ? recapCard(recap, palette)!.render(width).join("\n") : "";
+}
+
+// The recaps Pi keeps in the transcript, as plain text.
+export function savedRecaps(manager: Pick<SessionManager, "getEntries">, width = 100) {
+	return manager.getEntries().flatMap(entry => entry.type !== "custom" || entry.customType !== "pi-review-recap" ? []
+		: [stripTerminalSequences(renderRecap(entry, {} as any, theme)!.render(width).join("\n"))]);
+}
+
+// Open the screen of past reviews with `show`. Press keys with the result's handleInput.
+export async function reviewScreen(ctx: any, show: (ctx: any) => Promise<unknown>, rows = 40, palette = theme) {
+	let view: Component | undefined, closed = false;
+	await show({ ...ctx, ui: { ...ctx.ui, async custom(factory: any) {
+		view = factory({ terminal: { rows }, requestRender() {} }, palette, getKeybindings(), () => { closed = true; });
+	} } });
+	assert.ok(view, "expected the review screen to open");
+	return { view, closed: () => closed, text: (width = 100) => view!.render(width).map(stripTerminalSequences).join("\n") };
+}
 
 let callId = 0;
 export function call(name: string, args: object) {

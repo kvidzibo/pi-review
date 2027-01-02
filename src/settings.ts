@@ -1,13 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, rmdirSync } from "node:fs";
-import { join } from "node:path";
 import { DynamicBorder, getSelectListTheme, ModelSelectorComponent, type EventBus, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { Container, SelectList, Spacer, Text, truncateToWidth, type KeybindingsManager, type SelectItem } from "@earendil-works/pi-tui";
+import { Container, SelectList, Spacer, Text, type KeybindingsManager, type SelectItem } from "@earendil-works/pi-tui";
 import { Value } from "typebox/value";
 import { adaptiveModels, editAdaptive, sessionModel, type AdaptiveChoice } from "./adaptive-settings.ts";
 import { bottomBarLabel, editBottomBar } from "./bottom-bar.ts";
-import { reviewCard } from "./card.ts";
-import { worktree } from "./git.ts";
-import { atomic, history, plain, reportPath } from "./history.ts";
+import { atomic, plain } from "./history.ts";
 import { contextRequest } from "./launch.ts";
 import { modelKey, modelName, parsePin, sameModel } from "./models.ts";
 import { settingsMenu, type MenuChoice, type MenuItem } from "./settings-menu.ts";
@@ -97,10 +94,8 @@ function menuItems(ctx: ExtensionContext, settings: Settings, active: Settings["
 			note: "Mediums stop counting", help: `From round ${highOnlyFrom}, only high or critical findings need another review. Mediums are still reported. Counts blocked reviews and earlier bases on the branch.` },
 		{ group: policy, id: "timeLimitMinutes", label: "Time limit (minutes)", value: String(timeLimitMinutes), min: 1, max: 1440, aliases: "timeout duration",
 			note: "Stops a stuck reviewer", help: `Stop a reviewer still running after ${timeLimitMinutes} minute${timeLimitMinutes === 1 ? "" : "s"}. Findings are kept and the review is incomplete.` },
-		{ group: results, id: "summary", label: "Review summary", value: "View latest", aliases: "history report recap",
-			note: "This worktree only", help: "Open the latest saved review in this worktree without running a new one." },
 		{ group: results, id: "taskSummary", label: "After-task recap", value: summaryLabels[settings.taskSummary], aliases: "after task summary recap issues",
-			note: "When Pi finishes", help: "Show a terminal recap when Pi finishes. Issues include advisories, limits and failed reviews." },
+			note: "When Pi finishes", help: "Add a recap to the chat when Pi finishes. Issues include advisories, limits and failed reviews." },
 		{ group: results, id: "bottomBar", label: "Bottom bar", value: bottomBarLabel(settings), aliases: "fields format footer status cost",
 			note: "Review status in the footer", help: "Choose the fields and format shown during and after a review." },
 		{ group: config, id: "agentInterface", label: "Agent interface", value: interfaceLabels[settings.agentInterface],
@@ -211,53 +206,7 @@ function pickOption(ctx: ExtensionContext, options: SelectItem[], current: strin
 	}, blocked);
 }
 
-async function showSummary(ctx: ExtensionContext) {
-	const tree = await worktree(ctx.cwd).catch(() => undefined);
-	if (!tree) return ctx.ui.notify("Could not find a Git worktree. Open /pi-review in the reviewed repository.", "warning");
-	const { dir } = tree;
-	let runs;
-	try { runs = history(dir); }
-	catch { return ctx.ui.notify(`Could not read review history. Check ${plain(join(dir, "history.json"))}.`, "error"); }
-	// A live review checkpoints a failed run until it finishes.
-	if (existsSync(join(dir, ".lock"))) return ctx.ui.notify("Review in progress or stale lock. Try again when the review finishes.", "warning");
-	const run = runs.at(-1);
-	if (!run) return ctx.ui.notify("No reviews in this worktree. Run /review first.");
-
-	await ctx.ui.custom<void>((tui, theme, keys, done) => {
-		const card = reviewCard({ ...run, round: runs.length, report: run.reportFailed ? "" : reportPath(dir) }, theme, {
-			expanded: true, saved: true, outputPad: 1, key: "", durationMs: run.durationMs,
-		});
-		const back = `${keys.getKeys("tui.select.cancel").join("/")} to go back`;
-		let top = 0;
-		const page = () => Math.max(1, tui.terminal.rows - 6);
-		return {
-			capturesViewportInput: true,
-			invalidate: () => card.invalidate(),
-			render(width) {
-				const lines = card.render(width);
-				const height = page();
-				top = Math.max(0, Math.min(top, lines.length - height));
-				const hint = lines.length > height ? `${top + 1}–${top + height}/${lines.length} · ↑↓ scroll · ${back}` : back;
-				return [...lines.slice(top, top + height), truncateToWidth(theme.fg("dim", hint), width)];
-			},
-			handleInput(data) {
-				if (keys.matches(data, "tui.select.cancel") || keys.matches(data, "tui.select.confirm")) return done();
-				if (keys.matches(data, "tui.select.up")) top--;
-				else if (keys.matches(data, "tui.select.down")) top++;
-				else if (keys.matches(data, "tui.select.pageUp")) top -= page();
-				else if (keys.matches(data, "tui.select.pageDown")) top += page();
-				else return;
-				tui.requestRender();
-			},
-		};
-	}, { blocked: { kind: "question", message: "Review summary" } });
-}
-
 async function change(ctx: ExtensionContext, key: string, settings: Settings, raw: string): Promise<Settings | undefined> {
-	if (key === "summary") {
-		await showSummary(ctx);
-		return;
-	}
 	if (key === "agentInterface" || key === "taskSummary") {
 		const select = async <T extends string>(title: string, modes: readonly T[], labels: Record<T, string>) => {
 			const options = modes.map(mode => (mode === settings[key] ? "✓ " : "  ") + labels[mode]);

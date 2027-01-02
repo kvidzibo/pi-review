@@ -229,7 +229,7 @@ export function settingsMenu(ctx: ExtensionContext, items: MenuItem[], previous?
 						button("↑", () => move(-1));
 						button("↓", () => move(1));
 						hint += muted(" move") + sep;
-						const action = active.min !== undefined || active.id === "json" ? "edit" : active.id === "summary" ? "view" : "open";
+						const action = active.min !== undefined || active.id === "json" ? "edit" : "open";
 						button(confirm + (query ? " " : "/Space ") + action, activate);
 						hint += sep;
 					}

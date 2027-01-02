@@ -1,14 +1,11 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { createEventBus, initTheme, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getKeybindings, stripTerminalSequences, visibleWidth, type Component } from "@earendil-works/pi-tui";
-import { worktree } from "../src/git.ts";
-import { save } from "../src/history.ts";
-import { adaptiveDefaults, defaults, type Run, type Settings } from "../src/schema.ts";
+import { adaptiveDefaults, defaults, type Settings } from "../src/schema.ts";
 import { openSettings, parseSettings, readSettings } from "../src/settings.ts";
 
 const enter = "\r", esc = "\x1b", down = "\x1b[B", backspace = "\x7f", clear = "\x15";
@@ -116,7 +113,7 @@ test("fuzzy label filtering survives a cancelled picker and Ctrl+U restores the 
 	assert.deepEqual(saved, []);
 });
 
-test("Enter prioritizes the best label over earlier thinking levels and aliases", async t => {
+test("Enter prioritizes the best label over earlier thinking levels", async t => {
 	const { path, run, read, ui, screens } = setup(t);
 	writeFileSync(path, '{"thinking":"medium"}');
 	await run([..."medium", enter, "5", enter], [esc]);
@@ -126,7 +123,7 @@ test("Enter prioritizes the best label over earlier thinking levels and aliases"
 	ui.select = async (_title, choices) => choices[1];
 	await run([..."recap", enter], [esc]);
 	assert.equal(read().taskSummary, "detailed");
-	assert.match(screens.at(-1)!, /Review summary.*→ After-task recap/s);
+	assert.match(screens.at(-1)!, /→ After-task recap/);
 });
 
 test("no results cannot activate a row and a changed value clears a stale filter", async t => {
@@ -147,68 +144,6 @@ test("Escape discards invalid inline input without closing the menu", async t =>
 	assert.deepEqual(saved, []);
 	assert.deepEqual(errors, []);
 	assert.equal(readFileSync(path, "utf8"), '{"fullRounds":42}');
-});
-
-test("unavailable review history leaves the settings menu open", async t => {
-	const { dir, run, ui, screens } = setup(t);
-	const notices: string[] = [];
-	ui.notify = message => notices.push(message);
-	const summary = [..."summary", enter];
-	await run(summary, [esc]);
-	assert.match(notices[0], /Git worktree/);
-	assert.match(screens.at(-1)!, /→ Review summary/);
-
-	execFileSync("git", ["init", "-q"], { cwd: dir });
-	const tree = await worktree(dir);
-	mkdirSync(tree.dir);
-	const path = join(tree.dir, "history.json");
-	writeFileSync(path, "broken");
-	await run(summary, [esc]);
-	assert.match(notices[1], /Could not read review history/);
-	assert.match(screens.at(-1)!, /→ Review summary/);
-	assert.equal(readFileSync(path, "utf8"), "broken");
-});
-
-test("review summary reads the latest worktree attempt, scrolls and returns without saving", async t => {
-	const { dir, path, run, ui, screens, terminal } = setup(t);
-	terminal.rows = 18;
-	execFileSync("git", ["init", "-q"], { cwd: dir });
-	const tree = await worktree(dir);
-	const notices: string[] = [];
-	ui.notify = message => notices.push(message);
-	const summary = [..."summary", enter];
-	await run(summary, [esc]);
-	assert.match(notices[0], /No reviews in this worktree/);
-	assert.ok(!existsSync(tree.dir));
-
-	mkdirSync(tree.dir);
-	const first: Run = {
-		round: 1, scope: "full", cycle: 1, branch: "demo", target: "main", base: "a", tip: "a", mergeBase: "a", head: "b",
-		model: "test/review", thinking: "high", durationMs: 2000, requirements: "", partial: false,
-		status: "completed", outcome: "clean", rereview: false, summary: "Old summary", limits: [], findings: [],
-	};
-	save(tree.dir, [first, { ...first, cycle: 2, branch: "next", outcome: "changes_required", rereview: true, summary: "Checked sessions",
-		findings: [{ id: "R2-F1", severity: "high", title: "Missing expiry check", evidence: "Evidence ".repeat(140) }],
-		limits: ["Missing context"] }]);
-	const before = readFileSync(join(tree.dir, "history.json"));
-	await run(summary, ["\x1b[6~", "\x1b[6~", esc], [esc]);
-	assert.ok(screens.some(s => /\[review summary\].*Round 2.*Checked sessions.*R2-F1.*Missing expiry check/s.test(s)));
-	assert.ok(screens.some(s => /Limit: Missing context.*comment.md/s.test(s)));
-	assert.match(screens.at(-1)!, /→ Review summary/);
-	assert.doesNotMatch(screens.join("\n"), /Old summary/);
-	assert.deepEqual(readFileSync(join(tree.dir, "history.json")), before);
-	assert.ok(!existsSync(path));
-	assert.ok(!existsSync(join(tree.dir, "comment.md")));
-
-	save(tree.dir, [{ ...first, status: "failed", outcome: "failed", summary: "Report unavailable", reportFailed: true }]);
-	screens.length = 0;
-	await run(summary, [esc], [esc]);
-	assert.match(screens.join("\n"), /Report unavailable/);
-	assert.doesNotMatch(screens.join("\n"), /comment\.md/);
-
-	mkdirSync(join(tree.dir, ".lock"));
-	await run(summary, [esc]);
-	assert.match(notices.at(-1)!, /Review in progress/);
 });
 
 test("choose reviewer model then thinking, saving both only on confirmation", async t => {
@@ -573,7 +508,7 @@ test("legacy bashOnly accepts and discards booleans without relaxing validation"
 	assert.throws(() => parseSettings('{"bashOnly":true,"tools":["bash"]}'), /Invalid review.json/);
 });
 
-test("after-task display modes persist, cancel and reset independently of the saved review viewer", async t => {
+test("after-task display modes persist, cancel and reset", async t => {
 	const { run, ui, read, screens, errors } = setup(t);
 	const after = [..."after", enter];
 	assert.equal(read().taskSummary, "compact");
