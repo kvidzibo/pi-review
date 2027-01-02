@@ -20,9 +20,8 @@ Commit the change on a feature branch. Run `/review main` in that worktree, or a
 
 - `/review [base]` starts a review. In Pi's terminal it runs in the background, so you can keep typing. The optional base is a local Git revision, not a PR URL. No fetch occurs.
 - `/review file PATH` checks a [report, plan, other text file or folder](docs/file-reviews.md) instead of code changes.
-- `/review recap` opens all rounds from the most recent review task in this Pi session, including reviews of other worktrees. Consecutive manual reviews of the same changes count as one task. It still works after a reload or resume. Use ←/→ to switch rounds, ↑/↓ or Page Up/Down to scroll, and Esc to close.
-- `/review history` lists attempts, saved Pi sessions and findings for this worktree, newest first.
-- `/pi-review` (also `/review settings`) opens the menu. Choose **Review summary** to read the latest saved attempt in this worktree without starting a review. Scroll with the arrow keys or Page Up/Down and press Escape to return. Settings apply across projects via `review.json` in Pi's agent directory.
+- `/review recap` opens every finished review of this Pi session, newest first, including those of other worktrees. Choose one with ↑/↓ or a click to read its findings with their reasons, limits, warnings and the command that reopens the reviewer's session. Scroll with Page Up/Down or the mouse wheel and close with Esc or Enter. It still works after a reload or resume.
+- `/pi-review` (also `/review settings`) opens the settings menu. Settings apply across projects via `review.json` in Pi's agent directory.
 - `/review stop` cancels the current review in this Pi session, even during Git discovery. If several are running, it cancels the one started with `/review`. Cancelling the agent call or its Pi turn also stops that review.
 
 The reviewer starts with the worktree path and pinned review range. No patch is sent up front. Pinned reads exclude staged, unstaged and untracked changes, except the files you name in `/review file`. A `clean` review means no blocking findings or coverage limits, not that tests passed. It can still include advisory findings. Run tests separately.
@@ -41,7 +40,7 @@ Each selected provider receives the worktree path, requirements, commit IDs, req
 | [Agent interface and results](docs/agent-interface.md) | Session CLI, direct tools, options, result fields, warnings, Codemode |
 | [Policy and settings](docs/policy.md) | Blocking and advisory findings, re-review rules, `review.json` |
 | [Reviewer process and models](docs/reviewers.md) | Pi Context presets, provider extensions, adaptive switching, fallback |
-| [Review status and recap](docs/status.md) | Costs, bottom bar, Reviews panel, Kitty icons, after-task recap |
+| [Review status and recap](docs/status.md) | Costs, bottom bar, commits after a review, Reviews panel, past reviews, Kitty icons, after-task recap |
 | [Inspect and share reviews](docs/sessions.md) | Reviewer transcripts, posting to a GitHub PR |
 | [Data and limits](docs/data.md) | Reviewer tools, coverage checks, omitted diffs, history and locks |
 | [Development and releases](docs/development.md) | Tests, evals, font, publishing |

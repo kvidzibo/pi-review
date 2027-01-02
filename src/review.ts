@@ -20,6 +20,7 @@ export interface Worktree { cwd: string; dir: string; sessionCwd?: string }
 // Keeps report rounds separate from every branch's code review rounds. Refs can't contain a colon.
 const filePrefix = "files:";
 export const reviewsFiles = (run: Run) => run.branch.startsWith(filePrefix);
+export const reviewedFiles = (run: Run): string[] | undefined => reviewsFiles(run) ? JSON.parse(run.branch.slice(filePrefix.length)) : undefined;
 
 // Warnings never affect the verdict or re-review. The parent decides whether the changes matter.
 async function uncommittedWarnings(cwd: string, signal: AbortSignal) {

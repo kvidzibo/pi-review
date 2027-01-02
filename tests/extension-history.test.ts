@@ -4,13 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { FooterComponent, initTheme, type ExtensionContext, SessionManager } from "@earendil-works/pi-coding-agent";
-import { Container, getKeybindings, stripTerminalSequences, visibleWidth, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { Container, stripTerminalSequences, visibleWidth, type Component, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import { duration } from "../src/card.ts";
 import { history } from "../src/history.ts";
 import { result as resultSchema, type Result } from "../src/schema.ts";
 import { Value } from "typebox/value";
 import { registerReviews } from "../src/index.ts";
-import { theme, call, mockProvider, featureRepo, finishReview, manualReview, reviewDiff } from "./extension-helpers.ts";
+import { theme, call, mockProvider, featureRepo, finishReview, manualReview, reviewDiff, reviewScreen, savedRecaps } from "./extension-helpers.ts";
 
 test("clickable footer keeps session totals across tasks, worktrees, manual reviews, reload and resume", async t => {
 	const { cwd, git } = featureRepo(t);
@@ -43,6 +43,9 @@ test("clickable footer keeps session totals across tasks, worktrees, manual revi
 				if (factory) assert.equal(options?.placement ?? "aboveEditor", "aboveEditor");
 				overview?.dispose?.();
 				overview = factory?.(tui, theme);
+			} else if (key === "pi-review-live-manual") {
+				// The list shows the running review too, so only one of them is visible.
+				if (factory) assert.equal(factory(tui, theme).render(80).length > 0, !overview);
 			} else if (factory) assert.deepEqual(factory(tui, theme).render(80), []);
 		},
 		setFooter(factory: (t: typeof tui, palette: typeof theme, footerData: typeof data) => Component) {
@@ -237,17 +240,21 @@ test("worktree rounds count attempts across tasks and bases independently of rev
 	git("commit", "-qam", "change");
 	const events: Record<string, any> = {};
 	const entries: Result[] = [];
+	const sessionManager = SessionManager.inMemory(cwd);
 	let command: any;
 	const runReview = registerReviews({
 		registerCommand(name: string, value: any) { if (name === "review") command = value; },
 		on(event: string, handler: any) { events[event] = handler; }, appendUsage() {},
-		appendEntry(_kind: string, entry: { result: Result }) { entries.push(entry.result); },
+		appendEntry(kind: string, entry: { result: Result }) {
+			sessionManager.appendCustomEntry(kind, entry);
+			if (kind === "pi-review") entries.push(entry.result);
+		},
 	} as any);
 	initTheme("dark");
 	let status = "";
 	const { answers, modelRegistry, model } = await mockProvider(t, cwd);
 	const ctx = {
-		cwd, mode: "tui", sessionManager: SessionManager.inMemory(cwd),
+		cwd, mode: "tui", sessionManager,
 		ui: { theme, setWidget() {}, notify() {}, setStatus(key: string, value: string) {
 			if (key === "pi-review") status = stripTerminalSequences(value);
 		} },
@@ -281,22 +288,17 @@ test("worktree rounds count attempts across tasks and bases independently of rev
 	const elapsed = [...runs, ...history(join(otherGitDir, "pi-review"))].reduce((sum, r) => sum + r.durationMs, 0);
 	assert.ok(status.endsWith(`Clean 7 runs ${duration(elapsed)}`), status);
 	await events.agent_settled({}, ctx);
-	let opened = false;
-	await command.handler("recap", { ...ctx, ui: { ...ctx.ui, custom(factory: any) {
-		const tui = { terminal: { rows: 32 }, requestRender() {} };
-		const view = factory(tui, theme, getKeybindings(), () => {});
-		const render = () => stripTerminalSequences(view.render(100).join("\n"));
-		assert.match(render(), /Round 1 · full.*Blocked.*No re-review requested.*Pass 1.*Missing file/s);
-		view.handleInput("\x1b[C");
-		assert.match(render(), /Round 2 · full.*Pass 2/s);
-		view.handleInput("\x1b[D");
-		view.handleInput("\x1b[D");
-		assert.match(render(), /Round 6 · full.*Re-review not required.*Pass 6/s);
-		assert.doesNotMatch(render(), /comment\.md/);
-		for (const width of [10, 40, 70]) assert.ok(view.render(width).every((line: string) => visibleWidth(line) <= width));
-		opened = true;
-	} } });
-	assert.ok(opened);
+	const { view, text } = await reviewScreen(ctx, ctx => command.handler("recap", ctx), 32);
+	assert.match(text(), /^ Reviews  7 .*›.* R6 .*Round 6 · full.*Pass 6/s);
+	assert.doesNotMatch(text(), /comment\.md/);
+	view.handleInput!("\x1b[A"); // Already on the newest.
+	assert.match(text(), /Round 6 · full/);
+	view.handleInput!("\x1b[F");
+	assert.match(text(), /Round 1 · full.*Blocked.*Pass 1.*Missing file/s);
+	view.handleInput!("\x1b[A");
+	assert.match(text(), /Round 2 · full.*Pass 2/s);
+	assert.equal(view.render(100).length, 32);
+	for (const width of [10, 40, 70]) assert.ok(view.render(width).every(line => visibleWidth(line) <= width));
 	assert.equal(await run(7, first, false), 2);
 	assert.match(status, / Clean 8 runs /);
 
@@ -330,7 +332,6 @@ test("worktree rounds count attempts across tasks and bases independently of rev
 	rmSync(report, { recursive: true });
 	assert.equal(await run(9, first, false), result.round);
 	assert.match(status, / Clean 10 runs /);
-	const notices: string[] = [];
-	await events.agent_settled({}, { ...ctx, ui: { ...ctx.ui, notify: (s: string) => notices.push(stripTerminalSequences(s)) } });
-	assert.match(notices[0], /Round 8 +× Failed +↻ Re-review required\s+Round 9 \(retry\) +✓ Clean +Re-review not required/);
+	await events.agent_settled({}, ctx);
+	assert.match(savedRecaps(sessionManager).at(-1)!, /Round 8 +× Failed +↻ Re-review required\s+Round 9 \(retry\) +✓ Clean +Re-review not required/);
 });

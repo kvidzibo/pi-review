@@ -5,16 +5,17 @@ import { Value } from "typebox/value";
 import { AdaptiveReviewer } from "./adaptive.ts";
 import { duration, reviewCard, toolCallCount } from "./card.ts";
 import { registerCli } from "./cli.ts";
-import { disposition, findingCount, findingStats } from "./findings.ts";
-import { diffSize, uncommitted, worktree } from "./git.ts";
-import { describe, history, plain } from "./history.ts";
+import { findingCount, findingStats } from "./findings.ts";
+import { diffSize, git, uncommitted, worktree } from "./git.ts";
+import { plain } from "./history.ts";
 import { logRun } from "./log.mjs";
-import { review, reviewsFiles } from "./review.ts";
+import { showLive } from "./overview.ts";
+import { review, reviewedFiles, reviewsFiles } from "./review.ts";
 import { createReviewer } from "./reviewer.ts";
-import { defaults, sessionReview, type CardResult, type Input, type Progress, type Result, type Run, type SessionReview, type Settings } from "./schema.ts";
+import { defaults, sessionRecap, sessionReview, sessionSince, type CardResult, type Input, type Progress, type Result, type Run, type SessionReview, type Settings, type Since } from "./schema.ts";
 import { openSettings, readSettings } from "./settings.ts";
 import { ReviewStatus } from "./status.ts";
-import { historyNotice, reviewGroups, reviewNotice, showRecap, taskSummary } from "./summary.ts";
+import { recapCard, reviewGroups, reviewNotice, sessionRecap as recapEntry } from "./summary.ts";
 import { registerReviewTool } from "./tool.ts";
 export { parseSettings } from "./settings.ts";
 
@@ -24,6 +25,31 @@ export const renderEntry: EntryRenderer = ({ data }, options, theme) => {
 	return reviewCard({ ...data.result, diffSize: data.diffSize }, theme, { expanded: options.expanded || !!data.manual, outputPad: 1,
 		key: data.manual ? "" : options.keyText("app.tools.expand"), durationMs: data.durationMs, cwd: data.cwd });
 };
+
+export const renderRecap: EntryRenderer = ({ data }, _options, theme) =>
+	Value.Check(sessionRecap, data) ? recapCard(data, theme) : undefined;
+
+const subcommands = [
+	{ value: "file ", label: "file", description: "Review a report, plan or folder instead of commits" },
+	{ value: "recap", label: "recap", description: "Every review of this session, with reasons" },
+	{ value: "settings", label: "settings", description: "Reviewer, limits and display" },
+	{ value: "stop", label: "stop", description: "Cancel the running review" },
+];
+
+function completions(prefix: string) {
+	// With the list closed, Enter runs a finished word instead of completing it.
+	if (subcommands.some(({ label }) => label === prefix)) return null;
+	const found = subcommands.filter(({ value }) => value.startsWith(prefix));
+	return found.length ? found : null;
+}
+
+// What is neither a subcommand nor a revision is probably a typo.
+async function checkAction(cwd: string, action: string) {
+	if (action === "file") throw new Error("Add a path: /review file docs/report.md");
+	if (!action || /^file\s/.test(action)) return;
+	if (await git(cwd, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${action}^{commit}`], true)) return;
+	throw new Error(`“${action}” is not a branch, tag or commit here. Use /review [base], or /review file PATH, recap, settings or stop.`);
+}
 
 export default function piReview(pi: ExtensionAPI) {
 	// Reviews belong to the parent. Pi Child marks its workers with a depth, pi-delegate with its own flag.
@@ -37,6 +63,7 @@ export default function piReview(pi: ExtensionAPI) {
 	if (agentInterface === "tools") registerReviewTool(pi, run);
 	else registerCli(pi, run);
 	pi.registerEntryRenderer("pi-review", renderEntry);
+	pi.registerEntryRenderer("pi-review-recap", renderRecap);
 }
 
 export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agentInterface, agentDir = getAgentDir()) {
@@ -52,25 +79,30 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 	const status = new ReviewStatus();
 	const settingsMenu = (ctx: ExtensionCommandContext) => openSettings(ctx, config, settings => status.configure(ctx, settings), pi.events, agentInterface);
 	const lifetime = new AbortController();
-	let task: string = randomUUID();
 	let pending: SessionReview[] = [];
-	// In session entry order, so /review recap is the same after a reload.
-	let finished: SessionReview[] = [];
 	let manual: AbortController | undefined;
 	pi.on("session_start", (_event, ctx) => {
 		if (ctx.mode !== "tui") return;
 		// A fork can inherit entries from a different session. Within this session,
 		// count all work, including reviews on other branches of the conversation.
 		const parentId = ctx.sessionManager.getSessionId();
-		const saved = ctx.sessionManager.getEntries().flatMap(entry =>
-			entry.type === "custom" && entry.customType === "pi-review" && Value.Check(sessionReview, entry.data) &&
-			entry.data.parentId === parentId ? [entry.data] : []);
-		finished = saved.filter(review => review.task);
+		const saved: (SessionReview & { since?: Since })[] = [];
+		for (const entry of ctx.sessionManager.getEntries()) {
+			if (entry.type !== "custom") continue;
+			const { customType, data } = entry;
+			if (customType === "pi-review" && Value.Check(sessionReview, data) && data.parentId === parentId) saved.push({ ...data });
+			else if (customType === "pi-review-since" && Value.Check(sessionSince, data)) {
+				const reviewed = saved.findLast(({ cwd, result }) => cwd === data.cwd && result.head === data.head);
+				if (reviewed) reviewed.since = data.since;
+			}
+		}
 		if (!saved.length) return;
 		let settings;
 		try { settings = readSettings(config); }
 		catch (error) { ctx.ui.notify(plain(String(error)), "error"); }
 		status.restore(ctx, saved, settings ?? {});
+		// Save nothing until the agent runs: opening a session shouldn't change it.
+		void status.checkCommits(ctx, lifetime.signal);
 	});
 	pi.on("session_shutdown", async event => {
 		lifetime.abort();
@@ -81,22 +113,27 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 			// Deleting its Kitty placements would blank the printed verdict.
 			if (event.reason !== "quit") status.clear();
 			pending = [];
-			finished = [];
 		} finally {
 			// Pi exits once this handler settles. Let cancelled reviews save their history and release the lock first.
 			await Promise.allSettled(running);
 		}
 	});
 	// agent_end can precede retries and queued follow-ups. Only notify once Pi is idle.
-	pi.on("agent_settled", (_event, ctx) => {
-		if (!pending.length) return;
+	pi.on("agent_settled", async (_event, ctx) => {
 		const groups = reviewGroups(pending);
 		pending = [];
-		task = randomUUID();
 		if (ctx.mode !== "tui") return;
+		for (const { cwd, result: { head }, since } of await status.checkCommits(ctx, lifetime.signal)) {
+			pi.appendEntry("pi-review-since", { cwd, head, ...(since && { since }) });
+		}
+		if (!groups.length || lifetime.signal.aborted) return;
+		for (const group of groups) {
+			const since = status.since(group.cwd, group.rounds.at(-1)!.r.head);
+			if (since) group.since = since;
+		}
 		try {
-			const message = taskSummary(groups, readSettings(config).taskSummary, ctx.ui.theme, process.stdout.rows);
-			if (message) ctx.ui.notify(message);
+			const recap = recapEntry(groups, readSettings(config).taskSummary, ctx.ui.theme, process.stdout.columns, process.stdout.rows);
+			if (recap) pi.appendEntry("pi-review-recap", recap);
 		} catch (error) { ctx.ui.notify(plain(String(error)), "error"); }
 	});
 
@@ -163,8 +200,8 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 		let shown: Result | undefined;
 		let failedDuration: number | undefined;
 		let display: ReturnType<ReviewStatus["start"]> | undefined;
-		const card = (result: Result, run: Run): CardResult => ({
-			...result, thinking: run.thinking, ...(run.cost !== undefined && { cost: run.cost }), ...(run.pace && { pace: run.pace }),
+		const card = (result: Result, run: Run, files = reviewedFiles(run)): CardResult => ({
+			...result, thinking: run.thinking, ...(files && { files }), ...(run.cost !== undefined && { cost: run.cost }), ...(run.pace && { pace: run.pace }),
 		});
 		const interrupted = (run: Run, status: "failed" | "cancelled", summary: string): Result => ({
 			base: run.base, head: run.head, scope: run.scope, model: run.model, findings: run.findings,
@@ -172,13 +209,10 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 			report: "", status, outcome: "failed", blocked: false, rereview: true, summary,
 		});
 		const saveAttempt = (result: CardResult, durationMs: number) => {
-			// Consecutive manual rounds of one cycle belong together.
-			const last = finished.at(-1);
-			const continues = last?.manual && last.cwd === tree.cwd && last.task?.cycle === current?.cycle;
 			const review: SessionReview = { parentId: ctx.sessionManager.getSessionId(),
 				cwd: tree.cwd, durationMs, attempt, result, ...(via === "cli" && { cli: true }), ...(!via && { manual: true }),
 				...(display && current && { diffSize: size ?? null, task: {
-					id: via ? task : continues && last.task ? last.task.id : randomUUID(), cycle: current.cycle, target: current.target,
+					cycle: current.cycle, target: current.target,
 					...(reviewsFiles(current) && { files: current.branch }),
 				} }) };
 			// Keep the child link and write the working session last for --continue.
@@ -204,6 +238,8 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 				...(fallback ? { fallback } : pace && { pace }) };
 			if (current.cost !== undefined) progress.cost = current.cost;
 			if (size !== undefined) progress.diffSize = size;
+			const files = reviewedFiles(current);
+			if (files) progress.files = files;
 			display?.({ ...progress, findings });
 			update(`${line} · ${elapsed} elapsed · ${target}`, progress);
 		};
@@ -248,10 +284,7 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 				display?.(result, durationMs, size ?? null);
 				// A manual card is the only place that shows the report path.
 				const review = saveAttempt(via ? result : { ...result, report: shown.report }, durationMs);
-				if (review.task) {
-					finished.push(review);
-					if (via) pending.push(review);
-				}
+				if (review.task && via) pending.push(review);
 			}
 		}
 	}
@@ -259,24 +292,30 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 	async function manualReview(ctx: ExtensionCommandContext, action: string, signal?: AbortSignal) {
 		const file = /^file\s+(.+)$/s.exec(action)?.[1];
 		const statusKey = ctx.mode === "tui" ? "pi-review-starting" : "pi-review";
+		const liveKey = "pi-review-live-manual";
 		let textStatus = false;
 		try {
 			const { details, durationMs } = await start(ctx, file ? { files: [file] } : { base: action || undefined }, signal, (line, progress) => {
 				// Keep the text status for Git setup and non-TUI clients only.
 				if (!progress || textStatus) ctx.ui.setStatus(statusKey, progress ? undefined : ctx.mode === "tui" ? status.starting(line) : line);
 				textStatus = !progress;
+				if (progress && ctx.mode === "tui") showLive(ctx, liveKey, progress, ctx.cwd);
 			});
 			// Pi's terminal shows the saved session entry. A notification would be replaced by the next one.
 			if (ctx.mode !== "tui") ctx.ui.notify(reviewNotice(details, durationMs), details.status === "completed" ? "info" : "error");
-		} finally { if (textStatus) ctx.ui.setStatus(statusKey, undefined); }
+		} finally {
+			if (textStatus) ctx.ui.setStatus(statusKey, undefined);
+			if (ctx.mode === "tui" && !lifetime.signal.aborted) ctx.ui.setWidget(liveKey, undefined);
+		}
 	}
 
 	pi.registerCommand("pi-review", {
-		description: "View the latest review summary or change pi-review settings",
+		description: "Change pi-review settings",
 		handler: (_args, ctx) => settingsMenu(ctx),
 	});
 	pi.registerCommand("review", {
-		description: "Review committed changes or a report, file or folder: /review [base | file PATH | recap | history | settings | stop]",
+		description: "Review committed changes or a report, file or folder: /review [base | file PATH | recap | settings | stop]",
+		getArgumentCompletions: completions,
 		async handler(args, ctx) {
 			const action = args.trim();
 			const report = (error: unknown) => ctx.ui.notify(plain(error instanceof Error ? error.message : String(error)), "error");
@@ -293,21 +332,12 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 				} else if (action === "settings") {
 					await settingsMenu(ctx);
 				} else if (action === "recap") {
-					const last = finished.at(-1)?.task?.id;
-					if (!last) return ctx.ui.notify("No completed review task in this session.");
-					await showRecap(ctx, reviewGroups(finished.filter(review => review.task?.id === last)));
-				} else if (action === "history") {
-					const runs = history((await worktree(ctx.cwd)).dir).reverse();
-					if (!runs.length) return ctx.ui.notify("No reviews in this worktree.");
-					if (ctx.mode === "tui") return ctx.ui.notify(historyNotice(runs, ctx.ui.theme));
-					const rows = runs.flatMap(r => [plain(describe(r)),
-						...(r.pace ? [`  ${plain([r.pace.usage, r.pace.reason].filter(Boolean).join(" · "))}`] : []),
-						...(r.sessionId ? [`  pi --session ${r.sessionId}`] : []),
-						...r.findings.map(f => `  ${plain(f.id)} ${disposition(f)} ${f.severity} ${plain(f.title)}${f.resolution ? ` — ${plain(f.resolution)}` : ""}`)]);
-					ctx.ui.notify(rows.join("\n"));
+					await status.read(ctx);
 				} else if (ctx.mode !== "tui") {
+					await checkAction(ctx.cwd, action);
 					await manualReview(ctx, action);
 				} else {
+					await checkAction(ctx.cwd, action);
 					if (manual) throw new Error("Review already in progress. Use /review stop to cancel it.");
 					const controller = manual = new AbortController();
 					// Pi's terminal holds typed input, including /review stop, until this handler returns.

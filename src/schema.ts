@@ -29,9 +29,11 @@ export function validateInput(args: unknown): Input {
 	throw new Error(`${error.instancePath} ${error.message}`);
 }
 
+// Worst first.
+export const severities = ["critical", "high", "medium", "low"] as const;
 export const issue = Type.Object({
 	disposition: StringEnum(["blocking", "advisory"] as const),
-	severity: StringEnum(["critical", "high", "medium", "low"] as const),
+	severity: StringEnum(severities),
 	title: text(180), evidence: text(6000), file: Type.Optional(text(1024)), line: Type.Optional(Type.Integer({ minimum: 1 })),
 }, strict);
 const sessionId = Type.Optional(Type.String({ pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]*$" }));
@@ -59,19 +61,36 @@ const diffSize = Type.Optional(Type.Union([Type.Null(), Type.Object({
 // Why adaptive review chose its model. Absent in older sessions and without adaptive switching.
 const pace = Type.Optional(Type.Object({ usage: Type.String(), saving: Type.Boolean(), reason: Type.String() }, strict));
 
+// The names a review of files was given. Absent in older sessions.
+const files = Type.Optional(Type.Array(Type.String()));
+
 // Older sessions have no thinking level; don't infer one from current settings.
-export const cardResult = Type.Object({ ...result.properties, diffSize, pace, cost: Type.Optional(Type.Number({ minimum: 0 })), thinking: Type.Optional(Type.String()) }, strict);
+export const cardResult = Type.Object({ ...result.properties, diffSize, pace, files, cost: Type.Optional(Type.Number({ minimum: 0 })), thinking: Type.Optional(Type.String()) }, strict);
 export type CardResult = Static<typeof cardResult>;
 export const sessionReview = Type.Object({
 	parentId: Type.String(), cwd: Type.String(), durationMs: Type.Number({ minimum: 0 }), result: cardResult,
 	attempt: Type.Optional(Type.Integer({ minimum: 1 })), diffSize, cli: Type.Optional(Type.Boolean()),
 	manual: Type.Optional(Type.Boolean()),
-	// Groups rounds for /review recap. Absent in older sessions and outside Pi's terminal.
-	task: Type.Optional(Type.Object({ id: Type.String(), cycle: Type.Integer(), target: Type.String(), files: Type.Optional(Type.String()) })),
+	// Groups rounds in the after-task recap. Absent in older sessions and outside Pi's terminal.
+	task: Type.Optional(Type.Object({ cycle: Type.Integer(), target: Type.String(), files: Type.Optional(Type.String()) })),
 });
 export type SessionReview = Static<typeof sessionReview>;
+
+// What a worktree committed after its last review. No count after an amend, rebase or switch: the reviewed commit is no longer below HEAD.
+const since = Type.Object({ count: Type.Optional(Type.Integer({ minimum: 1 })), latest: Type.String() });
+export type Since = Static<typeof since>;
+// Outlives the worktree. Without `since`, HEAD is back at the reviewed commit.
+export const sessionSince = Type.Object({ cwd: Type.String(), head: Type.String(), since: Type.Optional(since) });
+
+const reviewGroup = Type.Object({
+	cwd: Type.String(), target: Type.String(),
+	files: Type.Optional(Type.String()), // Identifies the reviewed file set. Its verdict says nothing about code or other files.
+	rounds: Type.Array(Type.Object({ r: cardResult, durationMs: Type.Number() }), { minItems: 1 }),
+	since: Type.Optional(since), // After the last round.
+});
+export type ReviewGroup = Static<typeof reviewGroup>;
 export const progress = Type.Object({
-	diffSize, pace, cost: cardResult.properties.cost,
+	diffSize, pace, files, cost: cardResult.properties.cost,
 	status: Type.Literal("running"), round: result.properties.round, scope: result.properties.scope,
 	head: Type.String(), model: Type.String(), fallback, thinking: Type.String(), count: Type.Integer(),
 	advisoryCount: Type.Optional(Type.Integer({ minimum: 0 })), toolCalls: Type.Integer(), elapsed: Type.String(),
@@ -83,7 +102,7 @@ export const legacyValidation = Type.Array(Type.Object({
 	check: text(256), result: StringEnum(["passed", "failed", "inconclusive"] as const), details: Type.Optional(Type.String({ maxLength: 4096 })),
 }, strict), { maxItems: 64 });
 
-export interface Run extends Omit<CardResult, "report" | "diffSize"> {
+export interface Run extends Omit<CardResult, "report" | "diffSize" | "files"> {
 	reportFailed?: boolean;
 	interruptedFindings?: Result["findings"];
 	branch: string;
@@ -100,6 +119,11 @@ export interface Run extends Omit<CardResult, "report" | "diffSize"> {
 
 export const agentInterfaces = ["cli", "tools"] as const;
 export const summaryModes = ["compact", "detailed", "issues", "off"] as const;
+export const sessionRecap = Type.Object({
+	groups: Type.Array(reviewGroup, { minItems: 1 }), mode: StringEnum(summaryModes),
+	short: Type.Boolean(), // Taller than the window when it was saved.
+});
+export type SessionRecap = Static<typeof sessionRecap>;
 export const adaptiveDefaults = { enabled: false, switchAt: 15, returnAt: 5 };
 export const settingsSchema = Type.Object({
 	agentInterface: StringEnum(agentInterfaces),

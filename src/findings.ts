@@ -1,4 +1,4 @@
-import type { Progress, Result } from "./schema.ts";
+import { severities, type Progress, type Result } from "./schema.ts";
 
 type Findings = Result["findings"];
 
@@ -10,9 +10,10 @@ export function isBlocking(f: Findings[number]) {
 	return disposition(f) === "blocking";
 }
 
-// Don't let optional suggestions push defects out of short previews.
+// Don't let suggestions or lesser defects push the worst ones out of short previews.
 export function previewFindings(findings: Findings, limit: number) {
-	return findings.toSorted((a, b) => Number(isBlocking(b)) - Number(isBlocking(a))).slice(0, limit);
+	return findings.toSorted((a, b) => Number(isBlocking(b)) - Number(isBlocking(a))
+		|| severities.indexOf(a.severity) - severities.indexOf(b.severity)).slice(0, limit);
 }
 
 export function findingStats(findings: Findings) {

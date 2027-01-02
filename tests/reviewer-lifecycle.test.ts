@@ -13,20 +13,23 @@ import { logPath } from "../src/log.mjs";
 import { history } from "../src/history.ts";
 import { Value } from "typebox/value";
 import extension from "../src/index.ts";
-import { theme, call, mockProvider, featureRepo, onLaunch, verifyPreset, fallbackReview, editWorkerPrimary, finishReview, manualReview, reviewDiff } from "./extension-helpers.ts";
+import { theme, call, mockProvider, featureRepo, onLaunch, verifyPreset, fallbackReview, editWorkerPrimary, finishReview, manualReview, reviewDiff, savedRecaps } from "./extension-helpers.ts";
 
 test("native review streams cards, cancels the worker, records one result and shares the recap", async t => {
 	const { cwd } = featureRepo(t);
 	writeFileSync(join(cwd, "review.json"), '{"agentInterface":"tools"}');
 	const { answers, model, modelRegistry } = await mockProvider(t, cwd);
-	const notices: string[] = [], entries: unknown[] = [], updates: unknown[] = [];
+	const entries: unknown[] = [], updates: unknown[] = [];
 	const handlers: Record<string, Function> = {};
 	let tool: any;
 	extension({ registerTool(value: any) { tool = value; }, registerCommand() {}, registerEntryRenderer() {},
 		on(name: string, fn: Function) { handlers[name] = fn; }, events: createEventBus(),
-		appendUsage() {}, appendEntry(_name: string, entry: unknown) { entries.push(entry); } } as any);
+		appendUsage() {}, appendEntry(name: string, entry: unknown) {
+			ctx.sessionManager.appendCustomEntry(name, entry);
+			if (name === "pi-review") entries.push(entry);
+		} } as any);
 	const ctx = { cwd, mode: "tui", model: model(), modelRegistry, sessionManager: SessionManager.inMemory(cwd),
-		ui: { theme, notify(message: string) { notices.push(stripTerminalSequences(message)); }, setStatus() {}, setWidget() {} } };
+		ui: { theme, notify() {}, setStatus() {}, setWidget() {} } };
 	const controller = new AbortController();
 	answers.push(reviewDiff, () => { controller.abort(); return finishReview(); });
 	const result = await tool.execute("id", {}, controller.signal, (value: unknown) => updates.push(value), ctx);
@@ -40,8 +43,8 @@ test("native review streams cards, cancels the worker, records one result and sh
 		{ state: {}, keyText: () => "", outputPad: 1 }).render(96).map(stripTerminalSequences).join("\n");
 	assert.match(render(updates.at(-1), true), /Round 1/);
 	assert.match(render(result, false), /Cancelled/);
-	handlers.agent_settled({}, ctx);
-	assert.match(notices[0], /Cancelled/);
+	await handlers.agent_settled({}, ctx);
+	assert.match(savedRecaps(ctx.sessionManager)[0], /Cancelled/);
 
 	// The model gets a bounded reply even though structured output and the card keep all findings.
 	const issues = Array.from({ length: 3 }, (_, i) => call("log_an_issue", {

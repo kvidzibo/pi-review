@@ -1,13 +1,14 @@
 import { once } from "node:events";
 import { mkdtempSync, rmdirSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
+import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { reviewCard } from "./card.ts";
 import { plain } from "./history.ts";
 import { logRun } from "./log.mjs";
+import { showLive } from "./overview.ts";
 import { reviewReplies } from "./reply.ts";
 import { thinkingLevels, validateInput, type Input, type Progress, type Result } from "./schema.ts";
 
@@ -85,6 +86,21 @@ export function registerCli(pi: ExtensionAPI, run: Run) {
 	const lifetime = new AbortController();
 	const reply = reviewReplies(lifetime.signal);
 	let path: string | undefined, variable = "", sequence = 0;
+	// The agent needs the JSON. People get the card below it, so show the reply only when expanded.
+	const home = homedir() + "/";
+	const command = client.startsWith(home) ? client.slice(home.length) : client; // Also matches ~ and $HOME.
+	// It ends with guidance, which also finds the rest of a reply cut by tail.
+	const json = /^(?:\{"(?:round|status)":.*|.*"guidance":"(?:[^"\\]|\\.)*"\})$/gm;
+	pi.registerToolRenderer((name, next) => {
+		const base = next();
+		const render = base?.renderResult;
+		if (name !== "bash" || !render) return base;
+		return { ...base, renderResult(result, options, theme, context) {
+			if (options.expanded || !String((context.args as { command?: unknown } | undefined)?.command).includes(command)) return render(result, options, theme, context);
+			const content = result.content.map(part => part.type === "text" ? { ...part, text: part.text.replace(json, "").trim() } : part);
+			return render({ ...result, content }, options, theme, context);
+		} };
+	});
 	const hasBash = (tools: readonly string[]) => tools.includes("bash") &&
 		pi.getAllTools().some(t => t.name === "bash" && t.sourceInfo.source === "builtin");
 	// The prompt only names the packaged client, so it stays identical across reloads and resumes.
@@ -136,8 +152,7 @@ export function registerCli(pi: ExtensionAPI, run: Run) {
 			const tui = ctx.mode === "tui";
 			try {
 				const { result } = await run(ctx, args, AbortSignal.any([closed, signal, lifetime.signal]), (line, progress) => {
-					if (tui && progress) ctx.ui.setWidget(key, (_, theme) =>
-						reviewCard(progress, theme, { expanded: false, outputPad: 1, key: "", cwd: args.cwd }));
+					if (tui && progress) showLive(ctx, key, progress, args.cwd!);
 					else if (tui) ctx.ui.setWidget(key, [line]);
 					else if (ctx.hasUI) ctx.ui.setStatus(key, line);
 				});

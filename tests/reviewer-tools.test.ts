@@ -8,11 +8,11 @@ import { reviewCard } from "../src/card.ts";
 import { runCode } from "../src/codemode.ts";
 import { history } from "../src/history.ts";
 import { result as resultSchema, type Result } from "../src/schema.ts";
-import { reviewNotice, taskSummary } from "../src/summary.ts";
+import { reviewNotice } from "../src/summary.ts";
 import { Value } from "typebox/value";
 import { registerReviews } from "../src/index.ts";
 import { reviewTools } from "../src/worker.ts";
-import { theme, call, mockProvider, featureRepo, fallbackReview, finishReview, reviewDiff } from "./extension-helpers.ts";
+import { taskSummary, theme, call, mockProvider, featureRepo, fallbackReview, finishReview, reviewDiff } from "./extension-helpers.ts";
 
 function savedReplies(cwd: string, parent: SessionManager, id?: string) {
 	assert.ok(id);

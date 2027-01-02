@@ -3,11 +3,12 @@ import { matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
 import { costAmount, duration, verdictColor, verdictLabel } from "./card.ts";
 import { findingCount } from "./findings.ts";
 import type { IconName } from "./footer-icon.ts";
-import type { Progress, Result, Settings } from "./schema.ts";
+import type { Progress, Result, Settings, Since } from "./schema.ts";
+import { sinceText } from "./since.ts";
 
 export type BarSettings = Pick<Settings, "bottomBar" | "statusIcon">;
 type BarState = Pick<Progress, "count" | "advisoryCount"> & (Pick<Progress, "status" | "round" | "elapsed">
-	| (Pick<Result, "status" | "outcome" | "rereview"> & { runs: number; total: number; cost?: number }));
+	| (Pick<Result, "status" | "outcome" | "rereview"> & { runs: number; total: number; cost?: number; since?: Since }));
 
 const defaults = { short: false, round: true, elapsed: true, findings: true, result: true, runs: true, total: true, cost: true };
 
@@ -23,7 +24,11 @@ export function statusLine(theme: Theme, settings: BarSettings, r: BarState,
 	icon?: (name: IconName, fg: ThemeColor) => string | undefined) {
 	const bar = { ...defaults, ...settings.bottomBar };
 	const running = r.status === "running";
-	const fg = running ? "accent" : r.status === "cancelled" ? "muted" : verdictColor(r);
+	const since = r.status === "running" ? undefined : r.since;
+	// Commits after the review have answered its findings, unless it wants to see them.
+	const answered = since && r.status !== "running" && !r.rereview;
+	const fg = running ? "accent" : answered || r.status === "cancelled" ? "muted" : verdictColor(r);
+	const alert = answered ? "muted" : "warning", note = answered ? "muted" : "mdLink";
 	const state = running || !bar.result ? "review" : r.status !== "completed" ? r.status
 		: r.outcome === "changes_required" ? "changes" : r.outcome;
 	const drawn = settings.statusIcon === false ? undefined : icon?.(state, fg);
@@ -36,12 +41,12 @@ export function statusLine(theme: Theme, settings: BarSettings, r: BarState,
 	const fields: string[] = [];
 	const findings = () => {
 		if (!bar.short) {
-			if (r.count) fields.push(theme.fg(blocking ? "warning" : "mdLink", findingCount(r)));
+			if (r.count) fields.push(theme.fg(blocking ? alert : note, findingCount(r)));
 			return;
 		}
 		// The drawn result bubble already contains the warning mark.
-		if (blocking) fields.push(drawn && state === "changes" ? theme.fg("warning", String(blocking)) : symbol("warning", "⚠", "warning", blocking));
-		if (advisory) fields.push(symbol("advisory", "ℹ", "mdLink", advisory));
+		if (blocking) fields.push(drawn && state === "changes" ? theme.fg(alert, String(blocking)) : symbol("warning", "⚠", alert, blocking));
+		if (advisory) fields.push(symbol("advisory", "ℹ", note, advisory));
 	};
 	if (r.status === "running") {
 		if (bar.round) fields.push(theme.fg(fg, bar.short ? `R${r.round}` : `Round ${r.round}`));
@@ -49,8 +54,11 @@ export function statusLine(theme: Theme, settings: BarSettings, r: BarState,
 		if (bar.elapsed) fields.push(time(r.elapsed));
 	} else {
 		if (bar.result) {
-			if (r.status === "completed" && r.outcome === "changes_required") findings();
-			else {
+			if (r.status === "completed" && r.outcome === "changes_required") {
+				findings();
+				// Join it to the findings: one story, not another number.
+				if (since) fields.push(fields.pop() + muted(bar.short ? " → " : ", then ") + theme.fg(answered ? "text" : "warning", sinceText(since)));
+			} else {
 				if (!bar.short || state === "cancelled" || state === "incomplete") {
 					fields.push(theme.style(verdictLabel(r, false), { fg, bold: true }));
 				} else if (!drawn) fields.push(theme.fg(fg, state === "clean" ? "✓" : "✗"));

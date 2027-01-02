@@ -1,9 +1,10 @@
-import type { ExtensionUIContext, Theme } from "@earendil-works/pi-coding-agent";
-import { Container, isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { costLabel, diffLabel, duration, findingRows, paceLine, type ReviewDisplay, toolCallCount, verdict } from "./card.ts";
+import type { ExtensionContext, ExtensionUIContext, Theme } from "@earendil-works/pi-coding-agent";
+import { type Component, Container, isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { costLabel, diffLabel, duration, findingRows, paceLine, reviewCard, type ReviewDisplay, toolCallCount, verdict } from "./card.ts";
 import { findingCount } from "./findings.ts";
 import { plain } from "./history.ts";
-import type { Progress } from "./schema.ts";
+import type { CardResult, Progress, SessionReview, Since } from "./schema.ts";
+import { sinceLabel } from "./since.ts";
 
 export interface Entry {
 	cwd: string;
@@ -11,22 +12,40 @@ export interface Entry {
 	attempt?: number;
 	durationMs?: number;
 	diffSize?: Progress["diffSize"];
+	task?: SessionReview["task"];
+	since?: Since;
+}
+export type Finished = Entry & { result: CardResult };
+
+// One terminal per process, so one list can be open.
+let listed = false;
+
+/** Hide the card of a running review while the Reviews list shows the same. */
+export function unlessListed(card: Component): Component {
+	return { invalidate: () => card.invalidate(), render: width => listed ? [] : card.render(width) };
+}
+
+export function showLive(ctx: ExtensionContext, key: string, progress: Progress, cwd: string) {
+	ctx.ui.setWidget(key, (_, theme) => unlessListed(reviewCard(progress, theme, { expanded: false, outputPad: 1, key: "", cwd })));
+}
+
+/** The terminal round. Older sessions saved a task-local one; only a finding can recover its worktree ID. */
+export function roundId({ attempt, result }: Finished) {
+	return attempt ? "R" + attempt : result.findings[0]?.id.match(/^R\d+(?=-F\d+$)/)?.[0] ?? "—";
 }
 
 function row(entry: Entry, theme: Theme) {
-	const { result: r, attempt } = entry;
+	const { result: r } = entry;
 	const cost = r.cost === undefined ? "" : costLabel(theme, r.cost);
 	if (r.status === "running") {
 		return { entry, cost, id: "R" + r.round, status: theme.style("● Running", { fg: "accent", bold: true }), time: plain(r.elapsed) };
 	}
-	// Older sessions saved a task-local round. Only a finding can recover its worktree ID.
-	const id = attempt ? "R" + attempt : r.findings[0]?.id.match(/^R\d+(?=-F\d+$)/)?.[0] ?? "—";
-	return { entry, cost, id, status: verdict(r, theme), time: duration(entry.durationMs ?? 0) };
+	return { entry, cost, id: roundId(entry as Finished), status: verdict(r, theme), time: duration(entry.durationMs ?? 0) };
 }
 
 type Row = ReturnType<typeof row>;
 
-function layout(entries: readonly Entry[], live: Row[], theme: Theme, width: number) {
+function layout(entries: readonly Finished[], live: Row[], theme: Theme, width: number) {
 	const finished = [...entries].reverse().map(entry => row(entry, theme));
 	let idWidth = 0, statusWidth = 0, timeWidth = 0, costWidth = 0;
 	for (const { id, status, time, cost } of [...live, ...finished]) {
@@ -42,17 +61,22 @@ function layout(entries: readonly Entry[], live: Row[], theme: Theme, width: num
 	const dot = muted("  ·  ");
 	function render(rows: Row[]) {
 		const lines: string[] = [];
+		const owners: Entry[] = []; // The review that a click on each line opens.
 		const wrap = (text: string) => lines.push(...wrapTextWithAnsi(text, width));
-		for (const { entry: { cwd, result: r, diffSize }, id, status, time, cost } of rows) {
+		for (const { entry, id, status, time, cost } of rows) {
+			const { cwd, result: r, diffSize, since } = entry;
 			if (lines.length) lines.push(divider);
 			const title = muted(id.padEnd(idWidth)) + "  " + status;
 			const count = r.status === "running" ? r.count : r.findings.length;
 			const findings = findingCount(r.status === "running" ? r : r.findings);
-			const stats = [count ? findings : muted(findings)];
+			// A failed review found nothing because it didn't look.
+			const stats = count ? [findings] : r.status === "running" || r.status === "completed" ? [muted(findings)] : [];
+			if (since) stats.push(theme.fg(r.status !== "running" && r.rereview ? "warning" : "text", sinceLabel(since)));
 			if (costWidth) {
 				const value = cost || muted("—");
 				stats.unshift(" ".repeat(costWidth - visibleWidth(value)) + value);
 			}
+			if (r.status !== "running" && r.blocked) stats.push(theme.fg("warning", "Blocked"));
 			if (r.status === "running") stats.push(muted(toolCallCount(r.toolCalls)));
 			else if (r.rereview) stats.push(theme.fg("warning", "↻ Re-review"));
 			const line = title + " ".repeat(statusWidth - visibleWidth(status)) + dot + muted(time.padStart(timeWidth)) + dot + stats.join(dot);
@@ -70,7 +94,7 @@ function layout(entries: readonly Entry[], live: Row[], theme: Theme, width: num
 			}
 
 			const path = theme.bold(plain(cwd));
-			const meta = [plain(r.head.slice(0, 10)), r.scope, plain(r.model)];
+			const meta = [...(r.files ? [plain(r.files.join(", "))] : []), plain(r.head.slice(0, 10)), r.scope, plain(r.model)];
 			if (r.thinking) meta.push("thinking: " + plain(r.thinking));
 			const info = path + muted(" · " + meta.join(" · "));
 			if (visibleWidth(info) <= width) lines.push(info);
@@ -80,15 +104,18 @@ function layout(entries: readonly Entry[], live: Row[], theme: Theme, width: num
 			}
 			if (r.pace) wrap(paceLine(r.pace, theme));
 			if (r.fallback) wrap(theme.fg("warning", "Fallback from " + plain(r.fallback.from) + ": " + plain(r.fallback.reason)));
-			for (const finding of findingRows(r.findings ?? [], theme, width, "overview")) wrap(finding);
+			if (r.status === "failed") wrap(theme.fg("text", plain(r.summary)));
+			if (r.status !== "running") for (const limit of r.limits) wrap(theme.fg("warning", "Limit: " + plain(limit)));
+			for (const finding of findingRows(r.findings ?? [], cwd, theme, width, "overview")) wrap(finding);
+			while (owners.length < lines.length) owners.push(entry);
 		}
-		return lines;
+		return { lines, owners };
 	}
-	return { entries, count: entries.length, width, fits, divider, render, lines: render(finished) };
+	return { entries, count: entries.length, width, fits, divider, render, ...render(finished) };
 }
 
-function heading(theme: Theme, width: number, running: number, finished: number, scroll: boolean) {
-	const close = theme.fg("muted", "Esc  close");
+function heading(theme: Theme, width: number, running: number, finished: number, scroll: boolean, hint: string) {
+	const close = theme.fg("muted", hint + "Esc  close");
 	const space = width - visibleWidth(close) - 1;
 	if (space < 1) return truncateToWidth(close, width, "");
 	const title = theme.bold("Reviews") + theme.fg("accent", "  " + (running + finished));
@@ -99,21 +126,22 @@ function heading(theme: Theme, width: number, running: number, finished: number,
 }
 
 // Adapted from pi-child (see LICENSE-pi-child.txt). Keep the prompt usable and leave Escape to dialogs and autocomplete first.
-export function overview(ui: ExtensionUIContext, active: ReadonlySet<Entry>, getFinished: () => readonly Entry[]) {
+export function overview(ui: ExtensionUIContext, active: ReadonlySet<Entry>, getFinished: () => readonly Finished[], read?: (entry: Finished) => void) {
 	const key = "pi-review-overview";
 	let open = false;
 	const close = () => {
 		if (open) ui.setWidget(key, undefined);
-		open = false;
+		open = listed = false;
 	};
 	return {
 		close,
 		toggle() {
 			if (open) return close();
-			open = true;
+			open = listed = true;
 			ui.setWidget(key, tui => {
 				let offset = 0, maxOffset = 0;
 				let history: ReturnType<typeof layout> | undefined;
+				let owners: (Entry | undefined)[] = [];
 				const unsubscribe = ui.onTerminalInput(data => {
 					if (isKeyRelease(data) || !matchesKey(data, "escape") || tui.hasOverlay()) return;
 					const slot = tui.children.at(-3);
@@ -128,6 +156,13 @@ export function overview(ui: ExtensionUIContext, active: ReadonlySet<Entry>, get
 					invalidate() { history = undefined; },
 					dispose: unsubscribe,
 					handleMouse(event) {
+						if (event.type === "click" && event.button === "left") {
+							const entry = owners[event.y];
+							if (!read || !entry || entry.result.status === "running") return;
+							close();
+							read(entry as Finished);
+							return { handled: true };
+						}
 						if (event.type !== "wheel" || !event.wheelDelta || !maxOffset) return;
 						offset = Math.max(0, Math.min(maxOffset, offset + Math.sign(event.wheelDelta)));
 						return { handled: true };
@@ -144,17 +179,20 @@ export function overview(ui: ExtensionUIContext, active: ReadonlySet<Entry>, get
 							|| history.width !== contentWidth || !running.every(history.fits)) {
 							history = layout(finished, running, theme, contentWidth);
 						}
-						const live = history.render(running);
-						if (live.length && finished.length) live.push(history.divider);
+						const { lines: live, owners: liveOwners } = history.render(running);
+						if (live.length && finished.length) liveOwners.push(liveOwners[live.push(history.divider) - 2]);
 						const size = Math.max(1, Math.floor(tui.terminal.rows / 2) - 3);
 						// Pin live progress when there's room; otherwise let the whole list scroll.
 						const pin = live.length + 2 <= size;
-						const lines = pin ? history.lines : live.concat(history.lines);
 						const available = size - (pin ? live.length : 0);
-						maxOffset = Math.max(0, lines.length - available);
+						maxOffset = Math.max(0, history.lines.length + (pin ? 0 : live.length) - available);
 						offset = Math.min(offset, maxOffset);
-						const header = heading(theme, contentWidth, active.size, finished.length, maxOffset > 0);
-						const body = [...(pin ? live : []), ...lines.slice(offset, offset + available)];
+						const hint = read && finished.length && contentWidth > 90 ? "Click a review to read it   " : "";
+						const header = heading(theme, contentWidth, active.size, finished.length, maxOffset > 0, hint);
+						const visible = <T>(pinned: T[], past: T[]) => pin ? [...pinned, ...past.slice(offset, offset + available)]
+							: pinned.concat(past).slice(offset, offset + available);
+						const body = visible(live, history.lines);
+						owners = [undefined, undefined, undefined, ...visible<Entry>(liveOwners, history.owners)];
 						return [theme.fg("dim", "─".repeat(width)), truncateToWidth(inset + header, width), "",
 							...body.map(line => inset + truncateToWidth(line, Math.min(width, contentWidth)))];
 					},
