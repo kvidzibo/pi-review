@@ -92,7 +92,7 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 			const { customType, data } = entry;
 			if (customType === "pi-review" && Value.Check(sessionReview, data) && data.parentId === parentId) saved.push({ ...data });
 			else if (customType === "pi-review-since" && Value.Check(sessionSince, data)) {
-				const reviewed = saved.findLast(({ cwd, result }) => cwd === data.cwd && result.head === data.head);
+				const reviewed = saved.find(({ cwd, attempt }) => cwd === data.cwd && attempt === data.attempt);
 				if (reviewed) reviewed.since = data.since;
 			}
 		}
@@ -125,8 +125,8 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 		if (ctx.mode !== "tui") return;
 		await status.checkCommits(ctx, lifetime.signal);
 		if (lifetime.signal.aborted) return;
-		for (const { cwd, result: { head }, since } of status.takeChanged()) {
-			pi.appendEntry("pi-review-since", { cwd, head, ...(since && { since }) });
+		for (const { cwd, attempt, since } of status.takeChanged()) {
+			pi.appendEntry("pi-review-since", { cwd, attempt, ...(since && { since }) });
 		}
 		if (!groups.length) return;
 		for (const group of groups) {

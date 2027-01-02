@@ -393,6 +393,13 @@ test("the bottom line and recap say what was committed after the review", async 
 	assert.ok(line.includes(theme.fg("warning", "1 blocking")));
 	assert.match(savedRecaps(ctx.sessionManager)[1], /Changes committed after round 1.*Round 1 +1 blocking +↻ Re-review required\s+→ 2 commits since · latest \w+ Test it/s);
 
+	git("-C", tree, "checkout", "-qb", "release", "other~1");
+	commit("-m", "Unrelated");
+	git("-C", tree, "merge", "-q", "--no-ff", "--no-edit", "fixes");
+	assert.equal(await settle(), "\uf4af  1 blocking, then branch changed ↻"); // Its own commits answer nothing.
+	git("-C", tree, "checkout", "-q", "fixes");
+	assert.equal(await settle(), "\uf4af  1 blocking, then 2 commits ↻");
+
 	git("-C", tree, "reset", "-q", "--soft", "HEAD~2");
 	commit("--amend", "-m", "Rewritten");
 	assert.equal(await settle(), "\uf4af  1 blocking, then branch changed ↻");

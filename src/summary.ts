@@ -1,6 +1,6 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { sliceByColumn, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
-import { duration, findingRows, label, panel, rereviewStatus, sinceLine, verdict, verdictLabel } from "./card.ts";
+import { answered, duration, findingRows, label, panel, rereviewStatus, sinceLine, verdict, verdictLabel } from "./card.ts";
 import { disposition, findingCount, previewFindings } from "./findings.ts";
 import { plain, reviewAction } from "./history.ts";
 import type { Result, ReviewGroup, SessionRecap, SessionReview, Settings, Since } from "./schema.ts";
@@ -184,7 +184,7 @@ function recap(groups: ReviewGroup[], { rechecked, limits }: ReturnType<typeof e
 			if (groups.length > 1) lines.push("", accent(`Cycle ${cycle + 1}`) + muted(` · vs ${plain(group.target)}`));
 			for (const [i, { r, durationMs }] of group.rounds.entries()) {
 				const retry = needsRetry(group.rounds[i - 1]?.r) ? " (retry)" : "";
-				const heading = accent(`Round ${r.round}${retry}`) + muted(" · ") + verdict(r, theme);
+				const heading = accent(`Round ${r.round}${retry}`) + muted(" · ") + verdict(r, theme, r === last && answered(r, since));
 				const count = muted(findingCount(r.findings));
 				const rule = width - visibleWidth(heading) - visibleWidth(count) - 2;
 				if (groups.length === 1 || i > 0) lines.push("");

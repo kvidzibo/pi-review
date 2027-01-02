@@ -79,11 +79,11 @@ export const sessionReview = Type.Object({
 });
 export type SessionReview = Static<typeof sessionReview>;
 
-// What a worktree committed after its last review. No count after an amend, rebase or switch: the reviewed commit is no longer below HEAD.
+// What a worktree committed after its last review. No count after an amend, rebase or switch.
 const since = Type.Object({ count: Type.Optional(Type.Integer({ minimum: 1 })), latest: Type.String() });
 export type Since = Static<typeof since>;
 // Outlives the worktree. Without `since`, HEAD is back at the reviewed commit.
-export const sessionSince = Type.Object({ cwd: Type.String(), head: Type.String(), since: Type.Optional(since) });
+export const sessionSince = Type.Object({ cwd: Type.String(), attempt: Type.Integer(), since: Type.Optional(since) });
 
 const reviewGroup = Type.Object({
 	cwd: Type.String(), target: Type.String(),

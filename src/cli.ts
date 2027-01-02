@@ -89,9 +89,10 @@ export function registerCli(pi: ExtensionAPI, run: Run) {
 	// The agent needs the JSON. People get the card below it, so show the reply only when expanded.
 	const home = homedir() + "/";
 	const command = client.startsWith(home) ? client.slice(home.length) : client; // Also matches ~ and $HOME.
-	// A whole reply ends with guidance. One cut by head still starts like a result, and one cut by tail is the start of the output.
+	// Match how reply.ts starts and ends its line, so that no other JSON is hidden. Head can cut the end, and tail the start.
+	const start = '\\{"(?:round":\\d+,"base|status":"\\w+","outcome)":"';
 	const end = '"guidance":"(?:[^"\\\\]|\\\\.)*"\\}$';
-	const json = new RegExp(`\\{"(?:round|status)":.*${end}|^\\{"round":\\d+,"base":"[0-9a-f]{40}.*$`, "m");
+	const json = new RegExp(`${start}(?:.*${end}|.*$)`, "m");
 	const rest = new RegExp(`^.*${end}`, "m");
 	pi.registerToolRenderer((name, next) => {
 		const base = next();
