@@ -79,7 +79,7 @@ export const sessionReview = Type.Object({
 });
 export type SessionReview = Static<typeof sessionReview>;
 
-// What a worktree committed after its last review. No count after an amend, rebase or switch.
+// What a worktree committed after its last review. No count if HEAD no longer builds on the reviewed commit.
 const since = Type.Object({ count: Type.Optional(Type.Integer({ minimum: 1 })), latest: Type.String() });
 export type Since = Static<typeof since>;
 // Outlives the worktree. Without `since`, HEAD is back at the reviewed commit.

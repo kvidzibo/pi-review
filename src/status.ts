@@ -16,7 +16,6 @@ const boundary = "\x1b[m\x1b[m";
 export class ReviewStatus {
 	private active = new Set<Entry>();
 	private finished: Finished[] = [];
-	private changed = new Set<Finished>();
 	private total = 0;
 	private cost?: number;
 	private mounted = false;
@@ -47,34 +46,27 @@ export class ReviewStatus {
 		return bar.round === false && bar.findings === false ? undefined : "Starting review";
 	}
 
-	/** Compare the last reviewed commit of each worktree with its HEAD. */
+	/** Compare the last reviewed commit of each worktree with its HEAD, and return the reviews whose later commits changed. */
 	async checkCommits(ctx: ExtensionContext, lifetime: AbortSignal) {
 		const latest = new Map<string, Finished>();
 		// The snapshot of a file review isn't on the branch.
 		for (const item of this.finished) if (!item.task?.files && !item.result.files) latest.set(item.cwd, item);
-		let changed = false;
+		const changed: Finished[] = [];
 		await Promise.all([...latest.values()].filter(item => item.result.outcome === "changes_required").map(async item => {
 			const since = await commitsSince(item.cwd, item.result.head, item.since);
 			if (isDeepStrictEqual(since, item.since)) return;
 			item.since = since;
-			this.changed.add(item);
-			changed = true;
+			changed.push(item);
 		}));
 		// Pi rejects any use of the context once its session is replaced.
-		if (!changed || lifetime.aborted) return;
+		if (!changed.length || lifetime.aborted) return [];
 		this.finished = [...this.finished]; // The Reviews list caches the layout of this array.
 		this.publish(ctx);
-	}
-
-	/** The reviews whose later commits changed since the last call. */
-	takeChanged() {
-		const changed = [...this.changed];
-		this.changed.clear();
 		return changed;
 	}
 
-	since(cwd: string, head: string) {
-		return this.finished.findLast(item => item.cwd === cwd && item.result.head === head)?.since;
+	since(cwd: string, round: number) {
+		return this.finished.findLast(item => item.cwd === cwd && item.result.round === round)?.since;
 	}
 
 	read(ctx: ExtensionContext, entry?: Finished) {

@@ -92,8 +92,7 @@ export function registerCli(pi: ExtensionAPI, run: Run) {
 	// Match how reply.ts starts and ends its line, so that no other JSON is hidden. Head can cut the end, and tail the start.
 	const start = '\\{"(?:round":\\d+,"base|status":"\\w+","outcome)":"';
 	const end = '"guidance":"(?:[^"\\\\]|\\\\.)*"\\}$';
-	const json = new RegExp(`${start}(?:.*${end}|.*$)`, "m");
-	const rest = new RegExp(`^.*${end}`, "m");
+	const whole = new RegExp(`${start}.*${end}`, "m"), cut = new RegExp(`${start}.*$`, "m"), rest = new RegExp(`^.*${end}`, "m");
 	pi.registerToolRenderer((name, next) => {
 		const base = next();
 		const render = base?.renderResult;
@@ -101,10 +100,8 @@ export function registerCli(pi: ExtensionAPI, run: Run) {
 		return { ...base, renderResult(result, options, theme, context) {
 			const bash = String((context.args as { command?: unknown } | undefined)?.command);
 			if (options.expanded || !bash.includes(command)) return render(result, options, theme, context);
-			const hide = (text: string) => {
-				if (json.test(text)) return text.replace(json, "");
-				return /\|\s*tail\b/.test(bash) && rest.exec(text)?.index === 0 ? text.replace(rest, "") : text;
-			};
+			const replies = /\|\s*tail\b/.test(bash) ? [whole, rest] : [whole, cut];
+			const hide = (text: string) => text.replace(replies.find(reply => reply.test(text)) ?? whole, "");
 			const content = result.content.map(part => part.type === "text" ? { ...part, text: hide(part.text) } : part);
 			return render({ ...result, content }, options, theme, context);
 		} };

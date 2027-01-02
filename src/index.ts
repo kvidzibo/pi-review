@@ -81,6 +81,12 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 	const lifetime = new AbortController();
 	let pending: SessionReview[] = [];
 	let manual: AbortController | undefined;
+	// Save what we find. The worktree may be gone when the session is opened again.
+	async function checkCommits(ctx: ExtensionContext) {
+		for (const { cwd, attempt, since } of await status.checkCommits(ctx, lifetime.signal)) {
+			pi.appendEntry("pi-review-since", { cwd, attempt, ...(since && { since }) });
+		}
+	}
 	pi.on("session_start", (_event, ctx) => {
 		if (ctx.mode !== "tui") return;
 		// A fork can inherit entries from a different session. Within this session,
@@ -92,7 +98,7 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 			const { customType, data } = entry;
 			if (customType === "pi-review" && Value.Check(sessionReview, data) && data.parentId === parentId) saved.push({ ...data });
 			else if (customType === "pi-review-since" && Value.Check(sessionSince, data)) {
-				const reviewed = saved.find(({ cwd, attempt }) => cwd === data.cwd && attempt === data.attempt);
+				const reviewed = saved.findLast(({ cwd, attempt }) => cwd === data.cwd && attempt === data.attempt);
 				if (reviewed) reviewed.since = data.since;
 			}
 		}
@@ -101,8 +107,7 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 		try { settings = readSettings(config); }
 		catch (error) { ctx.ui.notify(plain(String(error)), "error"); }
 		status.restore(ctx, saved, settings ?? {});
-		// Saved once the agent runs: opening a session shouldn't change it.
-		void status.checkCommits(ctx, lifetime.signal);
+		void checkCommits(ctx);
 	});
 	pi.on("session_shutdown", async event => {
 		lifetime.abort();
@@ -123,14 +128,10 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 		const groups = reviewGroups(pending);
 		pending = [];
 		if (ctx.mode !== "tui") return;
-		await status.checkCommits(ctx, lifetime.signal);
-		if (lifetime.signal.aborted) return;
-		for (const { cwd, attempt, since } of status.takeChanged()) {
-			pi.appendEntry("pi-review-since", { cwd, attempt, ...(since && { since }) });
-		}
-		if (!groups.length) return;
+		await checkCommits(ctx);
+		if (!groups.length || lifetime.signal.aborted) return;
 		for (const group of groups) {
-			const since = status.since(group.cwd, group.rounds.at(-1)!.r.head);
+			const since = status.since(group.cwd, group.rounds.at(-1)!.r.round);
 			if (since) group.since = since;
 		}
 		try {

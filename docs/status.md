@@ -20,7 +20,7 @@ In terminals that support links, each finding links to its file in the worktree,
 
 When a review requires changes and commits follow, the status says so and turns grey: `1 blocking, then 1 commit`, or `1 → 1 commit` in short format. If another review is due, it stays yellow. This doesn’t mean that the findings are fixed, only that the verdict is about older code. The **Reviews** panel, the recap and `/review recap` show the same.
 
-Pi Review checks when the agent stops and when a session starts. Merges don’t count, so merging `main` changes nothing. After an amend, rebase or branch switch, it says `branch changed` instead of a count. If the worktree is gone, the last known value stays. Reviews of files are skipped.
+Pi Review checks when the agent stops and when a session starts. Merges don’t count, so merging `main` changes nothing. If HEAD no longer builds on the reviewed commit, such as after an amend or rebase, it says `branch changed` instead of a count. If the worktree is gone, the last known value stays. Reviews of files are skipped.
 
 Open **/pi-review → Bottom bar** to choose the fields. Use ↑/↓ and Space or Enter, or click a row in fullscreen. Each toggle saves immediately and updates the sample previews and current status. Esc returns to settings. Turn off all fields in a section to hide the review status for that phase.
 
