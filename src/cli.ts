@@ -89,15 +89,22 @@ export function registerCli(pi: ExtensionAPI, run: Run) {
 	// The agent needs the JSON. People get the card below it, so show the reply only when expanded.
 	const home = homedir() + "/";
 	const command = client.startsWith(home) ? client.slice(home.length) : client; // Also matches ~ and $HOME.
-	// It ends with guidance, which also finds the rest of a reply cut by tail.
-	const json = /^(?:\{"(?:round|status)":.*|.*"guidance":"(?:[^"\\]|\\.)*"\})$/gm;
+	// A whole reply ends with guidance. One cut by head still starts like a result, and one cut by tail is the start of the output.
+	const end = '"guidance":"(?:[^"\\\\]|\\\\.)*"\\}$';
+	const json = new RegExp(`\\{"(?:round|status)":.*${end}|^\\{"round":\\d+,"base":"[0-9a-f]{40}.*$`, "m");
+	const rest = new RegExp(`^.*${end}`, "m");
 	pi.registerToolRenderer((name, next) => {
 		const base = next();
 		const render = base?.renderResult;
 		if (name !== "bash" || !render) return base;
 		return { ...base, renderResult(result, options, theme, context) {
-			if (options.expanded || !String((context.args as { command?: unknown } | undefined)?.command).includes(command)) return render(result, options, theme, context);
-			const content = result.content.map(part => part.type === "text" ? { ...part, text: part.text.replace(json, "").trim() } : part);
+			const bash = String((context.args as { command?: unknown } | undefined)?.command);
+			if (options.expanded || !bash.includes(command)) return render(result, options, theme, context);
+			const hide = (text: string) => {
+				if (json.test(text)) return text.replace(json, "");
+				return /\|\s*tail\b/.test(bash) && rest.exec(text)?.index === 0 ? text.replace(rest, "") : text;
+			};
+			const content = result.content.map(part => part.type === "text" ? { ...part, text: hide(part.text) } : part);
 			return render({ ...result, content }, options, theme, context);
 		} };
 	});
@@ -152,7 +159,7 @@ export function registerCli(pi: ExtensionAPI, run: Run) {
 			const tui = ctx.mode === "tui";
 			try {
 				const { result } = await run(ctx, args, AbortSignal.any([closed, signal, lifetime.signal]), (line, progress) => {
-					if (tui && progress) showLive(ctx, key, progress, args.cwd!);
+					if (tui && progress) showLive(ctx, key, progress);
 					else if (tui) ctx.ui.setWidget(key, [line]);
 					else if (ctx.hasUI) ctx.ui.setStatus(key, line);
 				});

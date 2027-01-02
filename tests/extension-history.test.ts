@@ -320,7 +320,8 @@ test("worktree rounds count attempts across tasks and bases independently of rev
 	assert.equal(result.report, "");
 	assert.match(result.summary, /Could not write review report:.*(EISDIR|ENOTDIR|EPERM).*Checked code/s);
 	assert.deepEqual(result.findings, [{ disposition: "blocking", id: "R8-F1", severity: "high", title: "Lost change", evidence: "Stale write" }]);
-	const { diffSize, ...details } = failure.details;
+	const { diffSize, cwd: root, ...details } = failure.details;
+	assert.equal(root, cwd);
 	assert.deepEqual(diffSize, { files: 1, added: 1, removed: 1 });
 	assert.deepEqual(details, { ...result, round: 8, thinking: details.thinking });
 	assert.deepEqual(entries.at(-1), details);

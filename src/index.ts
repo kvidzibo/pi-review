@@ -101,7 +101,7 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 		try { settings = readSettings(config); }
 		catch (error) { ctx.ui.notify(plain(String(error)), "error"); }
 		status.restore(ctx, saved, settings ?? {});
-		// Save nothing until the agent runs: opening a session shouldn't change it.
+		// Saved once the agent runs: opening a session shouldn't change it.
 		void status.checkCommits(ctx, lifetime.signal);
 	});
 	pi.on("session_shutdown", async event => {
@@ -123,10 +123,12 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 		const groups = reviewGroups(pending);
 		pending = [];
 		if (ctx.mode !== "tui") return;
-		for (const { cwd, result: { head }, since } of await status.checkCommits(ctx, lifetime.signal)) {
+		await status.checkCommits(ctx, lifetime.signal);
+		if (lifetime.signal.aborted) return;
+		for (const { cwd, result: { head }, since } of status.takeChanged()) {
 			pi.appendEntry("pi-review-since", { cwd, head, ...(since && { since }) });
 		}
-		if (!groups.length || lifetime.signal.aborted) return;
+		if (!groups.length) return;
 		for (const group of groups) {
 			const since = status.since(group.cwd, group.rounds.at(-1)!.r.head);
 			if (since) group.since = since;
@@ -234,7 +236,7 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 			const line = `Reviewing round ${round} · ${scope} · ${toolCallCount(toolCalls)} · ${findingCount(stats)}`;
 			const target = `${head.slice(0, 10)} · ${plain(model)}` + (fallback ? ` (fallback: ${fallback.reason})` : "");
 			if (ctx.mode !== "tui") return update(`${line} · ${target}`);
-			const progress: Progress = { status: "running", round, scope, head, model, thinking, ...stats, toolCalls, elapsed,
+			const progress: Progress = { status: "running", cwd: tree.cwd, round, scope, head, model, thinking, ...stats, toolCalls, elapsed,
 				...(fallback ? { fallback } : pace && { pace }) };
 			if (current.cost !== undefined) progress.cost = current.cost;
 			if (size !== undefined) progress.diffSize = size;
@@ -267,7 +269,7 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 				refresh();
 			}, pace);
 			shown = ctx.mode === "tui" ? { ...r, round: attempt! } : r;
-			return { result: r, details: { ...card(shown, current!), ...(display && { diffSize: size ?? null }) }, durationMs: performance.now() - started };
+			return { result: r, details: { ...card(shown, current!), cwd: tree.cwd, ...(display && { diffSize: size ?? null }) }, durationMs: performance.now() - started };
 		} catch (error) {
 			// A persistence error after the first progress update still consumed a visible round.
 			failedDuration = performance.now() - started;
@@ -299,7 +301,7 @@ export function registerReviews(pi: ExtensionAPI, agentInterface = defaults.agen
 				// Keep the text status for Git setup and non-TUI clients only.
 				if (!progress || textStatus) ctx.ui.setStatus(statusKey, progress ? undefined : ctx.mode === "tui" ? status.starting(line) : line);
 				textStatus = !progress;
-				if (progress && ctx.mode === "tui") showLive(ctx, liveKey, progress, ctx.cwd);
+				if (progress && ctx.mode === "tui") showLive(ctx, liveKey, progress);
 			});
 			// Pi's terminal shows the saved session entry. A notification would be replaced by the next one.
 			if (ctx.mode !== "tui") ctx.ui.notify(reviewNotice(details, durationMs), details.status === "completed" ? "info" : "error");

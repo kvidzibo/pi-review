@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { isAbsolute, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Theme, ThemeBg, ThemeColor } from "@earendil-works/pi-coding-agent";
 import { getCapabilities, hyperlink, parseColor, Text, truncateToWidth, visibleWidth, wrapTextWithAnsi, type Component } from "@earendil-works/pi-tui";
@@ -24,8 +24,13 @@ export function verdictColor(r: Outcome): ThemeColor {
 	return r.status !== "completed" || r.outcome === "failed" ? "error" : r.outcome === "clean" ? "success" : "warning";
 }
 
-export function verdict(r: Outcome, theme: Theme) {
-	return theme.style(verdictLabel(r), { fg: verdictColor(r), bold: true });
+// Commits after the review have answered its findings, unless another review is due.
+export function answered(r: { rereview: boolean }, since?: Since) {
+	return !!since && !r.rereview;
+}
+
+export function verdict(r: Outcome, theme: Theme, muted = false) {
+	return theme.style(verdictLabel(r), { fg: muted ? "muted" : verdictColor(r), bold: true });
 }
 
 export function toolCallCount(n: number) {
@@ -75,8 +80,8 @@ export function sinceLine(since: Since, r: Result, theme: Theme) {
 
 function fileLink(f: Result["findings"][number], root: string, theme: Theme) {
 	const text = theme.fg("mdLink", plain(f.file!) + (f.line ? `:${f.line}` : ""));
-	if (!getCapabilities().hyperlinks) return text;
-	return hyperlink(theme.style(text, { underline: true }), pathToFileURL(resolve(root, f.file!)).href + (f.line ? `#${f.line}` : ""));
+	if (!getCapabilities().hyperlinks || !isAbsolute(root)) return text;
+	return hyperlink(theme.style(text, { underline: true }), pathToFileURL(join(root, f.file!)).href + (f.line ? `#${f.line}` : ""));
 }
 
 // Reviewers write paragraphs and steps. Keep them, with every line under its finding.
@@ -176,7 +181,8 @@ export function reviewCard(r: ReviewDisplay, theme: Theme, options: CardOptions)
 		: r.status !== "completed" || r.outcome === "failed" ? "toolErrorBg"
 		: r.outcome === "clean" ? "toolSuccessBg" : "toolPendingBg";
 	return panel(theme, bg, options.outputPad, width => {
-		const { expanded, key, cwd, durationMs } = options;
+		const { expanded, key, durationMs } = options;
+		const cwd = r.cwd ?? options.cwd;
 		const lines: string[] = [];
 		const muted = (s: string) => theme.fg("muted", s);
 		function row(left: string, right = "") {

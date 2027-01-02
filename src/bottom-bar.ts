@@ -1,6 +1,6 @@
 import { DynamicBorder, type ExtensionContext, type Theme, type ThemeColor } from "@earendil-works/pi-coding-agent";
 import { matchesKey, truncateToWidth } from "@earendil-works/pi-tui";
-import { costAmount, duration, verdictColor, verdictLabel } from "./card.ts";
+import { answered, costAmount, duration, verdictColor, verdictLabel } from "./card.ts";
 import { findingCount } from "./findings.ts";
 import type { IconName } from "./footer-icon.ts";
 import type { Progress, Result, Settings, Since } from "./schema.ts";
@@ -25,10 +25,9 @@ export function statusLine(theme: Theme, settings: BarSettings, r: BarState,
 	const bar = { ...defaults, ...settings.bottomBar };
 	const running = r.status === "running";
 	const since = r.status === "running" ? undefined : r.since;
-	// Commits after the review have answered its findings, unless it wants to see them.
-	const answered = since && r.status !== "running" && !r.rereview;
-	const fg = running ? "accent" : answered || r.status === "cancelled" ? "muted" : verdictColor(r);
-	const alert = answered ? "muted" : "warning", note = answered ? "muted" : "mdLink";
+	const quiet = r.status !== "running" && answered(r, since);
+	const fg = running ? "accent" : quiet || r.status === "cancelled" ? "muted" : verdictColor(r);
+	const alert = quiet ? "muted" : "warning", note = quiet ? "muted" : "mdLink";
 	const state = running || !bar.result ? "review" : r.status !== "completed" ? r.status
 		: r.outcome === "changes_required" ? "changes" : r.outcome;
 	const drawn = settings.statusIcon === false ? undefined : icon?.(state, fg);
@@ -57,7 +56,7 @@ export function statusLine(theme: Theme, settings: BarSettings, r: BarState,
 			if (r.status === "completed" && r.outcome === "changes_required") {
 				findings();
 				// Join it to the findings: one story, not another number.
-				if (since) fields.push(fields.pop() + muted(bar.short ? " → " : ", then ") + theme.fg(answered ? "text" : "warning", sinceText(since)));
+				if (since) fields.push(fields.pop() + muted(bar.short ? " → " : ", then ") + theme.fg(quiet ? "text" : "warning", sinceText(since)));
 			} else {
 				if (!bar.short || state === "cancelled" || state === "incomplete") {
 					fields.push(theme.style(verdictLabel(r, false), { fg, bold: true }));

@@ -371,6 +371,9 @@ test("the bottom line and recap say what was committed after the review", async 
 	git("-C", tree, "merge", "-q", "--no-ff", "--no-edit", "other");
 	assert.equal(await settle(), open); // Merging another branch fixes nothing.
 	commit("-m", "Fix the label");
+	load();
+	await handlers.session_start({}, ctx); // Finds a commit made while Pi was closed. The next stop saves it.
+	while (!line.includes("commit")) await new Promise(resolve => setTimeout(resolve, 5));
 	assert.equal(await settle(), open + " → 1 commit");
 	assert.ok(line.includes(theme.fg("muted", "1")));
 

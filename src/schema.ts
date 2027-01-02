@@ -64,8 +64,11 @@ const pace = Type.Optional(Type.Object({ usage: Type.String(), saving: Type.Bool
 // The names a review of files was given. Absent in older sessions.
 const files = Type.Optional(Type.Array(Type.String()));
 
+// The worktree root, which finding paths are relative to. Session entries store it beside the result.
+const root = Type.Optional(Type.String());
+
 // Older sessions have no thinking level; don't infer one from current settings.
-export const cardResult = Type.Object({ ...result.properties, diffSize, pace, files, cost: Type.Optional(Type.Number({ minimum: 0 })), thinking: Type.Optional(Type.String()) }, strict);
+export const cardResult = Type.Object({ ...result.properties, cwd: root, diffSize, pace, files, cost: Type.Optional(Type.Number({ minimum: 0 })), thinking: Type.Optional(Type.String()) }, strict);
 export type CardResult = Static<typeof cardResult>;
 export const sessionReview = Type.Object({
 	parentId: Type.String(), cwd: Type.String(), durationMs: Type.Number({ minimum: 0 }), result: cardResult,
@@ -90,7 +93,7 @@ const reviewGroup = Type.Object({
 });
 export type ReviewGroup = Static<typeof reviewGroup>;
 export const progress = Type.Object({
-	diffSize, pace, files, cost: cardResult.properties.cost,
+	cwd: root, diffSize, pace, files, cost: cardResult.properties.cost,
 	status: Type.Literal("running"), round: result.properties.round, scope: result.properties.scope,
 	head: Type.String(), model: Type.String(), fallback, thinking: Type.String(), count: Type.Integer(),
 	advisoryCount: Type.Optional(Type.Integer({ minimum: 0 })), toolCalls: Type.Integer(), elapsed: Type.String(),
@@ -102,7 +105,7 @@ export const legacyValidation = Type.Array(Type.Object({
 	check: text(256), result: StringEnum(["passed", "failed", "inconclusive"] as const), details: Type.Optional(Type.String({ maxLength: 4096 })),
 }, strict), { maxItems: 64 });
 
-export interface Run extends Omit<CardResult, "report" | "diffSize" | "files"> {
+export interface Run extends Omit<CardResult, "report" | "diffSize" | "files" | "cwd"> {
 	reportFailed?: boolean;
 	interruptedFindings?: Result["findings"];
 	branch: string;

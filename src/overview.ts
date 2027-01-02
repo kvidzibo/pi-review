@@ -1,6 +1,6 @@
 import type { ExtensionContext, ExtensionUIContext, Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, Container, isKeyRelease, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
-import { costLabel, diffLabel, duration, findingRows, paceLine, reviewCard, type ReviewDisplay, toolCallCount, verdict } from "./card.ts";
+import { answered, costLabel, diffLabel, duration, findingRows, paceLine, reviewCard, type ReviewDisplay, toolCallCount, verdict } from "./card.ts";
 import { findingCount } from "./findings.ts";
 import { plain } from "./history.ts";
 import type { CardResult, Progress, SessionReview, Since } from "./schema.ts";
@@ -25,8 +25,8 @@ export function unlessListed(card: Component): Component {
 	return { invalidate: () => card.invalidate(), render: width => listed ? [] : card.render(width) };
 }
 
-export function showLive(ctx: ExtensionContext, key: string, progress: Progress, cwd: string) {
-	ctx.ui.setWidget(key, (_, theme) => unlessListed(reviewCard(progress, theme, { expanded: false, outputPad: 1, key: "", cwd })));
+export function showLive(ctx: ExtensionContext, key: string, progress: Progress) {
+	ctx.ui.setWidget(key, (_, theme) => unlessListed(reviewCard(progress, theme, { expanded: false, outputPad: 1, key: "" })));
 }
 
 /** The terminal round. Older sessions saved a task-local one; only a finding can recover its worktree ID. */
@@ -40,7 +40,7 @@ function row(entry: Entry, theme: Theme) {
 	if (r.status === "running") {
 		return { entry, cost, id: "R" + r.round, status: theme.style("● Running", { fg: "accent", bold: true }), time: plain(r.elapsed) };
 	}
-	return { entry, cost, id: roundId(entry as Finished), status: verdict(r, theme), time: duration(entry.durationMs ?? 0) };
+	return { entry, cost, id: roundId(entry as Finished), status: verdict(r, theme, answered(r, entry.since)), time: duration(entry.durationMs ?? 0) };
 }
 
 type Row = ReturnType<typeof row>;

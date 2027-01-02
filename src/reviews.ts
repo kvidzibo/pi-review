@@ -1,6 +1,6 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { matchesKey, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
-import { costLabel, diffLabel, duration, findingRows, joinFields, label, paceLine, panel, sinceLine, verdict } from "./card.ts";
+import { answered, costLabel, diffLabel, duration, findingRows, joinFields, label, paceLine, panel, sinceLine, verdict } from "./card.ts";
 import { findingCount } from "./findings.ts";
 import { plain, reviewAction } from "./history.ts";
 import { roundId, type Finished } from "./overview.ts";
@@ -13,7 +13,7 @@ function details({ cwd, result: r, durationMs, diffSize, since }: Finished, them
 		const fields = (parts: string[]) => joinFields(parts, muted(" · "), width);
 		const action = reviewAction(r);
 		const lines = [
-			...fields([label(theme, "review details") + " " + verdict(r, theme), muted(`Round ${r.round} · ${r.scope} · ${duration(durationMs ?? 0)}`),
+			...fields([label(theme, "review details") + " " + verdict(r, theme, answered(r, since)), muted(`Round ${r.round} · ${r.scope} · ${duration(durationMs ?? 0)}`),
 				...(r.cost === undefined ? [] : [costLabel(theme, r.cost)])]),
 			...fields([muted(plain(cwd)), ...(r.files ? [theme.fg("text", plain(r.files.join(", ")))] : []),
 				muted(plain(r.head.slice(0, 10))), muted(plain(r.model)), ...(r.thinking ? [muted(`thinking: ${plain(r.thinking)}`)] : []),
@@ -43,7 +43,7 @@ export async function showReviews(ctx: ExtensionContext, finished: readonly Fini
 		const pad = (text: string, size: number) => text + " ".repeat(Math.max(0, size - visibleWidth(text)));
 		const rows = entries.map(entry => {
 			const { cwd, result: r, since } = entry;
-			return { name: plain(cwd).split("/").at(-1)!, id: roundId(entry), state: verdict(r, theme),
+			return { name: plain(cwd).split("/").at(-1)!, id: roundId(entry), state: verdict(r, theme, answered(r, since)),
 				// A failed review found nothing because it didn't look.
 				count: r.status === "completed" || r.findings.length ? findingCount(r.findings) : "",
 				time: duration(entry.durationMs ?? 0), note: r.rereview ? theme.fg("warning", "↻ Re-review") : since ? muted(sinceLabel(since)) : "" };

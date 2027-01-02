@@ -6,7 +6,7 @@ import { Value } from "typebox/value";
 import { disposition, findingCount, isBlocking } from "./findings.ts";
 import { cardResult, legacyValidation, type Result, type Run } from "./schema.ts";
 
-const { report: _report, diffSize: _diffSize, files: _files, ...fields } = cardResult.properties;
+const { report: _report, diffSize: _diffSize, files: _files, cwd: _cwd, ...fields } = cardResult.properties;
 const advisoryList = Type.Optional(Type.Array(Type.Object({
 	...fields.findings.items.properties, disposition: Type.Literal("advisory"),
 }, { additionalProperties: false })));
